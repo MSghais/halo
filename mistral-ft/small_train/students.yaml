@@ -1,0 +1,47 @@
+# Small students for dataset A/B tests (NOT the submission model).
+# A dataset that does not move a 0.5B model's held-out loss / domain evals is unlikely
+# to justify an H100 Halo run on Ministral. Rank datasets here, then confirm the winner
+# on ministral3-3b-base before the big run.
+#
+# chat_template: null → use the tokenizer's own. A path under /configs/ resolves to
+#   ../configs/ (same string Halo YAMLs use).
+# lora_target_modules: "all-linear" lets PEFT pick every linear layer except the head.
+version: 1
+default: qwen2.5-0.5b
+
+students:
+  smollm2-360m:
+    model_name_or_path: HuggingFaceTB/SmolLM2-360M-Instruct
+    chat_template: null
+    lora_target_modules: all-linear
+    notes: Fastest. Fine for "does this source parse and does loss move".
+
+  qwen2.5-0.5b:
+    model_name_or_path: Qwen/Qwen2.5-0.5B-Instruct
+    chat_template: null
+    lora_target_modules: all-linear
+    notes: Default. Full FT fits a 24 GB L4 at max_length 1024.
+
+  qwen3-1.7b:
+    model_name_or_path: Qwen/Qwen3-1.7B
+    chat_template: null
+    lora_target_modules: all-linear
+    notes: >
+      Stronger signal on math/code evals. Full FT wants L40S/A100 (use --gpu).
+      Qwen3's template rewrites <think> in past turns; multi-turn rows fall back to
+      last-turn-only loss (counted as `masked_last_turn_only` in result.json).
+
+  minicpm5-1b:
+    model_name_or_path: openbmb/MiniCPM5-1B
+    chat_template: null
+    lora_target_modules: all-linear
+    notes: Same student as the Halo plumbing configs (models.yaml).
+
+  ministral3-3b-base:
+    model_name_or_path: mistralai/Ministral-3-3B-Base-2512
+    chat_template: /configs/templates/ministral3-ultrachat.jinja
+    lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+    notes: >
+      Track model, for a last check of the winning mix only. Untested in this
+      (non-Halo) path: the mistral3 VLM wrapper may not load with
+      AutoModelForCausalLM. If it fails, use the Halo path (modal/halo_app.py).

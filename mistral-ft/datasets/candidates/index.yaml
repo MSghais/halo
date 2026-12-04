@@ -1,0 +1,193 @@
+version: 1
+audited_at: '2026-12-01'
+catalogs:
+  alignment:
+    path: alignment.yaml
+    entries: 2
+    lab_candidates: 2
+  biology:
+    path: biology.yaml
+    entries: 7
+    lab_candidates: 0
+    umbrella: science
+  code:
+    path: code.yaml
+    entries: 9
+    lab_candidates: 6
+  cyber:
+    path: cyber.yaml
+    entries: 3
+    lab_candidates: 3
+  engineering:
+    path: engineering.yaml
+    entries: 4
+    lab_candidates: 0
+    umbrella: science
+  finance:
+    path: finance.yaml
+    entries: 3
+    lab_candidates: 1
+  fr_regulated:
+    path: fr_regulated.yaml
+    entries: 13
+    lab_candidates: 0
+    source_catalog: ../fr_regulated/catalog/index.yaml
+  general:
+    path: general.yaml
+    entries: 9
+    lab_candidates: 5
+  language:
+    path: language.yaml
+    entries: 6
+    lab_candidates: 5
+  marketing_comms:
+    path: marketing_comms.yaml
+    entries: 6
+    lab_candidates: 0
+    sectors:
+    - communication
+    - copywriting
+    - marketing
+  math:
+    path: math.yaml
+    entries: 40
+    lab_candidates: 33
+  multimodal:
+    path: multimodal.yaml
+    entries: 15
+    lab_candidates: 15
+  physics:
+    path: physics.yaml
+    entries: 8
+    lab_candidates: 0
+    umbrella: science
+  reasoning:
+    path: reasoning.yaml
+    entries: 8
+    lab_candidates: 8
+  science:
+    path: science.yaml
+    entries: 20
+    lab_candidates: 3
+  teaching:
+    path: teaching.yaml
+    entries: 2
+    lab_candidates: 2
+scanned_lab_configs:
+- labs/configs/alignment/dpo.yaml
+- labs/configs/alignment/grpo.yaml
+- labs/configs/alignment/rlhf.yaml
+- labs/configs/arch_screen.yaml
+- labs/configs/code_datasets.yaml
+- labs/configs/datasets_presets.yaml
+- labs/configs/distill/distill.yaml
+- labs/configs/experiments/exp-001.yaml
+- labs/configs/experiments/exp-003.yaml
+- labs/configs/experiments/exp-005.yaml
+- labs/configs/experiments/exp-006.yaml
+- labs/configs/experiments/exp-007-h0-sft-exp004.yaml
+- labs/configs/experiments/exp-code-cyber-specialist.yaml
+- labs/configs/experiments/h1-multimodal.yaml
+- labs/configs/experiments/h1-sft.yaml
+- labs/configs/finetune_jobs.yaml
+- labs/configs/h1_multimodal_datasets.yaml
+- labs/configs/hybrid_cpt_presets.yaml
+- labs/configs/math_datasets.yaml
+- labs/configs/sft_modes.yaml
+- labs/configs/stages/deploy_modal.yaml
+- labs/configs/stages/evaluate_gsm8k.yaml
+- labs/configs/stages/evaluate_profiles.yaml
+- labs/configs/stages/foundation_hf.yaml
+- labs/configs/stages/foundation_scratch.yaml
+- labs/configs/stages/h0_claim/dataset_prepare.yaml
+- labs/configs/stages/h0_claim/evaluate.yaml
+- labs/configs/stages/h0_claim/instruct_sft.yaml
+- labs/configs/stages/h0_claim/stack_adaptation.yaml
+- labs/configs/stages/hub_frozen_base.yaml
+- labs/configs/stages/instruct_tuning.yaml
+- labs/configs/stages/preference_tuning.yaml
+- labs/configs/stages/stack_adaptation_full.yaml
+- labs/configs/stages/stack_adaptation_prototype.yaml
+- labs/configs/stages/task_tuning.yaml
+- labs/configs/stages/vlm_instruct_tuning.yaml
+- labs/configs/stages/vlm_task_tuning.yaml
+skipped_files:
+- path: labs/configs/stages/preference_tuning_deferred.yaml
+  reason: Existing prose placeholder; not parseable YAML.
+preset_aliases_and_registry_mixes:
+  labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-big:
+    alias_of: h0-ssl-v3-overall
+  labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-eq250:
+    alias_of: h0-ssl-v3
+  labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-eq250-smoke:
+    alias_of: h0-ssl-v3-smoke
+  labs/configs/datasets_presets.yaml#/presets/h0-ssl-math-qa-v3:
+    alias_of: h0-ssl-v3
+  labs/configs/datasets_presets.yaml#/presets/h0-ssl-math-qa-v3-smoke:
+    alias_of: h0-ssl-v3-smoke
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-v3:
+    alias_of: h0-ssl-v3
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-v3-smoke:
+    alias_of: h0-ssl-v3-smoke
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-math-smoke:
+    mix_sources:
+    - nemotron-sample-math
+    - nemotron-sample-diverse-qa
+    - ultradata-math-l3-qa
+    - ultradata-math-l3-textbook
+    per_slice: 100
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-math:
+    mix_sources:
+    - nemotron-sample-math
+    - nemotron-sample-diverse-qa
+    - ultradata-math-l3-qa
+    - ultradata-math-l3-textbook
+    per_slice: 350
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-math-v1-smoke:
+    mix_sources:
+    - nemotron-sample-math
+    - nemotron-sample-diverse-qa
+    - ultradata-math-l3-qa
+    - ultradata-math-l3-textbook
+    per_slice: 100
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-math-v1:
+    mix_sources:
+    - nemotron-sample-math
+    - nemotron-sample-diverse-qa
+    - ultradata-math-l3-qa
+    - ultradata-math-l3-textbook
+    per_slice: 350
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-math-v2-smoke:
+    mix_sources:
+    - nemotron-sample-math
+    - nemotron-sample-diverse-qa
+    source_caps:
+    - 160
+    - 40
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-math-v2:
+    mix_sources:
+    - nemotron-sample-math
+    - nemotron-sample-diverse-qa
+    source_caps:
+    - 800
+    - 200
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-math-synth-ablation-smoke:
+    mix_sources:
+    - nemotron-sample-math
+    - nemotron-sample-diverse-qa
+    - ultradata-math-l3-qa
+    - ultradata-math-l3-textbook
+    per_slice: 100
+  labs/configs/datasets_presets.yaml#/presets/h0-cpt-math-synth-ablation:
+    mix_sources:
+    - nemotron-sample-math
+    - nemotron-sample-diverse-qa
+    - ultradata-math-l3-qa
+    - ultradata-math-l3-textbook
+    per_slice: 350
+  labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-big:
+    alias_of: h0-sft-v3-overall
+  labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-eq250:
+    alias_of: h0-sft-v3
+  labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-eq250-smoke:
+    alias_of: h0-sft-v3-smoke

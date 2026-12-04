@@ -1,0 +1,15 @@
+{
+  "captured_at": "2026-12-03T18:45:48.058622+00:00",
+  "columns": [
+    "id",
+    "messages",
+    "source"
+  ],
+  "entry_id": "instruct_tulu3",
+  "hf_path": "allenai/tulu-3-sft-mixture",
+  "n": 20,
+  "parquet": "instruct_tulu3.parquet",
+  "revision": "b14afda60f1bbebe55d5d2fa1e4df5042f97f8be",
+  "split": "train",
+  "subset": null
+}

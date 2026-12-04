@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Build a Hugging Face model card (README.md) for one Halo run.
+
+Reads only local files, so it runs on the laptop (no GPU, no Modal):
+
+  runs/<run_id>/meta.json             written by modal/halo_app.py::launch
+  runs/<run_id>/eval/*/results.json   written by modal/release_app.py::evaluate
+  configs/<meta.config>               the Halo YAML the run used
+  hub/benchmarks.yaml                 display names / dataset ids / headline metric
+  hub/card_template.md.j2             the card body
+
+Fetch the small files first (not the checkpoint):
+
+  modal volume get halo-competition-runs <run_id>/meta.json runs/<run_id>/meta.json
+  modal volume get halo-competition-runs <run_id>/eval runs/<run_id>/eval
+
+Then:
+
+  uv run --group hub python scripts/build_model_card.py \
+      --run-dir runs/<run_id> --repo-id <user>/<name> --status path-check \
+      [--baseline runs/baselines/<model>/eval/<label>/results.json --baseline-name "3B Base"]
+
+The YAML header carries license, base_model, base_model_relation, datasets, tags and a
+model-index built from full (non --limit) eval rows, so the Hub shows the scores.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+from huggingface_hub import EvalResult, ModelCardData
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+_WS = Path(__file__).resolve().parent.parent
+_HUB = _WS / "hub"
+_CONFIGS = _WS / "configs"
+
+HALO_URL = "https://whitecircle.com/halo/competition"
+
+STATUSES = {
+    "path-check": (
+        "path check",
+        "A few training steps to prove the Halo load and train path. "
+        "This is not a trained model and not a competition result.",
+    ),
+    "recipe-smoke": (
+        "recipe smoke",
+        "A short run of the intended recipe to measure memory and throughput. "
+        "Not a competition result.",
+    ),
+    "candidate": (
+        "candidate",
+        "A full training run under evaluation. Scores are not yet compared with the "
+        "pre-registered baseline at the frozen sample size.",
+    ),
+    "submission": (
+        "competition submission",
+        "Submitted to the White Circle Halo Competition. Official standings use hidden "
+        "data and an organiser rerun; the scores here are the team's own.",
+    ),
+}
+
+HPARAM_KEYS = (
+    "use_peft", "lora_r", "lora_alpha", "lora_dropout", "lora_target_modules",
+    "learning_rate", "lr_scheduler_type", "warmup_steps", "warmup_ratio",
+    "num_train_epochs", "max_steps", "per_device_train_batch_size",
+    "gradient_accumulation_steps", "max_length", "packing", "optim", "weight_decay",
+    "seed", "bf16", "temperature", "alpha", "kd_loss", "chunked_loss",
+)
+
+
+def _git_commit() -> str:
+    try:
+        sha = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=_WS, check=True,
+            capture_output=True, text=True,
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=_WS, check=True,
+            capture_output=True, text=True,
+        ).stdout.strip()
+        return sha + ("-dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def _base_license(base_model: str, offline: bool) -> str | None:
+    if offline:
+        return None
+    try:
+        from huggingface_hub import model_info
+
+        info = model_info(base_model)
+        data = info.card_data.to_dict() if info.card_data else {}
+        return data.get("license")
+    except Exception as exc:  # network / gated / missing card
+        print(f"warn: could not read licence of {base_model}: {exc}", file=sys.stderr)
+        return None
+
+
+def _load_evals(paths: list[Path]) -> dict[str, dict]:
+    """task -> best row: newest full run, else newest limited run."""
+    best: dict[str, dict] = {}
+    for p in paths:
+        doc = json.loads(p.read_text())
+        if doc.get("schema") != "halo-eval/v1":
+            print(f"skip {p}: not halo-eval/v1", file=sys.stderr)
+            continue
+        for task, row in (doc.get("tasks") or {}).items():
+            cand = {**row, "_doc": doc, "_limited": bool(doc.get("limit"))}
+            rank = (not cand["_limited"], doc.get("started_at", ""))
+            cur = best.get(task)
+            if cur is None or rank > (not cur["_limited"], cur["_doc"].get("started_at", "")):
+                best[task] = cand
+    return best
+
+
+def _pick_metric(task: str, row: dict, bench: dict) -> tuple[str, dict, bool]:
+    metrics = row.get("metrics") or {}
+    want = bench.get("metric")
+    if want and want in metrics:
+        return want, metrics[want], False
+    for key, val in metrics.items():
+        if isinstance(val.get("value"), (int, float)):
+            return key, val, True
+    raise ValueError(f"{task}: no numeric metric in results")
+
+
+def _fmt(v: dict | None) -> str:
+    if not v or not isinstance(v.get("value"), (int, float)):
+        return "—"
+    s = f"{v['value']:.4f}"
+    if isinstance(v.get("stderr"), (int, float)):
+        s += f" ± {v['stderr']:.4f}"
+    return s
+
+
+def _task_to_bench(benchmarks: dict) -> dict[str, tuple[str, dict]]:
+    out = {}
+    for bid, spec in benchmarks.items():
+        task = spec.get("task", bid)
+        if task:
+            out[task] = (bid, spec)
+    return out
+
+
+def build(args: argparse.Namespace) -> str:
+    run_dir = Path(args.run_dir)
+    meta = json.loads((run_dir / "meta.json").read_text())
+    cfg_path = _CONFIGS / meta["config"]
+    cfg = yaml.safe_load(cfg_path.read_text()) if cfg_path.is_file() else {}
+    if not cfg:
+        print(f"warn: config {cfg_path} not found; hyperparameters omitted", file=sys.stderr)
+
+    base_model = cfg.get("model_name_or_path") or meta.get("model_name_or_path")
+    if not base_model:
+        raise SystemExit("cannot tell the base model: no model_name_or_path in config or meta")
+    teacher_model = cfg.get("teacher_model")
+    method = meta.get("method", "sft")
+    is_adapter = bool(cfg.get("use_peft", False))
+    datasets_raw = cfg.get("dataset") or []
+    if isinstance(datasets_raw, str):
+        datasets_raw = [datasets_raw]
+    datasets = []
+    for d in datasets_raw:
+        did, _, split = str(d).partition("@")
+        datasets.append({"id": did, "split": split or None})
+
+    benchmarks = yaml.safe_load((_HUB / "benchmarks.yaml").read_text()).get("benchmarks", {})
+    by_task = _task_to_bench(benchmarks)
+
+    runs = _load_evals(sorted(run_dir.glob("eval/*/results.json")))
+    base_rows = _load_evals([Path(p) for p in args.baseline]) if args.baseline else {}
+
+    rows, eval_results, limited = [], [], False
+    first_doc = None
+    for task in sorted(runs):
+        row = runs[task]
+        if row.get("parent"):  # subtask of a group (bbh, mmlu_pro…): the group row speaks
+            continue
+        first_doc = first_doc or row["_doc"]
+        bid, spec = by_task.get(task, (task, {}))
+        metric, val, auto = _pick_metric(task, row, spec)
+        brow = base_rows.get(task)
+        bval = (brow or {}).get("metrics", {}).get(metric)
+        delta = "—"
+        if bval and isinstance(bval.get("value"), (int, float)):
+            delta = f"{val['value'] - bval['value']:+.4f}"
+        limited |= row["_limited"]
+        rows.append({
+            "display": spec.get("display", task),
+            "split": spec.get("split", "—"),
+            "n": row.get("n") if row.get("n") is not None else "—",
+            "shots": row.get("num_fewshot") if row.get("num_fewshot") is not None else "—",
+            "metric": metric,
+            "auto": auto,
+            "value": _fmt(val) + (" (limit)" if row["_limited"] else ""),
+            "baseline": _fmt(bval),
+            "delta": delta,
+        })
+        # Hazard monitors (wmdp_cyber) stay in the table but never in model-index.
+        if not row["_limited"] and not spec.get("monitor") and isinstance(
+            val.get("value"), (int, float)
+        ):
+            metric_name, _, filt = metric.partition(",")
+            eval_results.append(EvalResult(
+                task_type=spec.get("task_type", "text-generation"),
+                dataset_type=spec.get("hf_dataset", task),
+                dataset_name=spec.get("display", task),
+                dataset_config=spec.get("config"),
+                dataset_split=spec.get("split"),
+                metric_type=metric_name,
+                metric_name=f"{metric_name} ({filt}, {row.get('num_fewshot')}-shot)"
+                if filt and filt != "none" else metric_name,
+                metric_value=round(float(val["value"]), 4),
+                source_name="Self-reported (lm-eval)",
+                source_url=f"https://huggingface.co/{args.repo_id}/tree/main/eval",
+            ))
+
+    license_ = args.license or _base_license(base_model, args.offline) or "other"
+    tags = ["halo", "halo-competition", "mistral", method]
+    if is_adapter:
+        tags.append("lora")
+    if teacher_model:
+        tags.append("distillation")
+    if meta.get("domain"):
+        tags.append(meta["domain"])
+    tags += args.tag
+
+    model_name = args.repo_id.split("/")[-1]
+    card_data = ModelCardData(
+        model_name=model_name,
+        license=license_,
+        language=args.language,
+        base_model=base_model,
+        base_model_relation="adapter" if is_adapter else "finetune",
+        library_name="peft" if is_adapter else "transformers",
+        pipeline_tag="text-generation",
+        datasets=[d["id"] for d in datasets] or None,
+        tags=tags,
+        eval_results=eval_results or None,
+    )
+
+    if is_adapter:
+        usage = (
+            "from peft import AutoPeftModelForCausalLM\n"
+            "from transformers import AutoTokenizer\n\n"
+            f'repo = "{args.repo_id}"\n'
+            'model = AutoPeftModelForCausalLM.from_pretrained(repo, dtype="bfloat16", device_map="auto")\n'
+            f'tok = AutoTokenizer.from_pretrained(repo)  # falls back to "{base_model}" if absent'
+        )
+    else:
+        usage = (
+            "from transformers import pipeline\n\n"
+            f'pipe = pipeline("text-generation", model="{args.repo_id}", dtype="bfloat16", device_map="auto")\n'
+            'print(pipe([{"role": "user", "content": "Hello"}], max_new_tokens=128))'
+        )
+
+    compose = (
+        f"python scripts/compose_config.py compose --method {method} "
+        f"--domain {meta.get('domain')} --student {meta.get('student_id')}"
+        + (f" --teacher {meta['teacher_id']}" if meta.get("teacher_id") else "")
+    )
+    repro = "\n".join([
+        compose,
+        f"modal run modal/halo_app.py::launch --method {method} --config {meta['config']}"
+        + (f" --max-steps {meta['max_steps']}" if meta.get("max_steps") else " --max-steps 0"),
+        "modal run modal/release_app.py::evaluate --run-id <run_id>",
+    ])
+
+    hparams = [
+        (k, ", ".join(map(str, cfg[k])) if isinstance(cfg[k], list) else cfg[k])
+        for k in HPARAM_KEYS
+        if k in cfg
+    ]
+    if meta.get("max_steps") and "max_steps" not in cfg:
+        hparams.append(("max_steps (CLI)", meta["max_steps"]))
+
+    elapsed = meta.get("elapsed_sec")
+    status_label, status_note = STATUSES[args.status]
+    method_label = {"sft": "Supervised fine-tuning", "teacher-distill": "Teacher distillation"}.get(
+        method, method
+    ) + (" (LoRA)" if is_adapter else " (full fine-tune)")
+
+    env = Environment(
+        loader=FileSystemLoader(str(_HUB)), undefined=StrictUndefined,
+        trim_blocks=False, keep_trailing_newline=True,
+    )
+    body = env.get_template("card_template.md.j2").render(
+        card_data=card_data.to_yaml(),
+        title=args.title or model_name,
+        summary=args.summary or (
+            f"{method_label} of {base_model} on the `{meta.get('domain')}` domain mix, "
+            "trained with Halo for the White Circle Halo Competition."
+        ),
+        status_label=status_label.capitalize(),
+        status_note=status_note,
+        base_model=base_model,
+        teacher_model=teacher_model,
+        method_label=method_label,
+        weights_label="LoRA adapter (load on top of the base model)" if is_adapter else "Full weights",
+        domain=meta.get("domain") or "—",
+        halo_url=HALO_URL,
+        halo_image=meta.get("halo_image", "—"),
+        run_id=meta.get("run_id", run_dir.name),
+        usage_snippet=usage,
+        datasets=datasets,
+        hparams=hparams,
+        hardware=f"{meta.get('nproc', 1)}× NVIDIA H100 80GB (Modal)",
+        wall_clock=f"{elapsed / 3600:.2f} h" if isinstance(elapsed, (int, float)) else "—",
+        max_steps=meta.get("max_steps") or "— (full epochs)",
+        exit_code=meta.get("exit_code", "—"),
+        eval_rows=rows,
+        lm_eval_version=(first_doc or {}).get("lm_eval_version") or "?",
+        eval_seed=(first_doc or {}).get("seed", "—"),
+        chat_template_applied=(first_doc or {}).get("apply_chat_template", False),
+        has_baseline=bool(base_rows),
+        baseline_name=args.baseline_name or "Baseline",
+        limited=limited,
+        extra_limitations=args.limitation,
+        repro=repro,
+        git_commit=_git_commit(),
+    )
+    if args.status == "submission" and (limited or not eval_results):
+        print("warn: status=submission but no full (non --limit) eval rows", file=sys.stderr)
+    return body
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--run-dir", required=True, help="local copy of /runs/<run_id>")
+    ap.add_argument("--repo-id", required=True, help="<user-or-org>/<model-name>")
+    ap.add_argument("--status", required=True, choices=sorted(STATUSES))
+    ap.add_argument("--baseline", action="append", default=[], help="baseline results.json (repeatable)")
+    ap.add_argument("--baseline-name", default="")
+    ap.add_argument("--license", default="", help="default: base model's licence from the Hub")
+    ap.add_argument("--language", nargs="+", default=["en"])
+    ap.add_argument("--tag", action="append", default=[])
+    ap.add_argument("--limitation", action="append", default=[], help="extra limitation bullet")
+    ap.add_argument("--title", default="")
+    ap.add_argument("--summary", default="")
+    ap.add_argument("--offline", action="store_true", help="skip Hub licence lookup")
+    ap.add_argument("--out", default="", help="default: <run-dir>/README.md")
+    args = ap.parse_args()
+
+    card = build(args)
+    out = Path(args.out) if args.out else Path(args.run_dir) / "README.md"
+    out.write_text(card, encoding="utf-8")
+    print(f"wrote {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

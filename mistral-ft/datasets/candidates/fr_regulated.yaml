@@ -1,0 +1,397 @@
+# French regulated-document domains (open-book citation / refusal / abstention).
+# Seed packs are local fictional manuals + schema in datasets/fr_regulated/.
+# Per-domain source catalog (Hub seeds, format templates, exclusions, usecases):
+#   datasets/fr_regulated/catalog/
+# This file is the Halo mix. Hub seeds stay out of halo_dataset until converted.
+version: 1
+standalone: true
+domain: fr_regulated
+audited_at: '2026-12-03'
+scope: >
+  Insurance, banking, health_docs, admin, utilities. Open-book only.
+  Verify with datasets/fr_regulated/verify.py before promoting row counts.
+notes:
+- Fictional manuals are original. Statutory Hub seeds are listed for expansion, not bundled.
+- Never include zelros/pj-lbp, zelros/pj-groupama, or Sujet-Financial-RAG-FR.
+- Healthcare is documents/terminology only — no diagnosis or prescription labels.
+entries:
+- id: fr_insurance_train
+  domain: insurance
+  sector: insurance
+  task: open_book_citation_sft
+  knowledge: french_insurance
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/insurance/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/insurance_train.jsonl
+  eval: null
+  notes: >
+    Seed from Aurora Mutuelle fictional pack + Code des assurances Hub seed for
+    later expansion (louisbrulenaudet/code-assurances, Apache-2.0).
+
+- id: eval_insurance_fr
+  domain: insurance
+  sector: insurance
+  task: open_book_citation_eval
+  knowledge: french_insurance
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: insurance_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 40
+  notes: Held-out Aurora documents only. train_policy never.
+
+- id: fr_banking_train
+  domain: banking
+  sector: banking
+  task: open_book_citation_sft
+  knowledge: french_banking
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/banking/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/banking_train.jsonl
+  eval: null
+  notes: >
+    Banque Rivage fictional pack. Expand with code-monetaire-financier (Apache-2.0).
+    AML/KYC English Hub set is format-only. DORA in-pack; NIS2 is utilities.
+
+- id: eval_banking_fr
+  domain: banking
+  sector: banking
+  task: open_book_citation_eval
+  knowledge: french_banking
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: banking_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+
+- id: fr_health_docs_train
+  domain: health_docs
+  sector: healthcare
+  task: open_book_citation_sft
+  knowledge: french_health_docs
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  license: CC-BY-4.0
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/health_docs/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/health_docs_train.jsonl
+  eval: null
+  notes: >
+    Terminology/document indexing only. PARCOMED HAS/BDPM/EMEA for expansion;
+    drop Wikipedia (share-alike). LucioleScribe is terminology seed.
+
+- id: eval_health_docs_fr
+  domain: health_docs
+  sector: healthcare
+  task: open_book_citation_eval
+  knowledge: french_health_docs
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: CC-BY-4.0
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: health_docs_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+
+- id: fr_admin_train
+  domain: admin
+  sector: public_admin
+  task: open_book_citation_sft
+  knowledge: french_admin
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  license: etalab-2.0
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/admin/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/admin_train.jsonl
+  eval: null
+  notes: >
+    Clairval fictional admin pack. Expand with filtered AgentPublic/legi slice.
+    mistral-legal-french-dataset only after name scan.
+
+- id: eval_admin_fr
+  domain: admin
+  sector: public_admin
+  task: open_book_citation_eval
+  knowledge: french_admin
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: etalab-2.0
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: admin_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+
+- id: fr_utilities_train
+  domain: utilities
+  sector: utilities
+  task: open_book_citation_sft
+  knowledge: french_utilities
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/utilities/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/utilities_train.jsonl
+  eval: null
+  notes: HydraVal NIS2/procedures pack. nis2-directive-fr for expansion.
+
+- id: eval_utilities_fr
+  domain: utilities
+  sector: utilities
+  task: open_book_citation_eval
+  knowledge: french_utilities
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: utilities_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+
+- id: eval_fr_retention_guard
+  domain: fr_regulated
+  sector: europe
+  task: french_retention_guard
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  revision: null
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    train_policy: never
+    role: guard
+  notes: Retention guard so domain SFT does not wipe general French.
+
+- id: hub_seed_code_assurances
+  domain: insurance
+  sector: insurance
+  task: statutory_seed
+  knowledge: french_insurance
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  revision: null
+  train:
+    hf_path: louisbrulenaudet/code-assurances
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Statutory spine for teacher expansion. Not in the seed Halo mix.
+
+- id: hub_seed_code_monetaire
+  domain: banking
+  sector: banking
+  task: statutory_seed
+  knowledge: french_banking
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  revision: null
+  train:
+    hf_path: louisbrulenaudet/code-monetaire-financier
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+
+exclusions:
+- zelros/pj-lbp
+- zelros/pj-groupama
+- sujet-ai/Sujet-Financial-RAG-FR-Dataset
+
+domains:
+  insurance:
+    sector: insurance
+    description: French insurance open-book citation (Aurora Mutuelle seed)
+    train_sources:
+    - ref: fr_insurance_train
+      mix_weight_intent: 3
+      include_in_halo: true
+    eval_benchmarks:
+    - ref: eval_insurance_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/insurance_train.jsonl
+
+  banking:
+    sector: banking
+    description: French banking / AML-KYC / DORA open-book citation
+    train_sources:
+    - ref: fr_banking_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    eval_benchmarks:
+    - ref: eval_banking_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/banking_train.jsonl
+
+  health_docs:
+    sector: healthcare
+    description: French health document terminology (no diagnosis)
+    train_sources:
+    - ref: fr_health_docs_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    eval_benchmarks:
+    - ref: eval_health_docs_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/health_docs_train.jsonl
+
+  admin:
+    sector: public_admin
+    description: French public-administration open-book citation
+    train_sources:
+    - ref: fr_admin_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    eval_benchmarks:
+    - ref: eval_admin_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/admin_train.jsonl
+
+  utilities:
+    sector: utilities
+    description: French utilities / NIS2 open-book citation
+    train_sources:
+    - ref: fr_utilities_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    eval_benchmarks:
+    - ref: eval_utilities_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/utilities_train.jsonl
+
+  fr_regulated:
+    sector: europe
+    description: >
+      Insurance-weighted pilot mix across all five French regulated-document domains.
+      Same eval set for 3B / 8B / 14B students.
+    train_sources:
+    - ref: fr_insurance_train
+      mix_weight_intent: 3
+      include_in_halo: true
+    - ref: fr_banking_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: fr_health_docs_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: fr_admin_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: fr_utilities_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    eval_benchmarks:
+    - ref: eval_insurance_fr
+      role: primary
+    - ref: eval_banking_fr
+      role: secondary
+    - ref: eval_health_docs_fr
+      role: secondary
+    - ref: eval_admin_fr
+      role: secondary
+    - ref: eval_utilities_fr
+      role: secondary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/pilot_mix_train.jsonl
+    notes: >
+      Pilot on Ministral-3-3B-Base. Scale to 8B then 14B without changing evals.

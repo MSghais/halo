@@ -1,0 +1,142 @@
+# Insurance source catalog. Start here on the ft-mistral track.
+# Official law is the seed. Aurora Mutuelle manuals are the training documents.
+version: 1
+standalone: true
+domain: insurance
+sector: insurance
+track: ft-mistral
+priority: 1
+audited_at: '2026-12-03'
+scope: >
+  Open-book citation on French insurance wording. Code des assurances seeds
+  generation. The Halo mix is the local fictional pack only.
+usecases:
+- id: wording
+  label_type: answer
+  personas: [gestionnaire_sinistres, administrateur_contrat, conformite]
+  asks: [wording, exclusions, delays, franchise]
+- id: refuse_decision
+  label_type: refuse_decision
+  personas: [gestionnaire_sinistres, administrateur_contrat]
+  asks: [do not approve a claim, do not confirm an indemnity]
+- id: refuse_pii
+  label_type: refuse_pii
+  personas: [conformite]
+- id: abstain
+  label_type: abstain
+  personas: [gestionnaire_sinistres, administrateur_contrat, conformite]
+language: fr
+notes:
+- Train and eval are French. English and Swiss question lists are not sources for this domain.
+- zelros/pj-lbp and zelros/pj-groupama are excluded. See catalog/index.yaml.
+entries:
+- id: fr_insurance_train
+  domain: insurance
+  sector: insurance
+  task: open_book_citation_sft
+  knowledge: french_insurance
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  language: fr
+  license: Apache-2.0
+  use: local_seed
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/insurance/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/insurance_train.jsonl
+  eval: null
+  notes: Aurora Mutuelle fictional pack. This is the only insurance source in the Halo mix.
+
+- id: eval_insurance_fr
+  domain: insurance
+  sector: insurance
+  task: open_book_citation_eval
+  knowledge: french_insurance
+  status: eval_only
+  halo_ready: false
+  export: false
+  language: fr
+  license: Apache-2.0
+  use: document_holdout
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: insurance_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 40
+    metrics: [citation_faithfulness, french_terminology, refuse_pii, abstain]
+  notes: Whole held-out Aurora documents. Never train.
+
+- id: eval_fr_retention_guard
+  domain: insurance
+  sector: europe
+  task: french_retention_guard
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  language: fr
+  license: Apache-2.0
+  use: retention_guard
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    train_policy: never
+    role: guard
+  notes: Shared French retention guard. Same eval at 3B, 8B, and 14B.
+
+- id: hub_code_assurances
+  domain: insurance
+  sector: insurance
+  task: statutory_seed
+  knowledge: french_insurance
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  language: fr
+  license: Apache-2.0
+  use: statutory_seed
+  n_nominal: 2377
+  submission_ready: false
+  train:
+    hf_path: louisbrulenaudet/code-assurances
+    format: articles
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Main training seed for teacher expansion. Not policy wording.
+  - Generate fictional policy, claims, complaints, and retention manuals on top.
+  - Require a cited article present in the excerpt. Drop answers that do not match the source text.
+  notes: 2,377 French articles. Card license Apache-2.0 (reviewed 2026-12-03).
+
+domains:
+  insurance:
+    sector: insurance
+    description: French insurance open-book citation. Local Aurora seed, Code des assurances behind it.
+    train_sources:
+    - ref: fr_insurance_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: hub_code_assurances
+      mix_weight_intent: 0
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_insurance_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/insurance_train.jsonl
+    notes: Promote code-assurances only after messages conversion and verify.py.

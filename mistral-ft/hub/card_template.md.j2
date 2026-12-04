@@ -1,0 +1,92 @@
+---
+{{ card_data }}
+---
+
+# {{ title }}
+
+{{ summary }}
+
+> **Status: {{ status_label }}.** {{ status_note }}
+
+| | |
+| --- | --- |
+| Base model | [{{ base_model }}](https://huggingface.co/{{ base_model }}) |
+| Method | {{ method_label }}{% if teacher_model %} (teacher: [{{ teacher_model }}](https://huggingface.co/{{ teacher_model }})){% endif %} |
+| Weights in this repo | {{ weights_label }} |
+| Domain | {{ domain }} |
+| Trained with | [Halo]({{ halo_url }}) `{{ halo_image }}` |
+| Competition | White Circle Halo Competition — Mistral post-training track |
+| Run id | `{{ run_id }}` |
+
+## Usage
+
+```python
+{{ usage_snippet }}
+```
+
+## Training data
+
+{% for d in datasets -%}
+- [{{ d.id }}](https://huggingface.co/datasets/{{ d.id }}){% if d.split %} — split `{{ d.split }}`{% endif %}
+{% endfor %}
+Evaluation benchmarks below are catalogued `train_policy: never` and were not in the
+training mix (see `datasets/catalog.yaml` in the source repo). This is a statement about
+what was selected, not an n-gram decontamination audit.
+
+## Training procedure
+
+| Hyperparameter | Value |
+| --- | --- |
+{% for k, v in hparams -%}
+| `{{ k }}` | {{ v }} |
+{% endfor %}
+
+| Compute | |
+| --- | --- |
+| Hardware | {{ hardware }} |
+| Wall clock | {{ wall_clock }} |
+| Steps cap (`max_steps`) | {{ max_steps }} |
+| Exit code | {{ exit_code }} |
+
+The exact Halo YAML and run metadata are in [`halo/`](./halo) in this repo.
+
+## Evaluation
+
+{% if eval_rows -%}
+Harness: lm-eval {{ lm_eval_version }}, `hf` backend, bf16, seed {{ eval_seed }},
+chat template {{ "applied" if chat_template_applied else "not applied" }}.
+± is the standard error lm-eval reports for that metric.
+
+| Benchmark | Split | n | Shots | Metric | This model |{% if has_baseline %} {{ baseline_name }} | Δ |{% endif %}
+| --- | --- | --- | --- | --- | --- |{% if has_baseline %} --- | --- |{% endif %}
+{% for r in eval_rows -%}
+| {{ r.display }} | {{ r.split }} | {{ r.n }} | {{ r.shots }} | `{{ r.metric }}`{% if r.auto %} (auto){% endif %} | {{ r.value }} |{% if has_baseline %} {{ r.baseline }} | {{ r.delta }} |{% endif %}
+{% endfor %}
+{% if has_baseline %}
+Δ is this model minus the baseline on the same task, settings and seed. It is an
+unpaired difference; significance is not assessed in this card.
+{% endif %}
+{% if limited %}
+**Some rows used `--limit` (subset smoke). They are excluded from `model-index`.**
+{% endif %}
+Raw per-task summaries: [`eval/`](./eval).
+{% else -%}
+No evaluation has been run for this checkpoint yet.
+{% endif %}
+
+## Limitations
+
+- {{ status_label }}: {{ status_note }}
+- Evaluated only on the benchmarks above; no safety or red-team evaluation was run.
+- Inherits the base model's limitations and licence terms.
+{% for l in extra_limitations -%}
+- {{ l }}
+{% endfor %}
+
+## Reproduce
+
+```bash
+{{ repro }}
+```
+
+Source commit: `{{ git_commit }}`.

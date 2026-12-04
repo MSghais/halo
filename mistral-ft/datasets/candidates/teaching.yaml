@@ -1,0 +1,121 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: teaching
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: labs_anatiagent_mathdial_chat
+  domain: teaching
+  sector: teaching
+  task: lab_source_reuse
+  knowledge: teaching
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: anatiagent/mathdial-chat
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: train
+      max_samples: 300
+      columns:
+        messages: conversation
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-math-smoke/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/math-tutoring-smoke/sources/0
+  - source_context: {}
+    settings:
+      modality: text
+      license: see upstream eth-nlped/mathdial-chat
+      train_policy: ok
+      description: Tutoring dialogues on GSM8K-style word problems (~2.9k).
+      splits:
+        train: train (~2.3k)
+        test: test (~600)
+      sft:
+        format: chat
+        columns:
+          messages: conversation
+        notes: System prompt embeds teacher persona; good for tutoring-style task tuning.
+    sources:
+    - labs/configs/math_datasets.yaml#/datasets/mathdial_chat
+- id: labs_data_education_lesson_chat_jsonl
+  domain: teaching
+  sector: teaching
+  task: lab_source_reuse
+  knowledge: teaching
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/education-lesson-chat.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      weight: 2
+      processor: chat_drop_system
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/teaching-smoke/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      weight: 20
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/0/mix/0
+domains:
+  teaching:
+    sector: teaching
+    description: teaching sources configured in labs; candidate inventory, not an enabled training mix.
+    train_sources:
+    - ref: labs_anatiagent_mathdial_chat
+      include_in_halo: false
+    - ref: labs_data_education_lesson_chat_jsonl
+      include_in_halo: false
+    eval_benchmarks: []
+    halo_ready: false
+    halo_dataset: null
+evaluation_profiles:
+  instructions:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/instructions
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better instruction following
+    description: Verifiable instruction constraints (IFEval).
+    config: lm_eval_instructions.yaml
+    tasks:
+    - ifeval

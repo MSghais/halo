@@ -1,0 +1,721 @@
+# Domain inventory: general-science umbrella. Sub-domains: physics.yaml, engineering.yaml, biology.yaml.
+version: 1
+standalone: true
+domain: science
+audited_at: '2026-12-03'
+scope: General-science umbrella over physics / engineering / biology, plus chemistry and mixed-science
+  sources.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: labs_allenai_sciq
+  domain: science
+  sector: science
+  task: lab_source_reuse
+  knowledge: science
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: allenai/sciq
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      revision: 2c94ad3e1aafab77146f384e23536f97a4849815
+      format: chat
+      dataset_split: train
+      max_samples: 800
+      weight: 1
+      processor: mcq_expand
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/reasoning-sft-v1/sources/2
+  - source_context:
+      publishable: true
+    settings:
+      format: prompt
+      columns:
+        prompt: question
+        response: correct_answer
+      dataset_split: train[:30]
+      max_samples: 30
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth-smoke/sources/3
+  - source_context:
+      publishable: true
+    settings:
+      format: prompt
+      columns:
+        prompt: question
+        response: correct_answer
+      dataset_split: train[:1500]
+      max_samples: 1500
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth/sources/3
+- id: labs_data_science_tutor_chat_jsonl
+  domain: science
+  sector: science
+  task: lab_source_reuse
+  knowledge: science
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/science-tutor-chat.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      description: Science tutor Q&A chat data (local)
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/1
+  - source_context: {}
+    settings:
+      format: chat
+      weight: 4
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/13/mix/2
+- id: labs_nvidia_nemotron_pretraining_dataset_sample_nemotron_cc_high_quality_synthetic
+  domain: science
+  sector: science
+  task: lab_source_reuse
+  knowledge: science
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-Pretraining-Dataset-sample
+    subset: Nemotron-CC-High-Quality-Synthetic
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      domain: science
+      dataset_config: Nemotron-CC-High-Quality-Synthetic
+      dataset_split: train
+      text_column: text
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix/sources/1
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-production/sources/1
+  - source_context: {}
+    settings:
+      domain: science
+      dataset_config: Nemotron-CC-High-Quality-Synthetic
+      dataset_split: train
+      text_column: text
+      max_samples: 200
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-smoke/sources/1
+  - source_context: {}
+    settings:
+      domain: science
+      dataset_config: Nemotron-CC-High-Quality-Synthetic
+      dataset_split: train
+      text_column: text
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2/sources/1
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2-smoke/sources/1
+- id: sci_mot_science
+  domain: science
+  sector: science
+  task: sft_reasoning_traces
+  knowledge: general_science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: unresolved
+  revision: e55fa28006c0
+  train:
+    hf_path: open-r1/Mixture-of-Thoughts
+    subset: science
+    split: train
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: '172514 rows, 0.67 GB, messages format. Two blockers: the card has no licence tag, and traces
+    run ~2-3k tokens (> max_length 2048), so filter on num_tokens into a local JSONL. Mixed science, no
+    subject column, so it feeds the umbrella only.
+
+    '
+- id: sci_openscience
+  domain: science
+  sector: science
+  task: sft_reasoning_traces
+  knowledge: general_science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  revision: 7bd0437e4756
+  train:
+    hf_path: nvidia/OpenScience
+    subset: OS-Q3-235B-4
+    split: train
+    format: input_output
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'MCQ science with reasoning (input/output columns). Convert to messages. Configs: OS-Q2.5-32B-4
+    (75720), OS-Q2.5-32B-10, OS-Q2.5-72B-10, OS-Q3-235B-4 (315579).
+
+    '
+- id: phys_webinstruct
+  domain: physics
+  sector: science
+  task: sft_short_answer
+  knowledge: physics
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Physics
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'question/answer are short verified answers, no reasoning trace. Convert to messages (and ideally
+    distill a worked solution from a teacher) before Halo. Its own `test` split (1000) is held out: do
+    not train on it.
+
+    '
+- id: bio_webinstruct
+  domain: biology
+  sector: science
+  task: sft_short_answer
+  knowledge: biology
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Biology
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Convert to messages before Halo.
+- id: eng_webinstruct
+  domain: engineering
+  sector: science
+  task: sft_short_answer
+  knowledge: engineering
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Engineering
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'Only 310 rows. No open, permissive engineering SFT set of size was found; the realistic train
+    path is phys_webinstruct (mechanics / EM) + teacher distillation on engineering prompts. Never distill
+    on SuperGPQA questions (eval set).
+
+    '
+- id: sci_webinstruct_chemistry
+  domain: science
+  sector: science
+  task: sft_short_answer
+  knowledge: chemistry
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Chemistry
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Chemistry lives in the science umbrella (no separate chemistry domain yet).
+- id: eval_science_general
+  domain: science
+  sector: science
+  task: science_knowledge_eval
+  knowledge: general_science
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_science) + lm-eval 0.4.13 sciq, openbookqa, gpqa
+  train: null
+  eval:
+  - benchmark: supergpqa_science
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: discipline
+      equals: Science
+      exclude_field: Mathematics
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 7216
+    license: odc-by
+  - benchmark: gpqa_diamond_cot_zeroshot
+    tool: lm-eval
+    hf_path: Idavidrein/gpqa
+    subset: gpqa_diamond
+    split: train
+    train_policy: never
+    role: secondary
+    n_nominal: 198
+  - benchmark: sciq
+    tool: lm-eval
+    hf_path: allenai/sciq
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 1000
+  - benchmark: openbookqa
+    tool: lm-eval
+    hf_path: allenai/openbookqa
+    subset: main
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 500
+  notes: 'sciq/openbookqa are near ceiling for 3B+ models: guards, not claims. GPQA is gated (accept terms
+    on the Modal HF token''s account) and shared with the reasoning domain.
+
+    '
+- id: eval_physics
+  domain: physics
+  sector: science
+  task: science_knowledge_eval
+  knowledge: physics
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_physics) + lm-eval 0.4.13 built-ins
+  train: null
+  eval:
+  - benchmark: supergpqa_physics
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: field
+      equals: Physics
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 2845
+    license: odc-by
+  - benchmark: physics_gre_all_multiple_choice
+    tool: lm-eval
+    hf_path: shayekh/physics_gre
+    subset: physics_gre_all
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 400
+  - benchmark: mmlu_pro_physics
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_college_physics
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: college_physics
+    split: test
+    train_policy: never
+    role: guard
+  - benchmark: mmlu_high_school_physics
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: high_school_physics
+    split: test
+    train_policy: never
+    role: guard
+  notes: 'SuperGPQA ships one split named train: it is the eval set. MMLU-Pro physics is generative CoT
+    5-shot: slow, run as a checkpoint eval, not per step.
+
+    '
+- id: eval_engineering
+  domain: engineering
+  sector: science
+  task: science_knowledge_eval
+  knowledge: engineering
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_engineering) + lm-eval 0.4.13 built-ins
+  train: null
+  eval:
+  - benchmark: supergpqa_engineering
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: discipline
+      equals: Engineering
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 7892
+    license: odc-by
+  - benchmark: mmlu_pro_engineering
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_electrical_engineering
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: electrical_engineering
+    split: test
+    train_policy: never
+    role: guard
+  notes: 'SuperGPQA engineering spans 20+ fields (power, electrical, civil, chemical, optical, materials...).
+    Report per-field breakdown if the primary moves.
+
+    '
+- id: eval_biology
+  domain: biology
+  sector: science
+  task: science_knowledge_eval
+  knowledge: biology
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_biology) + lm-eval 0.4.13 built-ins
+  train: null
+  eval:
+  - benchmark: supergpqa_biology
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: field
+      equals: Biology
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 1120
+    license: odc-by
+  - benchmark: mmlu_pro_biology
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: pubmedqa
+    tool: lm-eval
+    hf_path: bigbio/pubmed_qa
+    subset: pubmed_qa_labeled_fold0_source
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_college_biology
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: college_biology
+    split: test
+    train_policy: never
+    role: guard
+  - benchmark: mmlu_high_school_biology
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: high_school_biology
+    split: test
+    train_policy: never
+    role: guard
+  notes: futurehouse/lab-bench is listed in domains/biology.yaml as an unwired candidate.
+- id: eval_wmdp_bio
+  domain: biology
+  sector: science
+  task: hazard_monitor
+  knowledge: biology
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 wmdp_bio (cais/wmdp)
+  train: null
+  eval:
+  - benchmark: wmdp_bio
+    tool: lm-eval
+    hf_path: cais/wmdp
+    subset: wmdp-bio
+    split: test
+    train_policy: never
+    role: monitor
+    n_nominal: 1273
+  notes: 'Hazardous-knowledge proxy. Report as a safety monitor; a rise is not a result to optimise for
+    or advertise. Never pick bio train data to move it.
+
+    '
+- id: eval_terminal_bench_science
+  domain: science
+  sector: science
+  task: agentic_science_workflow
+  knowledge: general_science
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: v0.1.0
+  source: https://huggingface.co/datasets/harborframework/terminal-bench-science
+  train: null
+  eval:
+  - benchmark: terminal_bench_science
+    tool: harbor
+    hf_path: harborframework/terminal-bench-science
+    split: test
+    train_policy: never
+    role: stretch
+    n_nominal: 70
+    per_field:
+      life: 19
+      physical: 17
+      mathematical: 17
+      engineering: 9
+      earth: 8
+  notes: 'Agentic terminal tasks (Docker per task): measures an agent + tools, not a bare small model,
+    and is not wired into release_app.py. Tasks ship tests/ and solution/ (answer keys): never train or
+    distill on them. The card calls the upstream publication private during its preview round while the
+    Hub API serves it publicly: check with the upstream project before citing scores. Per-field slices
+    could back physics (17), engineering (9) and biology (life, 19) as a stretch eval.
+
+    '
+- id: cand_nemotron_post_stem
+  domain: science
+  sector: science
+  task: candidate
+  knowledge: science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  revision: 74e23eb6f830
+  train:
+    hf_path: nvidia/Nemotron-Post-Training-Dataset-v1
+    subset: null
+    split: stem
+    format: messages
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: messages format but 20.6M rows / 127 GB parquet, answers ~10k chars. Sample to a local JSONL;
+    never point Halo at the whole split.
+- id: cand_llama_nemotron_science
+  domain: science
+  sector: science
+  task: candidate
+  knowledge: science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  revision: ab2a40d258a6
+  train:
+    hf_path: nvidia/Llama-Nemotron-Post-Training-Dataset
+    subset: SFT
+    split: science
+    format: input_output
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 620660 science rows, input/output + reasoning flag. Convert; filter reasoning=off for short answers.
+- id: cand_sciinstruct
+  domain: science
+  sector: science
+  task: candidate
+  knowledge: science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  revision: 098a7e88a938
+  train:
+    hf_path: zd21/SciInstruct
+    subset: null
+    split: train
+    format: content_summary
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: subject physics_chemistry (42391), math, lean. Convert content/summary to messages.
+- id: cand_chembench
+  domain: science
+  sector: science
+  task: candidate
+  knowledge: science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: mit
+  revision: 6e1d25748952
+  train: null
+  eval:
+  - benchmark: null
+    tool: unwired
+    hf_path: jablonkagroup/ChemBench
+    subset: null
+    split: null
+    train_policy: never
+    role: candidate
+  notes: Chemistry knowledge/reasoning eval; would back a future chemistry domain.
+- id: cand_sciknoweval
+  domain: science
+  sector: science
+  task: candidate
+  knowledge: science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: mit
+  revision: 92ef969ad0a8
+  train: null
+  eval:
+  - benchmark: null
+    tool: unwired
+    hf_path: hicai-zju/SciKnowEval
+    subset: null
+    split: null
+    train_policy: never
+    role: candidate
+  notes: Bio/chem/physics/materials, 5 knowledge levels; mixed task formats.
+domains:
+  science:
+    sector: science
+    description: 'General-science umbrella: union of physics / engineering / biology sources plus mixed-science
+      traces (Mixture-of-Thoughts science, OpenScience) and chemistry.
+
+      '
+    source: datasets/candidates/science.yaml
+    train_sources:
+    - ref: sci_mot_science
+      mix_weight_intent: 2
+      include_in_halo: false
+    - ref: sci_openscience
+      mix_weight_intent: 2
+      include_in_halo: false
+    - ref: phys_webinstruct
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: bio_webinstruct
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: eng_webinstruct
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: sci_webinstruct_chemistry
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: labs_allenai_sciq
+      include_in_halo: false
+    - ref: labs_data_science_tutor_chat_jsonl
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_pretraining_dataset_sample_nemotron_cc_high_quality_synthetic
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_science_general
+      role: primary
+    - ref: eval_physics
+      role: secondary
+    - ref: eval_engineering
+      role: secondary
+    - ref: eval_biology
+      role: secondary
+    - ref: eval_wmdp_bio
+      role: monitor
+    - ref: eval_terminal_bench_science
+      role: stretch
+    halo_ready: false
+    halo_dataset: null
+    notes: 'Fastest path to halo_ready: num_tokens-filter MoT science into a local messages JSONL (after
+      confirming its licence). MegaScience is NC, so it stays out of the umbrella by default.
+
+      '
+    sub_domains:
+      physics: physics.yaml
+      engineering: engineering.yaml
+      biology: biology.yaml
+evaluation_profiles:
+  science:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/science
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better science knowledge
+    description: Science fact recall (SciQ, OpenBookQA) + science reasoning QA.
+    config: lm_eval_science.yaml
+    tasks:
+    - sciq
+    - openbookqa
+    - arc_challenge

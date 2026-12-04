@@ -1,0 +1,26 @@
+{
+  "captured_at": "2026-12-03T18:46:08.427250+00:00",
+  "columns": [
+    "problem",
+    "solution",
+    "answer",
+    "problem_type",
+    "question_type",
+    "source",
+    "uuid",
+    "is_reasoning_complete",
+    "generations",
+    "correctness_math_verify",
+    "correctness_llama",
+    "finish_reasons",
+    "correctness_count",
+    "messages"
+  ],
+  "entry_id": "math_openr1",
+  "hf_path": "open-r1/OpenR1-Math-220k",
+  "n": 20,
+  "parquet": "math_openr1.parquet",
+  "revision": "e4e141ec9dea9f8326f4d347be56105859b2bd68",
+  "split": "train",
+  "subset": "default"
+}

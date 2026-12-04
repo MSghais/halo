@@ -1,0 +1,262 @@
+# Copywriting / marketing / communication domains.
+# First sources (2026-12-03): two public Hub datasets, both English, both small.
+#   - poseljacob/tweet-human-vs-ai-v5  (MIT)          -> communication (X/Twitter voice)
+#   - swunicorn/ugc-script-arena-v1    (CC-BY-NC-4.0) -> copywriting / marketing (TikTok UGC ad scripts)
+# Row counts, columns, overlaps below were read from the pinned revisions on 2026-12-03.
+# Nothing here is halo_ready: no source ships a `messages` column yet.
+version: 1
+standalone: true
+domain: marketing_comms
+audited_at: '2026-12-03'
+scope: >
+  Short-form brand / social copy: spark -> tweet in a human voice, brief -> UGC ad script,
+  and human-vs-AI tweet detection as a voice-quality probe. English only.
+notes:
+- export means the source is Hub-addressable, not permission to redistribute.
+- ugc-script-arena-v1 is CC-BY-NC-4.0 - non-commercial; check competition terms before any train use.
+- Both Hub sources are small (<3k rows). Treat as seeds for a mix, not a full domain SFT set.
+- Writer and detector tweet files share the same 619 human tweets; never put the eval files in a mix.
+- '@jacob_posel appears in both train and eval tweet files (card says "unseen-author"; 1 of 10 eval authors is not).'
+- The UGC scores come from a views-judge that is not public here; the same judge selected and graded.
+entries:
+
+# ---------------------------------------------------------------- communication (X / tweets)
+- id: tweet_writer_v5_train
+  domain: communication
+  sector: communication
+  task: social_copy_sft
+  knowledge: social_voice_x
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: MIT
+  revision: e31c49de50777fc188d217996922206bbc128463
+  stages:
+  - sft
+  train:
+    hf_path: poseljacob/tweet-human-vs-ai-v5
+    data_files: writer_train_v5.jsonl
+    split: train
+    n_rows: 619
+    format: prompt_completion
+    columns:
+      prompt: prompt          # "Spark: <8-18 word gist>"
+      completion: target_tweet
+      extra: [id, author, date, post_type, quoted_text, spark, target_voice_v5, target_viols_v5]
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Convert prompt/target_tweet to messages (user=prompt, assistant=target_tweet) before Halo.
+  - For post_type=quote (86 rows), put quoted_text in the user turn.
+  - Real tweets from 64 named public accounts; check source terms before redistributing a derived mix.
+  notes: Spark -> candid human tweet. 533 original + 86 quote posts.
+
+- id: tweet_human_vs_ai_v5_train
+  domain: communication
+  sector: communication
+  task: ai_text_detection
+  knowledge: social_voice_x
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: MIT
+  revision: e31c49de50777fc188d217996922206bbc128463
+  stages:
+  - sft
+  - preference
+  train:
+    hf_path: poseljacob/tweet-human-vs-ai-v5
+    data_files: human_vs_ai_train_v5.jsonl
+    split: train
+    n_rows: 2526
+    format: classification
+    columns:
+      text: text
+      label: label            # 1 = human, 0 = AI
+      group: group_id         # matched-topic group (1 human + up to 4 AI rewrites)
+      extra: [id, author, source, spark]
+    label_counts: {human: 619, ai_writer_v3: 619, ai_writer_v4: 619, ai_opus_casual: 362, ai_opus_std: 307}
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Not chat SFT as shipped. Either (a) classification SFT, or (b) pair human vs AI rows by
+    group_id into chosen/rejected for DPO toward a human voice.
+  - Same human tweets as tweet_writer_v5_train; do not count them twice in a mix.
+  notes: Matched-topic human vs 4 AI generators. 25% human.
+
+- id: eval_tweet_human_vs_ai_v5
+  domain: communication
+  sector: communication
+  task: ai_text_detection_eval
+  knowledge: social_voice_x
+  status: eval_only
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: MIT
+  revision: e31c49de50777fc188d217996922206bbc128463
+  train: null
+  eval:
+  - benchmark: tweet_human_vs_ai
+    tool: lm-eval
+    hf_path: poseljacob/tweet-human-vs-ai-v5
+    data_files: human_vs_ai_eval_v5.jsonl
+    train_policy: never
+    role: primary
+    n: 327
+    label_counts: {human: 71, ai_writer_v3: 71, ai_writer_v4: 71, ai_opus_casual: 62, ai_opus_std: 52}
+    metric_notes: >
+      78% AI, so always-"AI" scores acc 0.78. Report mcc as headline, acc alongside.
+  notes: >
+    Custom task hub/tasks/marketing_comms/tweet_human_vs_ai.yaml. Zero text overlap with
+    train (checked 2026-12-03); 1 author (@jacob_posel, 18 eval tweets) also in train.
+
+- id: eval_tweet_writer_v5
+  domain: communication
+  sector: communication
+  task: social_copy_eval
+  knowledge: social_voice_x
+  status: eval_only
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: MIT
+  revision: e31c49de50777fc188d217996922206bbc128463
+  train: null
+  eval:
+  - benchmark: tweet_writer_v5
+    tool: judge
+    hf_path: poseljacob/tweet-human-vs-ai-v5
+    data_files: writer_eval_v5.jsonl
+    train_policy: never
+    role: secondary
+    n: 71
+    harness: null
+  notes: >
+    Spark -> tweet, references are the 71 human eval tweets (identical to the human rows of
+    eval_tweet_human_vs_ai_v5). No lm-eval task: scoring needs a voice judge or a detector.
+    Reference traces in eval_traces/writer_v5_eval_rest_final.json.
+
+# ---------------------------------------------------------------- copywriting / marketing (UGC ads)
+- id: ugc_script_round2_winners
+  domain: copywriting
+  sector: marketing
+  task: ad_copy_sft
+  knowledge: ugc_ad_scripts
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: CC-BY-NC-4.0
+  revision: 053da9d79b147c5c19714007043376b27ae63cf3
+  stages:
+  - sft
+  train:
+    hf_path: swunicorn/ugc-script-arena-v1
+    data_files: round2_winners.jsonl
+    split: train
+    n_rows: 168
+    format: prompt_completion
+    columns:
+      prompt: brief           # "Product: ... | Creator: ... | Angle: ... | CTA: ..."
+      completion: script
+      extra: [brand, judge_score]
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - CC-BY-NC-4.0 - confirm non-commercial use is allowed for the competition before training.
+  - Model-generated (Inkling-2-Mini best-of-8 by judge), not human scripts - this is distillation.
+  - Convert brief/script to messages before Halo.
+  notes: 168 training briefs with the judge's best passing draft. No brand overlap with the test arena.
+
+- id: eval_ugc_script_arena_v1
+  domain: copywriting
+  sector: marketing
+  task: ad_copy_eval
+  knowledge: ugc_ad_scripts
+  status: eval_only
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: CC-BY-NC-4.0
+  revision: 053da9d79b147c5c19714007043376b27ae63cf3
+  train: null
+  eval:
+  - benchmark: ugc_script_arena
+    tool: judge
+    hf_path: swunicorn/ugc-script-arena-v1
+    data_files: test_arena.jsonl
+    train_policy: never
+    role: primary
+    n: 59
+    harness: null
+    reference_scores:         # mean judge P(beats real script), both orders; 0.5 = even
+      untrained_inkling: 0.41
+      claude_opus_5_5_blind: 0.535
+      writer_round3_best_of_8: 0.68
+  notes: >
+    59 held-out briefs across 21 brands (0 brand / brief overlap with round2_winners).
+    Real creator transcripts are not included; only TikTok links + views. Scoring needs a
+    pairwise judge - the source's views-judge is not in this repo, so scores are not
+    reproducible here yet. Same judge selected and graded the reference writer.
+
+domains:
+  communication:
+    sector: communication
+    description: X/Twitter voice - spark -> human-sounding tweet, plus human-vs-AI detection probe.
+    train_sources:
+    - ref: tweet_writer_v5_train
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: tweet_human_vs_ai_v5_train
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_tweet_human_vs_ai_v5
+      role: primary
+    - ref: eval_tweet_writer_v5
+      role: secondary
+    halo_ready: false
+    halo_dataset: null
+    notes: Convert writer rows to messages first. Detector rows are optional (classification or DPO pairs).
+
+  copywriting:
+    sector: marketing
+    description: Brief -> TikTok UGC ad script (hook, story, CTA).
+    train_sources:
+    - ref: ugc_script_round2_winners
+      mix_weight_intent: 1
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_ugc_script_arena_v1
+      role: primary
+    halo_ready: false
+    halo_dataset: null
+    notes: Non-commercial licence; 168 rows is a seed only. Eval needs a judge.
+
+  marketing_comms:
+    sector: marketing
+    description: >
+      Umbrella mix for copywriting / marketing / communication. Starts from the two
+      Hub seeds above; add more brand-copy sources here.
+    train_sources:
+    - ref: tweet_writer_v5_train
+      mix_weight_intent: 2
+      include_in_halo: false
+    - ref: ugc_script_round2_winners
+      mix_weight_intent: 1
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_tweet_human_vs_ai_v5
+      role: primary
+    - ref: eval_tweet_writer_v5
+      role: secondary
+    - ref: eval_ugc_script_arena_v1
+      role: secondary
+    halo_ready: false
+    halo_dataset: null
+    notes: tweet_human_vs_ai is the only automatically scored eval today.

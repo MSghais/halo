@@ -1,0 +1,323 @@
+# Modal CLI — Halo post-training (workshop)
+
+Run Halo `sft` / `teacher-distill` (and later methods) on cloud GPUs from this repo.
+Halo stays inside White Circle’s ECR image; [`halo_app.py`](halo_app.py) only wraps
+`halo launch`.
+
+| Doc | Role |
+| --- | --- |
+| **This file** | Modal command line for post-training |
+| [`../COMMANDS.md`](../COMMANDS.md) | Catalog + **preflight ladder** (local option 2 → Modal) |
+| [`../scripts/local_sft.py`](../scripts/local_sft.py) | Laptop template + train/test dataset check / 4-bit LoRA (**not** Halo) |
+| [`../POSTTRAINING.md`](../POSTTRAINING.md) | Estimand, freeze, path vs recipe |
+| [`../datasets/README.md`](../datasets/README.md) | Domain train/eval mixes |
+
+Does **not** import `labs/runners/modal` or `slm-tune`. A Modal run here is not H0 evidence.
+Run local `local_sft.py --template-only` (and optional `--load-4bit` on MiniCPM) **before**
+`::launch` when iterating YAMLs — see [`../COMMANDS.md`](../COMMANDS.md) § Preflight ladder.
+
+```text
+Laptop                         Modal (H100)                    Volume
+------                         ------------                    ------
+modal run …::launch ──────►  Halo ECR image
+                              halo launch <method> <yaml>
+                              /configs/*.yaml  ◄── mounted configs/
+                              /runs/<id>/      ──────────────►  halo-competition-runs
+                              HF cache         ──────────────►  hf-cache
+```
+
+---
+
+## 1. One-time setup
+
+From any machine with the Modal CLI (usually the laptop):
+
+```bash
+cd /path/to/ensemble_deeplearning
+
+pip install modal
+modal setup                          # browser auth
+
+# Hub downloads inside the container (gated models need a token with access)
+modal secret create huggingface HF_TOKEN=<your-hf-token>
+```
+
+Check the secret exists:
+
+```bash
+modal secret list
+```
+
+**Image pin** (provisional until Track Rules — [`../resources/TRACK.md`](../resources/TRACK.md)):
+
+`public.ecr.aws/whitecircle/halo:hopper-1.3.0`
+
+Prefer Modal Image Builder ≥ `2025.06` (`MODAL_IMAGE_BUILDER_VERSION=2025.06`), or pin
+`typing_extensions>=4.14` and `aiohttp>=3.12` on a legacy builder (Halo `human-docs/modal.md`).
+
+Volumes are created on first use: `hf-cache`, `halo-competition-runs`.
+
+---
+
+## 2. Entry points (`halo_app.py`)
+
+All commands from **repo root**. App path:
+
+`modal/halo_app.py`
+
+| Entrypoint | GPU? | What it does |
+| --- | --- | --- |
+| `::list_methods` | no | `halo launch --list` inside the image |
+| `::parse_config` | no | `HaloArgumentParser` on the YAML (unknown keys / YAML 1.1 booleans) |
+| `::dry_run` | no | Print the exact `halo launch` argv (**does not** parse the training YAML) |
+| `::launch` | **H100** | Real post-training; writes `/runs/<run_id>/meta.json` + `run.log` |
+
+Shared flags on `dry_run` / `launch`:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--method` | `sft` | Halo method: `sft`, `teacher-distill`, … |
+| `--config` | `path_smoke_gemma4_lora.yaml` | Filename under `configs/` |
+| `--nproc` | `1` | Processes; keep `1` until multi-GPU is verified on Modal |
+| `--overrides` | `""` | Extra Halo field overrides (space-separated) |
+
+`::launch` only:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--max-steps` | `10` | Caps the run (`--max_steps=` on Halo). Use `0` to leave YAML epochs alone |
+| `--report-to-none` / `--no-report-to-none` | off | Opt-out: force `--report_to=none`. Default leaves YAML `report_to` (Trackio on smoke / composed configs) |
+
+---
+
+## 3. Local scripts (no Modal GPU)
+
+Use these before spending credits:
+
+```bash
+# Domain / dataset catalog
+python datasets/list_catalog.py --domains
+python datasets/list_catalog.py --show-halo-dataset general
+
+# Exact argv Modal will run (no Halo install required)
+python scripts/launch_halo.py \
+  --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10 --dry-run
+
+python scripts/launch_halo.py \
+  --method teacher-distill --config distill_path_check.yaml --max-steps 20 --dry-run
+```
+
+---
+
+## 4. Modal — discover, parse, dry-run
+
+```bash
+# What methods the image knows
+modal run modal/halo_app.py::list_methods
+
+# CPU: HaloArgumentParser (catches unknown keys / YAML 1.1 booleans)
+modal run modal/halo_app.py::parse_config \
+  --method sft \
+  --config path_smoke_gemma4_lora.yaml
+# Must FAIL — planted max_seq_length:
+modal run modal/halo_app.py::parse_config \
+  --method sft \
+  --config parse_fail_bad_key.yaml
+
+# Resolve config + print halo launch command (argv only; does not parse YAML)
+modal run modal/halo_app.py::dry_run \
+  --method sft \
+  --config path_smoke_gemma4_lora.yaml
+
+modal run modal/halo_app.py::dry_run \
+  --method teacher-distill \
+  --config distill_path_check.yaml
+```
+
+Always `::parse_config` then `::dry_run` a new YAML once before `::launch`.
+
+---
+
+## 5. Modal — post-training (`::launch`)
+
+### 5.1 Plumbing smoke (not a Mistral claim)
+
+Proves Modal + Halo image + Hub download. Uses Gemma 4 E2B (DeepMind track) + UltraChat (`chat_ultrachat`).
+
+```bash
+modal run modal/halo_app.py::launch \
+  --method sft \
+  --config path_smoke_gemma4_lora.yaml \
+  --max-steps 10
+```
+
+### 5.2 Ministral SFT path check
+
+After [`TRACK.md`](../resources/TRACK.md) pins / derivative answer and credits exist:
+
+```bash
+modal run modal/halo_app.py::launch \
+  --method sft \
+  --config sft_path_check.yaml \
+  --max-steps 10
+```
+
+If the `mistral3` VLM wrapper is refused: extract the text tower once and retry — do **not**
+write a custom loader in this repo. Both failures → stop (see track README).
+
+### 5.3 Teacher-distill path check
+
+Stock 3B ← 8B. **Path result only** — do not overwrite the brainstorm’s 1.6–1.9B memory estimate.
+
+```bash
+modal run modal/halo_app.py::launch \
+  --method teacher-distill \
+  --config distill_path_check.yaml \
+  --max-steps 20
+```
+
+### 5.4 Domain mix (multi-dataset) post-training
+
+1. Get the Halo `dataset:` list from the catalog.
+2. Put it in a config under `configs/` (copy an existing YAML, keep comments).
+3. Dry-run, then launch.
+
+```bash
+python datasets/list_catalog.py --show-halo-dataset general
+# → dataset list: UltraChat + Tulu-3
+
+# After you add e.g. configs/sft_general_mix.yaml with that dataset: list:
+modal run modal/halo_app.py::dry_run \
+  --method sft --config sft_general_mix.yaml
+
+modal run modal/halo_app.py::launch \
+  --method sft --config sft_general_mix.yaml --max-steps 100
+```
+
+Math domain (OpenR1 paste-ready today):
+
+```bash
+python datasets/list_catalog.py --show-domain math
+python datasets/list_catalog.py --show-halo-dataset math
+```
+
+Never put catalog `eval_benchmarks` into Halo `dataset:`.
+
+### 5.5 Field overrides
+
+```bash
+modal run modal/halo_app.py::launch \
+  --method sft \
+  --config sft_path_check.yaml \
+  --max-steps 10 \
+  --overrides "learning_rate=1e-5 per_device_train_batch_size=1"
+```
+
+---
+
+## 6. Shipped configs → methods
+
+| Config file | Method | Purpose |
+| --- | --- | --- |
+| `path_smoke_gemma4_lora.yaml` | `sft` | Modal+Halo plumbing (Gemma 4 E2B) |
+| `sft_path_check.yaml` | `sft` | Ministral-3-3B-Base load + short SFT |
+| `distill_path_check.yaml` | `teacher-distill` | 3B←8B distill path check |
+
+Configs live in [`../configs/`](../configs/) and are
+mounted at `/configs` in the container. Add new YAMLs there; rebuild is automatic on the next
+`modal run` (local dir mount).
+
+---
+
+## 7. Outputs and volumes
+
+| Path in container | Volume / source |
+| --- | --- |
+| `/configs/<name>.yaml` | Local `configs/` |
+| `/runs/<run_id>/meta.json` | `halo-competition-runs` |
+| `/runs/<run_id>/run.log` | `halo-competition-runs` |
+| `/runs/<run_id>/output/` | Checkpoint dir (`--output_dir`) |
+| `/root/.cache/huggingface` | `hf-cache` |
+| `/root/.cache/huggingface/trackio/` | Trackio SQLite (`report_to: trackio`) on `hf-cache` |
+
+`meta.json` records method, config, image tag, cmd, exit code. Treat as **path result**, not a claim.
+Smoke / composed YAMLs use `report_to: trackio` and `project: halo-competition-modal`
+(local SQLite only — no Hugging Face Space). Path-check Ministral YAMLs stay `report_to: none`.
+Pass `--report-to-none` to force off for one launch.
+
+Inspect volume (Modal CLI):
+
+```bash
+modal volume ls halo-competition-runs
+modal volume get halo-competition-runs <run_id>/meta.json ./meta.json
+modal volume ls hf-cache trackio
+# copy Trackio DB locally, then: trackio show --project halo-competition-modal
+```
+
+### Auto-push to Hugging Face
+
+A successful `::launch` uploads the model, config and `meta.json` to a **private** repo,
+including short path checks. The `huggingface` secret needs a token with **write** access.
+Set these in the local shell:
+
+| Env var | Default | Effect |
+|---------|---------|--------|
+| `HALO_HF_PUSH` | `1` | `0` skips the push |
+| `HALO_HF_NAMESPACE` | token's user | Owner (user or org) of the repo |
+| `HALO_HF_REPO` | `<owner>/halo-<run id>` | Exact repo id; later runs add commits to it |
+| `HALO_HF_PUBLIC` | `0` | `1` creates the repo public |
+
+```bash
+HALO_HF_PUSH=0 modal run modal/halo_app.py::launch --method sft --config path_smoke_gemma4_lora.yaml
+```
+
+A failed push does not fail the run: see `hf_push` in `meta.json`. Evaluation and the full
+model card are still done with `release_app.py`.
+
+---
+
+## 8. GPU / scope
+
+| Shape | Status |
+| --- | --- |
+| 1× H100, LoRA / path check | Supported ([Halo #223](https://github.com/whitecircle/halo/issues/223)) |
+| `nproc` > 1 | Untested here — keep `--nproc 1` |
+| Online GRPO / vLLM second container | Out of scope for this app |
+| Multi-student × multi-domain compose | Built — `compose_config.py` / [`../COMMANDS.md`](../COMMANDS.md) §4; Modal still one cell per `::launch` |
+
+Default GPU on `::launch` is `H100`.
+
+---
+
+## 9. Troubleshooting
+
+| Symptom | What to try |
+| --- | --- |
+| Secret / 401 on Hub download | `modal secret create huggingface HF_TOKEN=...` with a token that can read the model |
+| Config not found | File must live under `configs/`; pass basename only (`sft_path_check.yaml`) |
+| `tokenizer.chat_template is not set` | Ministral-3-**Base** has no shipped template. Path-check YAMLs set `chat_template: /configs/templates/ministral3-ultrachat.jinja` and `assistant_message_template: "[/INST]"`. Confirm the jinja is under `configs/templates/` (mounted at `/configs`). Do not point at Halo's `mistral4` jinja (adds `[MODEL_SETTINGS]`). |
+| Banner then exit | Rare; if seen, set `.entrypoint([])` on the image in `halo_app.py` (Halo #223) |
+| OOM on distill path check | Expected risk on stock 3B←8B; record as path result — do not replace pruned-student estimates |
+| Want argv only | Prefer local `launch_halo.py --dry-run` or Modal `::dry_run` before `::launch` |
+| YAML / template / dataset issues on laptop | [`local_sft.py --template-only`](../scripts/local_sft.py) (option 2) before `::launch` — see [`../COMMANDS.md`](../COMMANDS.md) § Preflight ladder |
+
+---
+
+## 10. Quick card
+
+```bash
+# setup once
+pip install modal && modal setup
+modal secret create huggingface HF_TOKEN=<token>
+
+# catalog → local template check → dry-run → launch
+python datasets/list_catalog.py --show-halo-dataset general
+uv sync --group local
+uv run --group local python scripts/local_sft.py \
+  --config sft_path_check_minicpm.yaml --template-only
+# optional: uv sync --group local --group local-gpu && … --load-4bit
+modal run modal/halo_app.py::dry_run \
+  --method sft --config path_smoke_gemma4_lora.yaml
+modal run modal/halo_app.py::launch \
+  --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
+```

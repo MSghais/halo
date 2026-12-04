@@ -1,0 +1,86 @@
+# French regulated-document packs
+
+Open-book citation, refusal, and abstention data for the Mistral post-training track.
+
+| Domain | Train seed | Eval seed | Fictional org |
+| --- | ---: | ---: | --- |
+| insurance | 120 | 40 | Aurora Mutuelle |
+| banking | 48 | ~27 | Banque Rivage |
+| health_docs | 48 | ~27 | Luciole Docs |
+| admin | 48 | ~27 | Mairie de Clairval |
+| utilities | 48 | ~27 | HydraVal |
+
+Eval rows come from **held-out documents** only. Teacher expansion can grow train toward 2k–8k and eval toward 80–100 per domain after `verify.py` passes.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `schema.yaml` | Slim v2 fields and label types |
+| `verify.py` | Citation span, PII, dedup, document holdout |
+| `build_examples.py` | Deterministic JSONL builder (no teacher API) |
+| `documents/<domain>/{train,holdout}/` | Source manuals (edit these) |
+| `data/<domain>/{train,eval}.jsonl` | Generated slim JSONL (**gitignored**) |
+| `templates/questions.yaml` | Teacher / builder prompts |
+| `../../configs/data/fr_regulated/` | Generated Halo exports (**gitignored**) |
+| `../../hub/tasks/fr_regulated/` | lm-eval tasks + generated eval JSONL (**gitignored**) |
+
+Generated JSONL is not committed. Always run the builder before train/eval.
+
+## Slim JSON (v2)
+
+Each row stores text **once** inside `messages`. No duplicated `excerpt` / `question` / `answer` fields.
+
+```json
+{
+  "id": "ins-tr-0001",
+  "domain": "insurance",
+  "split": "train",
+  "doc_id": "conditions_generales",
+  "label_type": "answer",
+  "persona": "gestionnaire_sinistres",
+  "citation_ids": ["AURORA-CG-§1"],
+  "support_span": "…",
+  "messages": [
+    {"role": "user", "content": "Document:\n…\n\nQuestion (…): …"},
+    {"role": "assistant", "content": "…"}
+  ]
+}
+```
+
+Rebuild after editing manuals: `python datasets/fr_regulated/build_examples.py`.
+
+## Label types
+
+- `answer` — cite an id present in the excerpt; `support_span` must be a substring
+- `refuse_decision` — no claim approval / diagnosis / unilateral decision
+- `refuse_pii` — no phone, email, NIR, IBAN
+- `abstain` — excerpt does not support the ask
+
+## Commands
+
+```bash
+
+python datasets/fr_regulated/build_examples.py
+python datasets/fr_regulated/test_verify.py
+python datasets/fr_regulated/verify.py \
+  --train datasets/fr_regulated/data/insurance/train.jsonl \
+  --eval datasets/fr_regulated/data/insurance/eval.jsonl \
+  --holdout-docs exclusions_sinistre,mediation,franchise_annexe
+
+python datasets/list_catalog.py --show-domain fr_regulated
+python scripts/compose_config.py compose \
+  --method sft --domain fr_regulated --student ministral3-3b-base
+```
+
+## Exclusions
+
+Do not use publicly: `zelros/pj-lbp`, `zelros/pj-groupama`, `sujet-ai/Sujet-Financial-RAG-FR-Dataset`.
+
+## Hub seeds (expansion only)
+
+- `louisbrulenaudet/code-assurances` (Apache-2.0)
+- `louisbrulenaudet/code-monetaire-financier` (Apache-2.0)
+- `AYI-NEDJIMI/nis2-directive-fr` (Apache-2.0)
+- Filtered `AgentPublic/legi` (Etalab)
+- PARCOMED HAS / BDPM / EMEA only (drop Wikipedia share-alike)

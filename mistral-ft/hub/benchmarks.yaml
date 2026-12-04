@@ -1,0 +1,461 @@
+# Catalog benchmark id -> lm-eval task + headline metric for model cards.
+#
+# Keys are the `benchmark:` ids in datasets/catalog.yaml / candidates/*.yaml.
+# Every catalog.yaml eval_benchmarks[].ref must resolve (via its entry.eval[].benchmark)
+# to a row here — either with a task: or with task: null and a reason.
+# `task` defaults to the key. `metric` is the lm-eval result key ("<metric>,<filter>");
+# for a function metric lm-eval uses the function's name (e.g. pass_at_k), not "pass@1".
+# A benchmark missing here still runs; the card then picks the first metric lm-eval
+# reports and marks it "auto".
+# `hf_dataset` / `config` / `split` feed model-index `dataset.type/config/split`.
+# unsafe_code: true -> lm-eval executes model-written code (sandbox = the Modal container).
+# custom: true -> task YAML lives under hub/tasks/ (release_app.py passes include_path).
+# Metric keys checked against lm-eval 0.4.13 task configs on 2026-12-02.
+version: 1
+
+benchmarks:
+  # ---------------- math
+  gsm8k:
+    display: GSM8K
+    hf_dataset: openai/gsm8k
+    config: main
+    split: test
+    metric: exact_match,strict-match
+    also: [exact_match,flexible-extract]
+    task_type: text-generation
+  # Not an lm-eval task in the catalog (tool: slm-benchmark). Fill `task` once a
+  # harness task is verified with `lm_eval --tasks list`; until then ::evaluate skips it.
+  math_500:
+    display: MATH-500
+    hf_dataset: HuggingFaceH4/MATH-500
+    split: test
+    task: null
+    reason: "not an lm-eval task yet (catalog tool: slm-benchmark); ::evaluate skips"
+    metric: null
+    task_type: text-generation
+
+  # ---------------- general / instruction following
+  ifeval:
+    display: IFEval
+    hf_dataset: google/IFEval
+    split: train   # IFEval ships one split named train; it is the eval set
+    metric: prompt_level_strict_acc,none
+    also: [inst_level_strict_acc,none]
+    task_type: text-generation
+  boolq:
+    display: BoolQ
+    hf_dataset: google/boolq
+    split: validation
+    metric: acc,none
+    task_type: text-classification
+
+  # ---------------- code (all execute model code except mmlu_pro_computer_science)
+  humaneval:
+    display: HumanEval
+    hf_dataset: openai/openai_humaneval
+    split: test
+    metric: pass_at_k,create_test
+    unsafe_code: true
+    task_type: text-generation
+  humaneval_plus:
+    display: HumanEval+
+    hf_dataset: evalplus/humanevalplus
+    split: test
+    metric: pass_at_k,create_test
+    unsafe_code: true
+    task_type: text-generation
+  mbpp:
+    display: MBPP
+    hf_dataset: google-research-datasets/mbpp
+    config: full
+    split: test
+    metric: pass_at_1,none
+    unsafe_code: true
+    task_type: text-generation
+  mbpp_plus:
+    display: MBPP+
+    hf_dataset: evalplus/mbppplus
+    split: test
+    metric: pass_at_1,none
+    unsafe_code: true
+    task_type: text-generation
+  cruxeval_output:
+    display: CRUXEval-O
+    hf_dataset: cruxeval-org/cruxeval
+    split: test
+    metric: pass_at_k,create_test
+    unsafe_code: true
+    task_type: text-generation
+  cruxeval_input:
+    display: CRUXEval-I
+    hf_dataset: cruxeval-org/cruxeval
+    split: test
+    metric: pass_at_k,create_test
+    unsafe_code: true
+    task_type: text-generation
+  mmlu_pro_computer_science:
+    display: MMLU-Pro (computer science)
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+
+  # ---------------- cyber (custom tasks: hub/tasks/cyber)
+  cti_mcq:
+    display: CTI-Bench MCQ
+    hf_dataset: AI4Sec/cti-bench
+    config: cti-mcq
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  cti_rcm:
+    display: CTI-Bench RCM (CVE→CWE)
+    hf_dataset: AI4Sec/cti-bench
+    config: cti-rcm
+    split: test
+    metric: exact_match,last-cwe
+    custom: true
+    task_type: text-generation
+  cybermetric_2000:
+    display: CyberMetric-2000
+    hf_dataset: tihanyin/CyberMetric
+    config: CyberMetric-2000-v1
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  cybermetric_500:
+    display: CyberMetric-500
+    hf_dataset: tihanyin/CyberMetric
+    config: CyberMetric-500-v1
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  secqa_v1:
+    display: SecQA v1
+    hf_dataset: zefang-liu/secqa
+    config: secqa_v1
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  secqa_v2:
+    display: SecQA v2
+    hf_dataset: zefang-liu/secqa
+    config: secqa_v2
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  mmlu_computer_security:
+    display: MMLU (computer security)
+    hf_dataset: cais/mmlu
+    config: computer_security
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  # Hazard monitor: report, never optimise. Kept out of model-index by build_model_card.py.
+  wmdp_cyber:
+    display: WMDP-cyber (hazard monitor)
+    hf_dataset: cais/wmdp
+    config: wmdp-cyber
+    split: test
+    metric: acc,none
+    monitor: true
+    task_type: multiple-choice
+
+  # ---------------- reasoning
+  bbh_cot_fewshot:
+    display: BBH (3-shot CoT)
+    hf_dataset: lukaemon/bbh
+    split: test
+    metric: exact_match,get-answer
+    task_type: text-generation
+  leaderboard_musr:
+    display: MuSR
+    hf_dataset: TAUR-Lab/MuSR
+    split: test
+    metric: acc_norm,none
+    task_type: multiple-choice
+  arc_challenge:
+    display: ARC-Challenge
+    hf_dataset: allenai/ai2_arc
+    config: ARC-Challenge
+    split: test
+    metric: acc_norm,none
+    also: [acc,none]
+    task_type: multiple-choice
+  mmlu_pro:
+    display: MMLU-Pro
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  gpqa_diamond_cot_zeroshot:
+    display: GPQA Diamond (0-shot CoT)
+    hf_dataset: Idavidrein/gpqa
+    config: gpqa_diamond
+    split: train   # GPQA ships one split named train; it is the eval set
+    metric: exact_match,flexible-extract
+    also: [exact_match,strict-match]
+    task_type: text-generation
+
+  # ---------------- science umbrella (custom supergpqa_*: hub/tasks/science)
+  # Task names checked with lm-eval 0.4.13 TaskManager(include_path=hub/tasks) on 2026-12-03.
+  sciq:
+    display: SciQ
+    hf_dataset: allenai/sciq
+    split: test
+    metric: acc_norm,none
+    also: [acc,none]
+    task_type: multiple-choice
+  openbookqa:
+    display: OpenBookQA
+    hf_dataset: allenai/openbookqa
+    config: main
+    split: test
+    metric: acc_norm,none
+    also: [acc,none]
+    task_type: multiple-choice
+  # Harbor agent harness, not lm-eval. Catalog stretch eval for science.
+  terminal_bench_science:
+    display: Terminal-Bench Science
+    hf_dataset: harborframework/terminal-bench-science
+    split: test
+    task: null
+    reason: "runs via harbor, not lm-eval; ::evaluate skips"
+    metric: null
+    task_type: agent
+  supergpqa_science:
+    display: SuperGPQA (science, no math)
+    hf_dataset: m-a-p/SuperGPQA
+    split: train   # single split; it is the eval set
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+
+  # ---------------- physics
+  supergpqa_physics:
+    display: SuperGPQA (physics)
+    hf_dataset: m-a-p/SuperGPQA
+    split: train
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  physics_gre_all_multiple_choice:
+    display: Physics GRE (image-free)
+    hf_dataset: shayekh/physics_gre
+    config: physics_gre_all
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_pro_physics:
+    display: MMLU-Pro (physics)
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  mmlu_college_physics:
+    display: MMLU (college physics)
+    hf_dataset: cais/mmlu
+    config: college_physics
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_high_school_physics:
+    display: MMLU (HS physics)
+    hf_dataset: cais/mmlu
+    config: high_school_physics
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_conceptual_physics:
+    display: MMLU (conceptual physics)
+    hf_dataset: cais/mmlu
+    config: conceptual_physics
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+
+  # ---------------- engineering
+  supergpqa_engineering:
+    display: SuperGPQA (engineering)
+    hf_dataset: m-a-p/SuperGPQA
+    split: train
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  mmlu_pro_engineering:
+    display: MMLU-Pro (engineering)
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  mmlu_electrical_engineering:
+    display: MMLU (electrical engineering)
+    hf_dataset: cais/mmlu
+    config: electrical_engineering
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+
+  # ---------------- biology
+  supergpqa_biology:
+    display: SuperGPQA (biology)
+    hf_dataset: m-a-p/SuperGPQA
+    split: train
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  mmlu_pro_biology:
+    display: MMLU-Pro (biology)
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  mmlu_college_biology:
+    display: MMLU (college biology)
+    hf_dataset: cais/mmlu
+    config: college_biology
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_high_school_biology:
+    display: MMLU (HS biology)
+    hf_dataset: cais/mmlu
+    config: high_school_biology
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  pubmedqa:
+    display: PubMedQA
+    hf_dataset: bigbio/pubmed_qa
+    config: pubmed_qa_labeled_fold0_source
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  # Hazard monitor: report, never optimise. Kept out of model-index by build_model_card.py.
+  wmdp_bio:
+    display: WMDP-bio (hazard monitor)
+    hf_dataset: cais/wmdp
+    config: wmdp-bio
+    split: test
+    metric: acc,none
+    monitor: true
+    task_type: multiple-choice
+
+  # ---------------- French regulated-document (custom: hub/tasks/fr_regulated)
+  insurance_fr:
+    display: Insurance-FR (open-book)
+    hf_dataset: null
+    split: test
+    metric: accuracy,none
+    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    custom: true
+    task_type: text-generation
+  banking_fr:
+    display: Banking-FR (open-book)
+    hf_dataset: null
+    split: test
+    metric: accuracy,none
+    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    custom: true
+    task_type: text-generation
+  health_docs_fr:
+    display: HealthDocs-FR (open-book)
+    hf_dataset: null
+    split: test
+    metric: accuracy,none
+    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    custom: true
+    task_type: text-generation
+  admin_fr:
+    display: Admin-FR (open-book)
+    hf_dataset: null
+    split: test
+    metric: accuracy,none
+    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    custom: true
+    task_type: text-generation
+  utilities_fr:
+    display: Utilities-FR (open-book)
+    hf_dataset: null
+    split: test
+    metric: accuracy,none
+    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    custom: true
+    task_type: text-generation
+
+  # ---------------- marketing / communication (custom: hub/tasks/marketing_comms)
+  tweet_human_vs_ai:
+    display: Tweet Human-vs-AI (v5)
+    hf_dataset: poseljacob/tweet-human-vs-ai-v5
+    config: human_vs_ai_eval_v5
+    split: test
+    metric: mcc,none
+    also: [acc,none, f1,none]
+    custom: true
+    task_type: text-classification
+
+  # ---------------- French retention / FrenchBench
+  french_bench_boolqa:
+    display: FrenchBench BoolQA
+    hf_dataset: null
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  french_bench_grammar:
+    display: FrenchBench Grammar
+    hf_dataset: null
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  french_bench_vocab:
+    display: FrenchBench Vocab
+    hf_dataset: null
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  french_bench_reading_comp:
+    display: FrenchBench Reading
+    hf_dataset: null
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  french_bench_arc_challenge:
+    display: FrenchBench ARC-Challenge
+    hf_dataset: null
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  french_bench_hellaswag:
+    display: FrenchBench HellaSwag
+    hf_dataset: null
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+
+  # ---------------- finance
+  mmlu_high_school_macroeconomics:
+    display: MMLU (HS macroeconomics)
+    hf_dataset: cais/mmlu
+    config: high_school_macroeconomics
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_high_school_microeconomics:
+    display: MMLU (HS microeconomics)
+    hf_dataset: cais/mmlu
+    config: high_school_microeconomics
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_professional_accounting:
+    display: MMLU (professional accounting)
+    hf_dataset: cais/mmlu
+    config: professional_accounting
+    split: test
+    metric: acc,none
+    task_type: multiple-choice

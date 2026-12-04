@@ -1,0 +1,47 @@
+# SFT method skeleton for compose_config.py — no model / dataset (filled at compose time).
+# Knobs copied from sft_path_check.yaml. Path-check YAMLs stay frozen plumbing artifacts.
+
+# --- LoRA (path check; full FT is for pruned recipe smoke later) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 2
+
+# --- Sequence Length & Packing ---
+max_length: 2048
+packing: true
+test_size: 0.01
+conversation_field: messages
+
+# --- Output ---
+eval_strategy: "no"
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+# Trackio SQLite under HF_HOME/trackio (Modal: hf-cache volume). Local-only — no Space.
+logging_steps: 1
+logging_first_step: true
+report_to: trackio
+project: halo-competition-modal
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 2

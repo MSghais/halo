@@ -1,0 +1,31 @@
+# Local Halo pins / secrets if ever dropped here
+.env
+*.pem
+
+# Accidental relative output_dir landings
+checkpoints/
+outputs/
+
+# Compose CLI output (re-generate with compose_config.py)
+configs/generated/
+
+# convert.py output (JSONL); fixtures/parquet are committed after capture_fixtures.py
+datasets/out/
+
+# fr_regulated generated JSONL (rebuild: python datasets/fr_regulated/build_examples.py)
+datasets/fr_regulated/data/**/*.jsonl
+configs/data/fr_regulated/*.jsonl
+hub/tasks/fr_regulated/data/*.jsonl
+
+# local Trackio SQLite from scripts/local_sft.py (project halo-competition-local)
+runs/
+
+# uv env
+.venv/
+# Python bytecode
+__pycache__/
+*.pyc
+
+# small_train tables (re-generate with modal_app.py::report)
+small_train/results/
+small_train/runs/

@@ -1,0 +1,137 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: finance
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: finance_nemotron
+  domain: finance
+  sector: finance
+  task: domain_sft
+  knowledge: accounting_economics
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/finetune_jobs.yaml (finance-lora)
+  train:
+    hf_path: nvidia/Nemotron-SpecializedDomains-Finance-v1
+    split: train
+    format: prompt
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Prepare Halo messages before use.
+- id: eval_finance_mmlu
+  domain: finance
+  sector: finance
+  task: finance_knowledge_eval
+  knowledge: accounting_economics
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/eval_profiles.yaml (finance)
+  train: null
+  eval:
+  - benchmark: mmlu_professional_accounting
+    tool: lm-eval
+    profile_hint: finance
+    train_policy: never
+    role: primary
+  - benchmark: mmlu_high_school_microeconomics
+    tool: lm-eval
+    profile_hint: finance
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_high_school_macroeconomics
+    tool: lm-eval
+    profile_hint: finance
+    train_policy: never
+    role: secondary
+  - benchmark: boolq
+    tool: lm-eval
+    profile_hint: finance
+    train_policy: never
+    role: guard
+  notes: MMLU finance slices + BoolQ guard; never train.
+- id: labs_nvidia_nemotron_specializeddomains_finance_v1
+  domain: finance
+  sector: finance
+  task: lab_source_reuse
+  knowledge: finance
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: nvidia/Nemotron-SpecializedDomains-Finance-v1
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: train[:3000]
+      max_samples: 3000
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/finance-backbone/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: train[:3000]
+      max_samples: 3000
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/10/mix/0
+  - source_context:
+      stage: task_tuning
+    settings:
+      format: chat
+      dataset_split: train[:3000]
+      max_samples: 3000
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/11/mix/0
+domains:
+  finance:
+    sector: finance
+    description: Nemotron finance SFT + MMLU finance probes
+    source: finetune_jobs finance-lora; eval_profiles finance
+    train_sources:
+    - ref: finance_nemotron
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_specializeddomains_finance_v1
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_finance_mmlu
+      role: primary
+    halo_ready: false
+    halo_dataset: null
+    notes: Prepare messages before Halo.
+evaluation_profiles:
+  finance:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/finance
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better financial domain reasoning
+    description: MMLU accounting + micro/macro economics; BoolQ guard for NLU regression.
+    config: lm_eval_finance.yaml
+    tasks:
+    - mmlu_professional_accounting
+    - mmlu_high_school_microeconomics
+    - mmlu_high_school_macroeconomics
+    - boolq

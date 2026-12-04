@@ -1,0 +1,42 @@
+# Reviewed cards that are not French. Kept so the license review is not lost.
+# Not a domain catalog. Not a Halo mix. Do not cite these as training seeds.
+version: 1
+standalone: true
+focus: false
+language_policy: Train and eval for these sectors are French.
+entries:
+- id: hub_corvane_life_policy_qa
+  domain: insurance
+  language: en
+  license: CC-BY-4.0
+  n_nominal: 67
+  hf_path: sumankrsh/corvane-life-policy-qa
+  train_policy: never
+  notes: English life-policy questions. Not a French insurance source.
+
+- id: hub_swiss_insurance_sft_sample
+  domain: insurance
+  language: de
+  license: CDLA-Permissive-2.0
+  n_nominal: 50
+  hf_path: legmlai/swiss-insurance-sft-sample
+  train_policy: never
+  notes: Swiss-law chat sample. Not French law and not a format we train on.
+
+- id: hub_banking_finance_qa
+  domain: banking
+  language: en
+  license: Apache-2.0
+  n_nominal: 3002
+  hf_path: RakeshMadasani/banking-finance-qa-dataset
+  train_policy: never
+  notes: English AML/KYC questions leaning US and India. Not French banking law.
+
+- id: hub_nis2_dora_cra
+  domain: utilities
+  language: en
+  license: CC-BY-4.0
+  n_nominal: 47
+  hf_path: Devseis/nis2-dora-cra-applicability
+  train_policy: never
+  notes: English applicability rows. NIS2 training text is the French directive.

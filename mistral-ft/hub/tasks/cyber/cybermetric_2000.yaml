@@ -1,0 +1,19 @@
+# CyberMetric-2000 (tihanyin/CyberMetric, CyberMetric-2000-v1.json). n=2000. Apache-2.0.
+# The repo ships JSON files, not parquet splits: loaded with the json builder.
+task: cybermetric_2000
+dataset_path: json
+dataset_kwargs:
+  data_files:
+    test: hf://datasets/tihanyin/CyberMetric/CyberMetric-2000-v1.json
+  field: questions
+test_split: test
+output_type: multiple_choice
+doc_to_text: !function utils.cybermetric_text
+doc_to_choice: ["A", "B", "C", "D"]
+doc_to_target: !function utils.cybermetric_target
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

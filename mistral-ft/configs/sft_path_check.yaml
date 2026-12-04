@@ -1,0 +1,64 @@
+# Ministral-3 SFT path check (10 steps via CLI). Not a claim.
+# Uses Halo's generic AutoModelForCausalLM path. If the mistral3 VLM wrapper is refused,
+# extract the text tower once and retry — do not write a custom loader in this repo.
+# Stop if both loads fail (see POSTTRAINING.md).
+# Base ships no tokenizer.chat_template; UltraChat needs apply_chat_template.
+# Template + marker mirror Halo examples/sft/mistral4/* ([/INST] precedes assistant).
+# Do NOT use jinja-templates/mistral4/* here — those inject Mistral4 [MODEL_SETTINGS].
+# Launch (Modal):
+#   modal run modal/halo_app.py::launch \
+#     --method sft --config sft_path_check.yaml --max-steps 10
+# Blocked on TRACK.md pins / organiser derivative answer before treating as track work.
+
+# --- Model ---
+model_name_or_path: mistralai/Ministral-3-3B-Base-2512
+
+# --- Dataset ---
+dataset:
+- HuggingFaceH4/ultrachat_200k@train_sft
+conversation_field: messages
+# Modal mounts this configs/ tree at /configs (see modal/halo_app.py).
+chat_template: /configs/templates/ministral3-ultrachat.jinja
+assistant_message_template: "[/INST]"
+test_size: 0.01
+
+# --- LoRA (path check; full FT is for pruned recipe smoke later) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 2
+
+# --- Sequence Length & Packing ---
+max_length: 2048
+packing: true
+
+# --- Output ---
+output_dir: checkpoints/sft-path-check-ministral-3-3b
+eval_strategy: "no"
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 2

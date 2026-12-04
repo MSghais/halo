@@ -1,0 +1,327 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: language
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: french_bench_eval
+  domain: language
+  sector: europe
+  task: french_nlu
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/eval_profiles.yaml (french_smoke / french_light)
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: primary
+  - benchmark: french_bench_grammar
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  - benchmark: french_bench_vocab
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  - benchmark: french_bench_reading_comp
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  - benchmark: french_bench_arc_challenge
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  - benchmark: french_bench_hellaswag
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  notes: 'Eval-only until a Hub FR SFT train is chosen. Local language-lesson JSONL stays out of export.
+
+    '
+- id: labs_data_french_leaderboard_ifeval_jsonl
+  domain: language
+  sector: language
+  task: lab_source_reuse
+  knowledge: language
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/french-leaderboard-ifeval.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      max_samples: 600
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/french-leaderboard-sft/sources/3
+  - source_context: {}
+    settings:
+      format: chat
+      max_samples: 60
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/french-leaderboard-smoke/sources/3
+- id: labs_data_language_lesson_ar_jsonl
+  domain: language
+  sector: language
+  task: lab_source_reuse
+  knowledge: language
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/language-lesson-ar.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      weight: 12
+      processor: chat_teacher_voice
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/language-lesson/sources/1
+  - source_context: {}
+    settings:
+      format: chat
+      weight: 12
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/13/mix/1
+- id: labs_data_language_lesson_fr_jsonl
+  domain: language
+  sector: language
+  task: lab_source_reuse
+  knowledge: language
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/language-lesson-fr.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      weight: 12
+      processor: chat_teacher_voice
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/language-lesson/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      weight: 12
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/13/mix/0
+- id: labs_kurakurai_luth_sft
+  domain: language
+  sector: language
+  task: lab_source_reuse
+  knowledge: language
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: kurakurai/luth-sft
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: luth_tulu3_persona_math
+      max_samples: 1000
+      processor: chat_scholar_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/french-leaderboard-sft/sources/2
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: luth_tulu3_persona_math
+      max_samples: 80
+      processor: chat_scholar_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/french-leaderboard-smoke/sources/2
+- id: labs_kurakurai_scholar
+  domain: language
+  sector: language
+  task: lab_source_reuse
+  knowledge: language
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: kurakurai/scholar
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: scholar_cpge
+      max_samples: 1500
+      processor: chat_scholar_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/french-leaderboard-sft/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: scholar_bac
+      max_samples: 1500
+      processor: chat_scholar_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/french-leaderboard-sft/sources/1
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: scholar_cpge
+      max_samples: 100
+      processor: chat_scholar_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/french-leaderboard-smoke/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: scholar_bac
+      max_samples: 100
+      processor: chat_scholar_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/french-leaderboard-smoke/sources/1
+domains:
+  language:
+    sector: europe
+    description: French eval suite (no exportable Hub train in v1)
+    source: eval_profiles french_smoke
+    train_sources:
+    - ref: labs_data_french_leaderboard_ifeval_jsonl
+      include_in_halo: false
+    - ref: labs_data_language_lesson_ar_jsonl
+      include_in_halo: false
+    - ref: labs_data_language_lesson_fr_jsonl
+      include_in_halo: false
+    - ref: labs_kurakurai_luth_sft
+      include_in_halo: false
+    - ref: labs_kurakurai_scholar
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: french_bench_eval
+      role: primary
+    halo_ready: false
+    halo_dataset: null
+    notes: Eval-only domain until a Hub FR SFT train is catalogued.
+evaluation_profiles:
+  french_smoke:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/french_smoke
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Quick French language sanity check
+    description: FrenchBench subset capped at 25 samples/task; excludes OrangeSum legacy dataset-script
+      tasks.
+    config: lm_eval_french_smoke.yaml
+    tasks:
+    - french_bench_boolqa
+    - french_bench_grammar
+    - french_bench_vocab
+    - french_bench_reading_comp
+    - french_bench_arc_challenge
+    - french_bench_hellaswag
+  french_leaderboard_smoke:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/french_leaderboard_smoke
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Fast French leaderboard smoke (capped)
+    description: Capped FrenchBench + Kholle + IFEval-FR for CI / low-VRAM checks.
+    config: lm_eval_french_leaderboard_smoke.yaml
+    tasks:
+    - french_bench_boolqa
+    - french_bench_grammar
+    - french_bench_vocab
+    - french_bench_reading_comp
+    - french_bench_hellaswag
+    - kholle
+    - ifeval_fr
+  understanding:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/understanding
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better language understanding
+    description: NLU / reading comprehension (SuperGLUE-style multiple-choice).
+    config: lm_eval_understanding.yaml
+    tasks:
+    - boolq
+    - piqa
+    - copa
+    - rte

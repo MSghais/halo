@@ -1,0 +1,242 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: cyber
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: labs_alicankiraz0_cybersecurity_dataset_heimdall_v1_1
+  domain: cyber
+  sector: cyber
+  task: lab_source_reuse
+  knowledge: cyber
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      revision: c731f81fa7c263fc94515564a81b29652a885d28
+      format: alpaca
+      columns:
+        instruction: system
+        input: user
+        output: assistant
+      dataset_split: train
+      max_samples: 2700
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/cyber-all-v2/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: c731f81fa7c263fc94515564a81b29652a885d28
+      format: alpaca
+      columns:
+        instruction: system
+        input: user
+        output: assistant
+      dataset_split: train[:64]
+      max_samples: 64
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/cyber-all-v2-smoke/sources/1
+- id: labs_data_cyber_cve_cwe_cyber_cve_cwe_pairs_jsonl
+  domain: cyber
+  sector: cyber
+  task: lab_source_reuse
+  knowledge: cyber
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/cyber-cve-cwe/cyber-cve-cwe-pairs.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: prompt
+      columns:
+        prompt: prompt
+        response: response
+      max_samples: 180
+      weight: 1
+    sources:
+    - labs/configs/code_datasets.yaml#/presets/cyber-cve-cwe-pairs-jepa-smoke/sources/0
+    - labs/configs/code_datasets.yaml#/presets/code-cyber-pairs-jepa-smoke/sources/3
+  - source_context: {}
+    settings:
+      format: prompt
+      columns:
+        prompt: prompt
+        response: response
+      max_samples: 2700
+      weight: 1
+    sources:
+    - labs/configs/code_datasets.yaml#/presets/cyber-cve-cwe-pairs-jepa/sources/0
+    - labs/configs/code_datasets.yaml#/presets/code-cyber-pairs-jepa/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      columns:
+        prompt: prompt
+        response: response
+      max_samples: 180
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/cyber-cve-cwe-pairs-jepa-smoke/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-pairs-jepa-smoke/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      columns:
+        prompt: prompt
+        response: response
+      max_samples: 2700
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/cyber-cve-cwe-pairs-jepa/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-pairs-jepa/sources/3
+- id: labs_data_cyber_cve_cwe_cyber_cve_cwe_jsonl
+  domain: cyber
+  sector: cyber
+  task: lab_source_reuse
+  knowledge: cyber
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/cyber-cve-cwe/cyber-cve-cwe.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      max_samples: 200
+      weight: 1
+    sources:
+    - labs/configs/code_datasets.yaml#/presets/code-cyber-sft-smoke/sources/1
+  - source_context: {}
+    settings:
+      format: chat
+      max_samples: 1000
+      weight: 1
+    sources:
+    - labs/configs/code_datasets.yaml#/presets/code-cyber-sft/sources/1
+  - source_context: {}
+    settings:
+      format: chat
+      max_samples: 200
+      weight: 1
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/cyber-cve-cwe-sft-smoke/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-sft-smoke/sources/1
+  - source_context: {}
+    settings:
+      format: chat
+      max_samples: 2700
+      weight: 1
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/cyber-cve-cwe-sft/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      max_samples: 1000
+      weight: 1
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-sft/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      max_samples: 2700
+      weight: 2
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/cyber-all-v2/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      max_samples: 64
+      weight: 2
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/cyber-all-v2-smoke/sources/0
+domains:
+  cyber:
+    sector: cyber
+    description: cyber sources configured in labs; candidate inventory, not an enabled training mix.
+    train_sources:
+    - ref: labs_alicankiraz0_cybersecurity_dataset_heimdall_v1_1
+      include_in_halo: false
+    - ref: labs_data_cyber_cve_cwe_cyber_cve_cwe_pairs_jsonl
+      include_in_halo: false
+    - ref: labs_data_cyber_cve_cwe_cyber_cve_cwe_jsonl
+      include_in_halo: false
+    eval_benchmarks: []
+    halo_ready: false
+    halo_dataset: null
+evaluation_profiles:
+  cyber_knowledge:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/cyber_knowledge
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better cybersecurity domain knowledge (MCQ)
+    description: MMLU computer/security studies + WMDP-Cyber (dual-use probe); BoolQ guard. Baseline run
+      2026-10-24 (MiniCPM5-1B, int4).
+    config: lm_eval_cyber_knowledge.yaml
+    tasks:
+    - mmlu_computer_security
+    - mmlu_security_studies
+    - wmdp_cyber
+    - boolq

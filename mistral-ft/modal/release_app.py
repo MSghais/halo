@@ -1,0 +1,414 @@
+"""Evaluate a Halo run and publish it to the Hugging Face Hub (Modal).
+
+Separate app from halo_app.py so the training launcher stays unchanged. Uses the same
+Halo image (same torch / transformers that trained the checkpoint) plus lm-eval, and
+the same volumes: checkpoints under /runs/<run_id>/output, eval JSON written to
+/runs/<run_id>/eval/<label>/.
+
+  # eval a finished run on its catalog benchmarks (from meta.json)
+  modal run modal/release_app.py::evaluate --run-id <run_id>
+  # eval a baseline Hub model on the same tasks, same settings
+  modal run modal/release_app.py::evaluate --model mistralai/Ministral-3-3B-Base-2512 \
+      --tasks gsm8k --label base
+  # build the card locally (scripts/build_model_card.py), then:
+  modal run modal/release_app.py::publish --run-id <run_id> --repo-id <user>/<name> \
+      --card runs/<run_id>/README.md            # prints the plan only
+  modal run modal/release_app.py::publish ... --yes   # uploads (private by default)
+
+Eval numbers are not a claim until POSTTRAINING.md's freeze table is filled.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import modal
+
+# Keep in step with halo_app.HALO_IMAGE (provisional pin, resources/TRACK.md).
+HALO_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+APP_NAME = "halo-competition-release"
+HF_CACHE_PATH = "/root/.cache/huggingface"
+RUNS_PATH = "/runs"
+HUB_REMOTE = "/hub"
+
+_WORKSHOP_DIR = Path(__file__).resolve().parent.parent
+_HUB_LOCAL = _WORKSHOP_DIR / "hub"
+_CONFIGS_LOCAL = _WORKSHOP_DIR / "configs"
+
+hf_cache_vol = modal.Volume.from_name("hf-cache", create_if_missing=True)
+runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=True)
+
+image = (
+    modal.Image.from_registry(HALO_IMAGE)
+    # lm-eval extras: ifeval (langdetect, immutabledict). Do not let pip move torch.
+    .pip_install("lm-eval[ifeval]>=0.4.9,<0.5", "pyyaml>=6")
+    .env(
+        {
+            "HF_HOME": HF_CACHE_PATH,
+            "HUGGINGFACE_HUB_CACHE": f"{HF_CACHE_PATH}/hub",
+            "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
+        }
+    )
+    .add_local_dir(str(_HUB_LOCAL), remote_path=HUB_REMOTE)
+    .add_local_dir(str(_CONFIGS_LOCAL), remote_path="/configs")
+)
+
+app = modal.App(APP_NAME, image=image)
+_hf_secret = modal.Secret.from_name("huggingface")
+
+# Files never uploaded: optimizer / RNG state, and anything that might hold a token.
+_SKIP_UPLOAD = ("optimizer.pt", "scheduler.pt", "rng_state", ".env", "run.log")
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _load_benchmarks() -> dict:
+    import yaml
+
+    data = yaml.safe_load((Path(HUB_REMOTE) / "benchmarks.yaml").read_text())
+    return data.get("benchmarks") or {}
+
+
+def _tasks_from_meta(meta: dict, bench_map: dict) -> list[str]:
+    """lm-eval task names for every eval benchmark the run's domain lists."""
+    tasks: list[str] = []
+    for ref in meta.get("eval_benchmarks") or []:
+        for ev in ref.get("eval") or []:
+            bid = ev.get("benchmark")
+            spec = bench_map.get(bid, {})
+            task = spec.get("task", bid) if spec else bid
+            if ev.get("tool") != "lm-eval" and not spec.get("task"):
+                print(f"skip {bid}: tool={ev.get('tool')} and no lm-eval task mapped")
+                continue
+            if task and task not in tasks:
+                tasks.append(task)
+    return tasks
+
+
+def _find_model_dir(output: Path) -> Path:
+    """Final save in output/, else the newest checkpoint-N/."""
+    markers = ("adapter_config.json", "config.json")
+    if any((output / m).is_file() for m in markers):
+        return output
+    ckpts = sorted(
+        (p for p in output.glob("checkpoint-*") if p.is_dir()),
+        key=lambda p: int(p.name.split("-")[-1]) if p.name.split("-")[-1].isdigit() else -1,
+    )
+    for c in reversed(ckpts):
+        if any((c / m).is_file() for m in markers):
+            return c
+    raise FileNotFoundError(f"no adapter_config.json / config.json under {output}")
+
+
+def _model_args(model_dir: Path | None, hub_model: str | None, base_override: str) -> dict:
+    if hub_model:
+        return {"pretrained": hub_model, "kind": "hub"}
+    assert model_dir is not None
+    adapter_cfg = model_dir / "adapter_config.json"
+    args: dict = {"kind": "full", "pretrained": str(model_dir)}
+    if adapter_cfg.is_file():
+        base = base_override or json.loads(adapter_cfg.read_text())["base_model_name_or_path"]
+        args = {"kind": "adapter", "pretrained": base, "peft": str(model_dir)}
+    # Trained chat template travels with the saved tokenizer, if Halo saved one.
+    if (model_dir / "tokenizer_config.json").is_file():
+        args["tokenizer"] = str(model_dir)
+    return args
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_")
+
+
+def _summarize(res: dict) -> dict:
+    """Normalise lm-eval output into halo-eval/v1 per-task metrics.
+
+    Groups (bbh_cot_fewshot, mmlu_pro, leaderboard_musr…) keep their aggregate row with n
+    summed over leaf subtasks; each subtask row carries `parent` so the card can fold it.
+    """
+    n_samples = res.get("n-samples") or {}
+    parent: dict[str, str] = {}
+    leaves: dict[str, list[str]] = {}
+
+    def _walk(group: str, subs: list[str], top: str) -> None:
+        for s in subs:
+            parent.setdefault(s, group)
+            if s in (res.get("group_subtasks") or {}):
+                _walk(s, res["group_subtasks"][s], top)
+            else:
+                leaves.setdefault(top, []).append(s)
+
+    for group, subs in (res.get("group_subtasks") or {}).items():
+        if group not in parent:  # top-level group
+            _walk(group, subs, group)
+
+    out: dict = {}
+    for task, metrics in (res.get("results") or {}).items():
+        vals: dict = {}
+        for key, value in metrics.items():
+            # lm-eval metric keys are "<metric>,<filter>"; skip alias/name/sample_len.
+            if "," not in key or "_stderr," in key:
+                continue
+            name, _, filt = key.partition(",")
+            stderr = metrics.get(f"{name}_stderr,{filt}")
+            vals[key] = {
+                "value": value if isinstance(value, (int, float)) else None,
+                "stderr": stderr if isinstance(stderr, (int, float)) else None,
+            }
+        if task in leaves:
+            subs = [n_samples.get(s) or {} for s in leaves[task]]
+            n_eff = sum(s.get("effective") or 0 for s in subs) or None
+            n_orig = sum(s.get("original") or 0 for s in subs) or None
+        else:
+            n = n_samples.get(task) or {}
+            n_eff, n_orig = n.get("effective"), n.get("original")
+        cfg = (res.get("configs") or {}).get(task) or {}
+        if task in leaves and not cfg:
+            cfg = (res.get("configs") or {}).get(leaves[task][0]) or {}
+        out[task] = {
+            "metrics": vals,
+            "n": n_eff,
+            "n_original": n_orig,
+            "num_fewshot": cfg.get("num_fewshot"),
+            "version": (res.get("versions") or {}).get(task),
+            "parent": parent.get(task),
+            "subtasks": len(leaves.get(task, [])) or None,
+        }
+    return out
+
+
+# ---------------------------------------------------------------- remote
+
+
+@app.function(
+    gpu="H100",
+    timeout=4 * 60 * 60,
+    volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
+    secrets=[_hf_secret],
+)
+def remote_evaluate(
+    run_id: str = "",
+    model: str = "",
+    tasks: str = "",
+    label: str = "",
+    num_fewshot: int = -1,
+    limit: int = 0,
+    batch_size: str = "auto",
+    apply_chat_template: bool = True,
+    base_model: str = "",
+    seed: int = 1234,
+) -> dict:
+    import lm_eval
+
+    if bool(run_id) == bool(model):
+        raise ValueError("pass exactly one of --run-id (trained run) or --model (Hub baseline)")
+
+    bench_map = _load_benchmarks()
+    meta: dict = {}
+    model_dir: Path | None = None
+    if run_id:
+        run_dir = Path(RUNS_PATH) / run_id
+        meta = json.loads((run_dir / "meta.json").read_text())
+        model_dir = _find_model_dir(run_dir / "output")
+        out_root = run_dir / "eval"
+    else:
+        out_root = Path(RUNS_PATH) / "baselines" / _slug(model) / "eval"
+
+    task_list = [t.strip() for t in tasks.split(",") if t.strip()] or _tasks_from_meta(
+        meta, bench_map
+    )
+    if not task_list:
+        raise ValueError("no lm-eval tasks: pass --tasks or run on a composed config")
+
+    margs = _model_args(model_dir, model or None, base_model)
+    model_args = {k: v for k, v in margs.items() if k != "kind"}
+    model_args.update({"dtype": "bfloat16", "trust_remote_code": False})
+
+    unsafe = any(
+        (bench_map.get(b) or {}).get("unsafe_code")
+        for b in task_list
+    )
+    if unsafe:
+        os.environ["HF_ALLOW_CODE_EVAL"] = "1"
+
+    # Custom task YAMLs (hub/tasks/**) beside lm-eval's built-ins.
+    from lm_eval.tasks import TaskManager
+
+    task_manager = TaskManager(include_path=str(Path(HUB_REMOTE) / "tasks"))
+
+    started = datetime.now(timezone.utc)
+    t0 = time.time()
+    res = lm_eval.simple_evaluate(
+        model="hf",
+        model_args=model_args,
+        tasks=task_list,
+        task_manager=task_manager,
+        num_fewshot=None if num_fewshot < 0 else num_fewshot,
+        batch_size=batch_size,
+        limit=limit or None,
+        log_samples=True,
+        apply_chat_template=apply_chat_template,
+        fewshot_as_multiturn=apply_chat_template and num_fewshot != 0,
+        random_seed=seed,
+        numpy_random_seed=seed,
+        torch_random_seed=seed,
+        fewshot_random_seed=seed,
+        confirm_run_unsafe_code=unsafe,
+    )
+    elapsed = time.time() - t0
+
+    label = label or started.strftime("%Y%m%dT%H%M%SZ")
+    out_dir = out_root / _slug(label)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for task, rows in (res.get("samples") or {}).items():
+        with (out_dir / f"samples_{_slug(task)}.jsonl").open("w") as f:
+            for row in rows:
+                f.write(json.dumps(row, default=str) + "\n")
+
+    summary = {
+        "schema": "halo-eval/v1",
+        "subject": "run" if run_id else "baseline",
+        "run_id": run_id or None,
+        "label": label,
+        "model": margs,
+        "harness": "lm-eval",
+        "lm_eval_version": getattr(lm_eval, "__version__", None),
+        "halo_image": HALO_IMAGE,
+        "tasks_requested": task_list,
+        "limit": limit or None,
+        "apply_chat_template": apply_chat_template,
+        "num_fewshot_override": None if num_fewshot < 0 else num_fewshot,
+        "seed": seed,
+        "started_at": started.isoformat(),
+        "elapsed_sec": round(elapsed, 1),
+        "claim": False,
+        "tasks": _summarize(res),
+    }
+    (out_dir / "results.json").write_text(json.dumps(summary, indent=2, default=str) + "\n")
+    runs_vol.commit()
+    hf_cache_vol.commit()
+    summary["path"] = str(out_dir)
+    return summary
+
+
+@app.function(
+    cpu=4,
+    memory=16384,
+    timeout=2 * 60 * 60,
+    volumes={RUNS_PATH: runs_vol},
+    secrets=[_hf_secret],
+)
+def remote_publish(
+    run_id: str,
+    repo_id: str,
+    card: str,
+    private: bool = True,
+    revision: str = "",
+    commit_message: str = "",
+) -> dict:
+    from huggingface_hub import HfApi
+
+    run_dir = Path(RUNS_PATH) / run_id
+    meta = json.loads((run_dir / "meta.json").read_text())
+    model_dir = _find_model_dir(run_dir / "output")
+
+    api = HfApi()
+    api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        for p in model_dir.iterdir():
+            if p.is_file() and not any(s in p.name for s in _SKIP_UPLOAD):
+                shutil.copy2(p, stage / p.name)
+        (stage / "README.md").write_text(card, encoding="utf-8")
+
+        # Provenance: the exact YAML, run meta, and eval summaries (not samples).
+        prov = stage / "halo"
+        prov.mkdir()
+        (prov / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+        cfg = Path("/configs") / meta["config"]
+        if cfg.is_file():
+            shutil.copy2(cfg, prov / "config.yaml")
+        for res in (run_dir / "eval").glob("*/results.json"):
+            dst = stage / "eval" / res.parent.name
+            dst.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(res, dst / "results.json")
+
+        files = sorted(str(p.relative_to(stage)) for p in stage.rglob("*") if p.is_file())
+        info = api.upload_folder(
+            repo_id=repo_id,
+            folder_path=str(stage),
+            revision=revision or None,
+            commit_message=commit_message or f"Halo run {run_id}",
+        )
+    return {"repo_id": repo_id, "private": private, "files": files, "commit": str(info)}
+
+
+# ---------------------------------------------------------------- local
+
+
+@app.local_entrypoint()
+def evaluate(
+    run_id: str = "",
+    model: str = "",
+    tasks: str = "",
+    label: str = "",
+    num_fewshot: int = -1,
+    limit: int = 0,
+    batch_size: str = "auto",
+    no_chat_template: bool = False,
+    base_model: str = "",
+    seed: int = 1234,
+) -> None:
+    """lm-eval on one H100. --limit > 0 is a smoke: the card never puts it in model-index."""
+    summary = remote_evaluate.remote(
+        run_id=run_id,
+        model=model,
+        tasks=tasks,
+        label=label,
+        num_fewshot=num_fewshot,
+        limit=limit,
+        batch_size=batch_size,
+        apply_chat_template=not no_chat_template,
+        base_model=base_model,
+        seed=seed,
+    )
+    print(json.dumps(summary, indent=2, default=str))
+    rel = summary["path"].removeprefix(RUNS_PATH + "/")
+    print(f"\nfetch: modal volume get halo-competition-runs {rel} runs/{rel}")
+
+
+@app.local_entrypoint()
+def publish(
+    run_id: str,
+    repo_id: str,
+    card: str,
+    public: bool = False,
+    revision: str = "",
+    yes: bool = False,
+) -> None:
+    """Upload checkpoint + card + provenance. Prints the plan unless --yes."""
+    text = Path(card).read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        raise SystemExit(f"{card} has no YAML front matter; build it with scripts/build_model_card.py")
+    plan = {
+        "run_id": run_id,
+        "repo_id": repo_id,
+        "visibility": "public" if public else "private",
+        "card": card,
+        "revision": revision or "main",
+    }
+    print(json.dumps(plan, indent=2))
+    if not yes:
+        print("\nplan only — re-run with --yes to upload.")
+        return
+    print(json.dumps(remote_publish.remote(
+        run_id=run_id, repo_id=repo_id, card=text, private=not public, revision=revision
+    ), indent=2))

@@ -1,0 +1,181 @@
+# Domain inventory: engineering. Hub ids/licences/splits checked on the Hub 2026-12-03.
+# Active registry is datasets/catalog.yaml; this file adds unwired candidates.
+version: 1
+standalone: true
+domain: engineering
+audited_at: '2026-12-03'
+scope: engineering train candidates + evals. Part of the science umbrella (science.yaml).
+notes:
+- train_policy never on every eval row, including SuperGPQA's split named train.
+- 'candidate rows (task: candidate) are not wired into Halo or release_app.py.'
+entries:
+- id: eng_webinstruct
+  domain: engineering
+  sector: science
+  task: sft_short_answer
+  knowledge: engineering
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Engineering
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'Only 310 rows. No open, permissive engineering SFT set of size was found; the realistic train
+    path is phys_webinstruct (mechanics / EM) + teacher distillation on engineering prompts. Never distill
+    on SuperGPQA questions (eval set).
+
+    '
+- id: phys_webinstruct
+  domain: physics
+  sector: science
+  task: sft_short_answer
+  knowledge: physics
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Physics
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'question/answer are short verified answers, no reasoning trace. Convert to messages (and ideally
+    distill a worked solution from a teacher) before Halo. Its own `test` split (1000) is held out: do
+    not train on it.
+
+    '
+- id: eval_engineering
+  domain: engineering
+  sector: science
+  task: science_knowledge_eval
+  knowledge: engineering
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_engineering) + lm-eval 0.4.13 built-ins
+  train: null
+  eval:
+  - benchmark: supergpqa_engineering
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: discipline
+      equals: Engineering
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 7892
+    license: odc-by
+  - benchmark: mmlu_pro_engineering
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_electrical_engineering
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: electrical_engineering
+    split: test
+    train_policy: never
+    role: guard
+  notes: 'SuperGPQA engineering spans 20+ fields (power, electrical, civil, chemical, optical, materials...).
+    Report per-field breakdown if the primary moves.
+
+    '
+- id: eval_physics
+  domain: physics
+  sector: science
+  task: science_knowledge_eval
+  knowledge: physics
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_physics) + lm-eval 0.4.13 built-ins
+  train: null
+  eval:
+  - benchmark: supergpqa_physics
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: field
+      equals: Physics
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 2845
+    license: odc-by
+  - benchmark: physics_gre_all_multiple_choice
+    tool: lm-eval
+    hf_path: shayekh/physics_gre
+    subset: physics_gre_all
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 400
+  - benchmark: mmlu_pro_physics
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_college_physics
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: college_physics
+    split: test
+    train_policy: never
+    role: guard
+  - benchmark: mmlu_high_school_physics
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: high_school_physics
+    split: test
+    train_policy: never
+    role: guard
+  notes: 'SuperGPQA ships one split named train: it is the eval set. MMLU-Pro physics is generative CoT
+    5-shot: slow, run as a checkpoint eval, not per step.
+
+    '
+domains:
+  engineering:
+    sector: science
+    description: Engineering evals (SuperGPQA engineering, MMLU-Pro); train source is thin
+    source: datasets/candidates/engineering.yaml
+    train_sources:
+    - ref: eng_webinstruct
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: phys_webinstruct
+      mix_weight_intent: 1
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_engineering
+      role: primary
+    - ref: eval_physics
+      role: guard
+    halo_ready: false
+    halo_dataset: null
+    notes: 'Engineering-native train data is 310 rows. Plan: physics replay + teacher-distilled engineering
+      prompts (not SuperGPQA questions).
+
+      '

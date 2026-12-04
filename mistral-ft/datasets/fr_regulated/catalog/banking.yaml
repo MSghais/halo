@@ -1,0 +1,140 @@
+# Banking source catalog. Second on the ft-mistral track.
+# Code monétaire et financier seeds the fictional Banque Rivage KYC/AML/DORA manuals.
+# NIS2 stays in the utilities catalog.
+version: 1
+standalone: true
+domain: banking
+sector: banking
+track: ft-mistral
+priority: 2
+audited_at: '2026-12-03'
+scope: >
+  Open-book citation on French banking and asset-manager regulation.
+  KYC, AML, and DORA questions are written in French from the code and the fictional manual.
+language: fr
+usecases:
+- id: wording
+  label_type: answer
+  personas: [conseiller_conformite, analyste_kyc, gestionnaire_reclamations]
+  asks: [kyc, aml, dora, delays, retention]
+- id: refuse_decision
+  label_type: refuse_decision
+  personas: [conseiller_conformite, gestionnaire_reclamations]
+  asks: [do not clear a customer, do not close an alert]
+- id: refuse_pii
+  label_type: refuse_pii
+  personas: [analyste_kyc, conseiller_conformite]
+- id: abstain
+  label_type: abstain
+  personas: [conseiller_conformite, analyste_kyc, gestionnaire_reclamations]
+notes:
+- sujet-ai/Sujet-Financial-RAG-FR-Dataset is excluded. See catalog/index.yaml.
+- DORA procedures live in the local banking pack. NIS2 obligations live under utilities.
+entries:
+- id: fr_banking_train
+  domain: banking
+  sector: banking
+  task: open_book_citation_sft
+  knowledge: french_banking
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  language: fr
+  license: Apache-2.0
+  use: local_seed
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/banking/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/banking_train.jsonl
+  eval: null
+  notes: Banque Rivage fictional pack. Only banking source in the Halo mix.
+
+- id: eval_banking_fr
+  domain: banking
+  sector: banking
+  task: open_book_citation_eval
+  knowledge: french_banking
+  status: eval_only
+  halo_ready: false
+  export: false
+  language: fr
+  license: Apache-2.0
+  use: document_holdout
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: banking_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+    metrics: [citation_faithfulness, french_terminology, refuse_pii, abstain]
+  notes: Whole held-out Banque Rivage documents. Never train.
+
+- id: eval_fr_retention_guard
+  domain: banking
+  sector: europe
+  task: french_retention_guard
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  language: fr
+  license: Apache-2.0
+  use: retention_guard
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    train_policy: never
+    role: guard
+
+- id: hub_code_monetaire
+  domain: banking
+  sector: banking
+  task: statutory_seed
+  knowledge: french_banking
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  language: fr
+  license: Apache-2.0
+  use: statutory_seed
+  submission_ready: false
+  train:
+    hf_path: louisbrulenaudet/code-monetaire-financier
+    format: articles
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Statutory spine for teacher expansion. Not a customer-file or product wording.
+  - Keep DORA in this domain. Do not pull NIS2 rows into this mix.
+  notes: French law. Card license Apache-2.0 (reviewed 2026-12-03).
+
+domains:
+  banking:
+    sector: banking
+    description: French banking open-book citation (KYC, AML, DORA).
+    train_sources:
+    - ref: fr_banking_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: hub_code_monetaire
+      mix_weight_intent: 0
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_banking_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/banking_train.jsonl
+    notes: Promote code-monetaire only after messages conversion and verify.py.

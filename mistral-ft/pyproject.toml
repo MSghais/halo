@@ -1,0 +1,51 @@
+[project]
+name = "halo-competition"
+version = "0.0.0"
+description = "Halo Competition (Mistral post-training track) — launcher + local check deps. Not a claim."
+requires-python = ">=3.12"
+# Default env: what the repo-resident helpers need (list_catalog.py, launch_halo.py, modal/halo_app.py).
+# Halo itself is NOT a dependency: it ships as White Circle's image (Modal) or a separate checkout.
+dependencies = [
+    "modal>=1.5",
+    "pyyaml>=6",
+]
+
+[dependency-groups]
+# Optional laptop checks. Not needed for Modal — the Halo image brings its own torch stack.
+# local: CPU template + tiny train/test dataset check (local_sft.py --template-only) + validate.py.
+# local-gpu: add for --load-4bit LoRA on a 4–8 GB card (pulls CUDA torch — large).
+# halo: whitehalo launcher only (dry-run mount warnings). NOT the Halo training stack.
+#        Do not run whitehalo doctor/setup on SM86 laptops — images are Hopper/Blackwell only.
+local = [
+    "transformers>=5",
+    "datasets>=3",
+    "jinja2>=3",
+    "pyarrow>=15",
+    "trackio>=0.21.1,<1",
+]
+local-gpu = [
+    "torch>=2.4",
+    "peft>=0.15",
+    "bitsandbytes>=0.46; sys_platform == 'linux'",
+]
+halo = [
+    "whitehalo==1.3.0",
+]
+# small-train: small_train/local_run.py on a local GPU (with local + local-gpu).
+#   Same train_core as small_train/modal_app.py; Modal's image installs its own copy.
+small-train = [
+    "accelerate>=1.10",
+    "lm-eval[ifeval]>=0.4.9,<0.5",
+    "tensorboard>=2.17",
+]
+# hub: scripts/build_model_card.py (laptop, no GPU). Eval + upload run on Modal
+# (modal/release_app.py), whose image brings lm-eval and huggingface_hub.
+hub = [
+    "huggingface-hub>=1.0",
+    "jinja2>=3",
+]
+
+[tool.uv]
+package = false
+# Own environment: standalone from the root uv workspace (see README: not a workspace member).
+default-groups = []

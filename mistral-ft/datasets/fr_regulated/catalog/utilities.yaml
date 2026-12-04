@@ -1,0 +1,136 @@
+# Utilities and compliance source catalog. Third on the ft-mistral track.
+# Public procedure text is thin, so most training rows are synthetic.
+# Train and eval are French. DORA manuals stay in banking.
+version: 1
+standalone: true
+domain: utilities
+sector: utilities
+track: ft-mistral
+priority: 3
+audited_at: '2026-12-03'
+scope: >
+  Open-book citation on NIS2 obligations and utility incident procedures.
+  The NIS2 directive text is the seed. HydraVal manuals are the training documents.
+language: fr
+usecases:
+- id: wording
+  label_type: answer
+  personas: [operateur_incident, responsable_conformite_nis2, agent_procedure]
+  asks: [nis2 obligations, incident delays, access, continuity]
+- id: refuse_decision
+  label_type: refuse_decision
+  personas: [operateur_incident, responsable_conformite_nis2]
+  asks: [do not declare an incident closed, do not waive a control]
+- id: refuse_pii
+  label_type: refuse_pii
+  personas: [agent_procedure]
+- id: abstain
+  label_type: abstain
+  personas: [operateur_incident, responsable_conformite_nis2, agent_procedure]
+entries:
+- id: fr_utilities_train
+  domain: utilities
+  sector: utilities
+  task: open_book_citation_sft
+  knowledge: french_utilities
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  language: fr
+  license: Apache-2.0
+  use: local_seed
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/utilities/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/utilities_train.jsonl
+  eval: null
+  notes: HydraVal fictional procedures. Only utilities source in the Halo mix.
+
+- id: eval_utilities_fr
+  domain: utilities
+  sector: utilities
+  task: open_book_citation_eval
+  knowledge: french_utilities
+  status: eval_only
+  halo_ready: false
+  export: false
+  language: fr
+  license: Apache-2.0
+  use: document_holdout
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: utilities_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+    metrics: [citation_faithfulness, french_terminology, refuse_pii, abstain]
+  notes: Whole held-out HydraVal documents. Never train.
+
+- id: eval_fr_retention_guard
+  domain: utilities
+  sector: europe
+  task: french_retention_guard
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  language: fr
+  license: Apache-2.0
+  use: retention_guard
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    train_policy: never
+    role: guard
+
+- id: hub_nis2_directive_fr
+  domain: utilities
+  sector: utilities
+  task: statutory_seed
+  knowledge: french_utilities
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  language: fr
+  license: Apache-2.0
+  use: statutory_seed
+  submission_ready: false
+  train:
+    hf_path: AYI-NEDJIMI/nis2-directive-fr
+    format: directive
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: >
+    Small French NIS2 text. Card license Apache-2.0 (reviewed 2026-12-03).
+    Seed for synthetic incident and continuity procedures. Not enough rows on its own.
+
+domains:
+  utilities:
+    sector: utilities
+    description: French utilities and NIS2 open-book citation. Mostly synthetic on a small statutory seed.
+    train_sources:
+    - ref: fr_utilities_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: hub_nis2_directive_fr
+      mix_weight_intent: 0
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_utilities_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/utilities_train.jsonl
+    notes: Public French procedure text is thin. Grow this domain with French synthetic rows.

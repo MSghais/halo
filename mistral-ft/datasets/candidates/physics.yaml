@@ -1,0 +1,266 @@
+# Domain inventory: physics. Hub ids/licences/splits checked on the Hub 2026-12-03.
+# Active registry is datasets/catalog.yaml; this file adds unwired candidates.
+version: 1
+standalone: true
+domain: physics
+audited_at: '2026-12-03'
+scope: physics train candidates + evals. Part of the science umbrella (science.yaml).
+notes:
+- train_policy never on every eval row, including SuperGPQA's split named train.
+- 'candidate rows (task: candidate) are not wired into Halo or release_app.py.'
+entries:
+- id: phys_webinstruct
+  domain: physics
+  sector: science
+  task: sft_short_answer
+  knowledge: physics
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Physics
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'question/answer are short verified answers, no reasoning trace. Convert to messages (and ideally
+    distill a worked solution from a teacher) before Halo. Its own `test` split (1000) is held out: do
+    not train on it.
+
+    '
+- id: phys_megascience
+  domain: physics
+  sector: science
+  task: sft_reasoning
+  knowledge: physics
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-nc-sa-4.0
+  revision: 8df558600537
+  train:
+    hf_path: MegaScience/MegaScience
+    subset: default
+    split: train
+    filter:
+      column: subject
+      equals: physics
+    format: question_answer
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: Non-commercial licence. Check competition terms before training or releasing.
+- id: eval_physics
+  domain: physics
+  sector: science
+  task: science_knowledge_eval
+  knowledge: physics
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_physics) + lm-eval 0.4.13 built-ins
+  train: null
+  eval:
+  - benchmark: supergpqa_physics
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: field
+      equals: Physics
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 2845
+    license: odc-by
+  - benchmark: physics_gre_all_multiple_choice
+    tool: lm-eval
+    hf_path: shayekh/physics_gre
+    subset: physics_gre_all
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 400
+  - benchmark: mmlu_pro_physics
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_college_physics
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: college_physics
+    split: test
+    train_policy: never
+    role: guard
+  - benchmark: mmlu_high_school_physics
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: high_school_physics
+    split: test
+    train_policy: never
+    role: guard
+  notes: 'SuperGPQA ships one split named train: it is the eval set. MMLU-Pro physics is generative CoT
+    5-shot: slow, run as a checkpoint eval, not per step.
+
+    '
+- id: eval_science_general
+  domain: science
+  sector: science
+  task: science_knowledge_eval
+  knowledge: general_science
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_science) + lm-eval 0.4.13 sciq, openbookqa, gpqa
+  train: null
+  eval:
+  - benchmark: supergpqa_science
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: discipline
+      equals: Science
+      exclude_field: Mathematics
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 7216
+    license: odc-by
+  - benchmark: gpqa_diamond_cot_zeroshot
+    tool: lm-eval
+    hf_path: Idavidrein/gpqa
+    subset: gpqa_diamond
+    split: train
+    train_policy: never
+    role: secondary
+    n_nominal: 198
+  - benchmark: sciq
+    tool: lm-eval
+    hf_path: allenai/sciq
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 1000
+  - benchmark: openbookqa
+    tool: lm-eval
+    hf_path: allenai/openbookqa
+    subset: main
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 500
+  notes: 'sciq/openbookqa are near ceiling for 3B+ models: guards, not claims. GPQA is gated (accept terms
+    on the Modal HF token''s account) and shared with the reasoning domain.
+
+    '
+- id: cand_ugphysics
+  domain: physics
+  sector: science
+  task: candidate
+  knowledge: physics
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-nc-sa-4.0
+  revision: 523e71bc4e33
+  train: null
+  eval:
+  - benchmark: null
+    tool: unwired
+    hf_path: UGPhysics/ugphysics
+    subset: null
+    split: en
+    train_policy: never
+    role: candidate
+    n_nominal: 5520
+  notes: 13 undergrad subject configs, en/zh splits only (no train). Open-answer, needs an answer-matching
+    judge; not an lm-eval task.
+- id: cand_scibench
+  domain: physics
+  sector: science
+  task: candidate
+  knowledge: physics
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: unresolved
+  revision: 93931252bc1b
+  train: null
+  eval:
+  - benchmark: null
+    tool: unwired
+    hf_path: xw27/scibench
+    subset: null
+    split: null
+    train_policy: never
+    role: candidate
+  notes: College physics/chem numeric problems; numeric-tolerance scoring needs a custom task.
+- id: cand_olympiadbench
+  domain: physics
+  sector: science
+  task: candidate
+  knowledge: physics
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 91184b52131e
+  train: null
+  eval:
+  - benchmark: null
+    tool: unwired
+    hf_path: Hothan/OlympiadBench
+    subset: null
+    split: null
+    train_policy: never
+    role: candidate
+  notes: Has physics configs (text-only and multimodal); generative, needs answer checker.
+- id: cand_camel_physics
+  domain: physics
+  sector: science
+  task: candidate
+  knowledge: physics
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-nc-4.0
+  revision: a7a962cb4da6
+  train:
+    hf_path: camel-ai/physics
+    subset: null
+    split: train
+    format: zip_json
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: 20k synthetic GPT-4 physics Q/A by topic; ships physics.zip (not parquet); non-commercial.
+domains:
+  physics:
+    sector: science
+    description: Physics SFT candidates (WebInstruct-verified, MegaScience) + SuperGPQA/GRE/MMLU evals
+    source: datasets/candidates/physics.yaml
+    train_sources:
+    - ref: phys_webinstruct
+      mix_weight_intent: 2
+      include_in_halo: false
+    - ref: phys_megascience
+      mix_weight_intent: 1
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_physics
+      role: primary
+    - ref: eval_science_general
+      role: guard
+    halo_ready: false
+    halo_dataset: null
+    notes: Filter by category/subject and convert to messages before Halo.

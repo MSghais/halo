@@ -1,0 +1,515 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: general
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: chat_ultrachat
+  domain: general
+  sector: general
+  task: sft_chat
+  knowledge: conversational
+  status: wired_halo
+  halo_ready: true
+  export: true
+  source: configs/{path_smoke_gemma4_lora,sft_path_check}.yaml
+  train:
+    hf_path: HuggingFaceH4/ultrachat_200k
+    split: train_sft
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - HuggingFaceH4/ultrachat_200k@train_sft
+  eval: null
+  notes: Path-smoke / sft_path_check train source. Pair with domain general evals.
+- id: instruct_tulu3
+  domain: general
+  sector: general
+  task: sft_instruct
+  knowledge: instruction_mix
+  status: wired_halo
+  halo_ready: true
+  export: true
+  source: configs/distill_path_check.yaml
+  train:
+    hf_path: allenai/tulu-3-sft-mixture
+    split: train
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset: allenai/tulu-3-sft-mixture
+  eval: null
+  notes: Distill path-check train source.
+- id: instruct_alpaca
+  domain: general
+  sector: general
+  task: sft_instruct
+  knowledge: instruction_mix
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/finetune_jobs.yaml (alpaca-lora); labs/configs/datasets_presets.yaml instruct-baseline
+  train:
+    hf_path: tatsu-lab/alpaca
+    split: train
+    format: alpaca
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Convert alpaca → messages before Halo. Used as replay in instruct-baseline mixes.
+- id: eval_ifeval
+  domain: general
+  sector: general
+  task: instruction_following_eval
+  knowledge: instruction_mix
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/eval_profiles.yaml (instructions)
+  train: null
+  eval:
+  - benchmark: ifeval
+    tool: lm-eval
+    profile_hint: instructions
+    split: test
+    train_policy: never
+    role: primary
+  notes: Held-out instruction-following probe for general domain.
+- id: labs_huggingfacetb_smoltalk_all
+  domain: general
+  sector: general
+  task: lab_source_reuse
+  knowledge: general
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: HuggingFaceTB/smoltalk
+    subset: all
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_config: all
+      dataset_split: train[:500]
+      max_samples: 500
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/smoltalk-smoke/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_config: all
+      dataset_split: train[:1000]
+      max_samples: 1000
+      weight: 1
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/instruct-baseline/sources/1
+  - source_context:
+      publishable: true
+    settings:
+      format: chat
+      dataset_config: all
+      dataset_split: train[:40]
+      max_samples: 40
+      weight: 1
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth-smoke/sources/0
+  - source_context:
+      publishable: true
+    settings:
+      format: chat
+      dataset_config: all
+      dataset_split: train[:2000]
+      max_samples: 2000
+      weight: 1
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_config: all
+      dataset_split: train[:500]
+      max_samples: 500
+      description: Multi-turn reasoning/chat subset (Hub)
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/4
+- id: labs_salesforce_wikitext_wikitext_2_raw_v1
+  domain: general
+  sector: general
+  task: lab_source_reuse
+  knowledge: general
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: Salesforce/wikitext
+    subset: wikitext-2-raw-v1
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      description: WikiText-2 raw smoke — public, tiny, good CPT gate before Nemotron.
+      dataset_config: wikitext-2-raw-v1
+      dataset_split: train
+      text_column: text
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-wikitext-smoke
+- id: labs_nvidia_nemotron_cc_v2_1
+  domain: general
+  sector: general
+  task: lab_source_reuse
+  knowledge: general
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-CC-v2.1
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      domain: general
+      dataset_split: train
+      text_column: text
+      max_samples: 5000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-production/sources/0
+- id: labs_nvidia_nemotron_pretraining_dataset_sample_nemotron_cc_high_quality
+  domain: general
+  sector: general
+  task: lab_source_reuse
+  knowledge: general
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-Pretraining-Dataset-sample
+    subset: Nemotron-CC-High-Quality
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      domain: general
+      dataset_config: Nemotron-CC-High-Quality
+      dataset_split: train
+      text_column: text
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix/sources/0
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2/sources/0
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2-smoke/sources/0
+  - source_context: {}
+    settings:
+      domain: general
+      dataset_config: Nemotron-CC-High-Quality
+      dataset_split: train
+      text_column: text
+      max_samples: 200
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-smoke/sources/0
+  - source_context: {}
+    settings:
+      description: 'Legacy Transfer CPT — Nemotron-CC-High-Quality sample only (~785 rows). Prefer hybrid-cpt-mix
+        for Transfer studies; keep this for HQ-only ablations.
+
+        '
+      dataset_config: Nemotron-CC-High-Quality
+      dataset_split: train
+      text_column: text
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-nemotron-hq-only
+  - source_context: {}
+    settings:
+      description: 'Alias of hybrid-cpt-nemotron-tiny-smoke: local 4GB CPT on Nemotron sample CC-HQ with
+        corpus BPE + ModernGPT base (prepare-h5-tiny-base).
+
+        '
+      dataset_config: Nemotron-CC-High-Quality
+      dataset_split: train
+      text_column: text
+      max_samples: 400
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-local-bpe
+  - source_context: {}
+    settings:
+      description: 'Default hybrid CPT smoke from NVIDIA Nemotron-Pretraining-Dataset-sample (Nemotron-CC-High-Quality
+        subset). Collection: https://huggingface.co/collections/nvidia/nemotron-pre-training-datasets
+        Prefer with --hub MiniCPM (HF tokenizer). For local 4GB BPE tiny smoke use hybrid-cpt-nemotron-tiny-smoke
+        + prepare-h5-tiny-base instead.
+
+        '
+      dataset_config: Nemotron-CC-High-Quality
+      dataset_split: train
+      text_column: text
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-nemotron-smoke
+  - source_context: {}
+    settings:
+      description: 'Nemotron-CC-High-Quality sample with the local BPE ModernGPT base (--init-from checkpoints/bpe_modern/h5-tiny/final.pt
+        from prepare-h5-tiny-base). Keep max_samples small for 4GB smoke.
+
+        '
+      dataset_config: Nemotron-CC-High-Quality
+      dataset_split: train
+      text_column: text
+      max_samples: 400
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-nemotron-tiny-smoke
+  - source_context: {}
+    settings:
+      description: 'Deprecated alias of hybrid-cpt-nemotron-hq-only (HQ sample only). Prefer hybrid-cpt-mix
+        for Transfer default, or hybrid-cpt-nemotron-hq-only by name.
+
+        '
+      dataset_config: Nemotron-CC-High-Quality
+      dataset_split: train
+      text_column: text
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-nemotron-cc-hq
+- id: labs_tatsu_lab_alpaca
+  domain: general
+  sector: general
+  task: lab_source_reuse
+  knowledge: general
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: tatsu-lab/alpaca
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:500]
+      max_samples: 500
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/alpaca-smoke/sources/0
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:2000]
+      max_samples: 2000
+      weight: 4
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/instruct-baseline/sources/0
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:400]
+      max_samples: 400
+      weight: 1
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/language-lesson/sources/2
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:200]
+      max_samples: 200
+      weight: 8
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/teaching-smoke/sources/1
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:600]
+      max_samples: 600
+      weight: 1
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/finance-backbone/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/reasoning-traces/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: dce01c9b08f87459cf36a430d809084718273017
+      format: alpaca
+      dataset_split: train[:600]
+      max_samples: 600
+      weight: 1
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/reasoning-sft-v1/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      format: alpaca
+      dataset_split: train[:600]
+      max_samples: 600
+      weight: 1
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-traces/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/code-reasoning-4k/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/code-pairs-jepa/sources/3
+  - source_context:
+      stage: instruct_tuning
+    settings:
+      format: alpaca
+      dataset_split: train[:2000]
+    sources:
+    - labs/configs/experiments/exp-005.yaml#/instruct_tuning
+  - source_context:
+      stage: task_tuning
+    settings:
+      format: alpaca
+      dataset_split: train[:600]
+      max_samples: 600
+    sources:
+    - labs/configs/experiments/exp-006.yaml#/task_tuning/mix/1
+    - labs/configs/finetune_jobs.yaml#/jobs/11/mix/1
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:600]
+      max_samples: 600
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/0/mix/1
+    - labs/configs/finetune_jobs.yaml#/jobs/5/mix/1
+    - labs/configs/finetune_jobs.yaml#/jobs/10/mix/1
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train
+      max_samples: 200
+      description: General instruction tuning baseline (Hub, local-only)
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/12
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:400]
+      max_samples: 400
+      weight: 1
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/13/mix/3
+  - source_context:
+      stage: instruct_tuning
+    settings:
+      format: alpaca
+    sources:
+    - labs/configs/stages/instruct_tuning.yaml#/defaults
+  - source_context:
+      stage: task_tuning
+    settings:
+      format: alpaca
+    sources:
+    - labs/configs/stages/task_tuning.yaml#/defaults
+domains:
+  general:
+    sector: general
+    description: Chat + instruct mix (UltraChat + Tulu-3; Alpaca when converted)
+    source: datasets_presets instruct-baseline pattern; path configs wired_halo
+    train_sources:
+    - ref: chat_ultrachat
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: instruct_tulu3
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: instruct_alpaca
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: labs_huggingfacetb_smoltalk_all
+      include_in_halo: false
+    - ref: labs_salesforce_wikitext_wikitext_2_raw_v1
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_cc_v2_1
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_pretraining_dataset_sample_nemotron_cc_high_quality
+      include_in_halo: false
+    - ref: labs_tatsu_lab_alpaca
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_ifeval
+      role: primary
+    halo_ready: true
+    halo_dataset:
+    - HuggingFaceH4/ultrachat_200k@train_sft
+    - allenai/tulu-3-sft-mixture
+    notes: Path configs use single sources; this mix is the multi-train general recipe.
+evaluation_profiles:
+  instructions:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/instructions
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better instruction following
+    description: Verifiable instruction constraints (IFEval).
+    config: lm_eval_instructions.yaml
+    tasks:
+    - ifeval

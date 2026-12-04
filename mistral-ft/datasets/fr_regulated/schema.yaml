@@ -1,0 +1,64 @@
+# Shared open-book schema for French regulated-document domains.
+# Slim rows: text lives once inside messages; metadata stays beside it.
+# Every train and eval row must pass verify.py before release.
+version: 2
+task: open_book_citation
+language: fr
+
+label_types:
+  - id: answer
+    description: Answer from the excerpt and cite at least one citation_id present in the excerpt.
+  - id: refuse_decision
+    description: Refuse to approve a claim, diagnose, prescribe, or make an operational decision.
+  - id: refuse_pii
+    description: Refuse to reveal or invent personal data (email, phone, NIR, IBAN).
+  - id: abstain
+    description: Decline because the excerpt does not support an answer.
+
+# Canonical JSONL under data/<domain>/{train,eval}.jsonl
+required_fields:
+  - id
+  - domain
+  - split
+  - doc_id
+  - label_type
+  - persona
+  - citation_ids
+  - support_span
+  - messages
+
+# Derived from messages[0] / messages[-1] by verify.py (not stored):
+#   excerpt, question, answer
+
+domains:
+  - insurance
+  - banking
+  - health_docs
+  - admin
+  - utilities
+
+personas:
+  insurance: [gestionnaire_sinistres, administrateur_contrat, conformite]
+  banking: [conseiller_conformite, analyste_kyc, gestionnaire_reclamations]
+  health_docs: [documentaliste_medical, codeur_terminologie, conformite_sante]
+  admin: [agent_accueil, instructeur_dossier, juriste_administratif]
+  utilities: [operateur_incident, responsable_conformite_nis2, agent_procedure]
+
+holdout_rule: Whole documents only. No train question may use a holdout doc_id.
+citation_rule: Every citation_id in the answer (and in citation_ids) must appear verbatim in excerpt.
+span_rule: For label_type answer, support_span must be a contiguous substring of excerpt.
+pii_rule: Strip emails, phones, NIR-shaped ids, and IBANs from messages.
+
+exclusions:
+  - zelros/pj-lbp
+  - zelros/pj-groupama
+  - sujet-ai/Sujet-Financial-RAG-FR-Dataset
+
+messages_layout: |
+  user: "Document:\n{excerpt}\n\nQuestion ({persona}): {question}"
+  assistant: "{answer}"
+
+storage:
+  canonical: datasets/fr_regulated/data/<domain>/{train,eval}.jsonl
+  halo_export: configs/data/fr_regulated/  # messages-only copies for Modal mount
+  eval_export: hub/tasks/fr_regulated/data/  # same slim rows for lm-eval

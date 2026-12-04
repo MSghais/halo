@@ -1,0 +1,87 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: alignment
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: labs_anthropic_hh_rlhf
+  domain: alignment
+  sector: alignment
+  task: lab_source_reuse
+  knowledge: alignment
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - preference
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Requires method-specific preference/reward schema; do not treat as chat SFT.
+  train:
+    hf_path: Anthropic/hh-rlhf
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: hh_rlhf
+      dataset_split: train[:200]
+    sources:
+    - labs/configs/alignment/dpo.yaml#/data
+- id: labs_data_preference_smoke_jsonl
+  domain: alignment
+  sector: alignment
+  task: lab_source_reuse
+  knowledge: alignment
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - preference
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  - Requires method-specific preference/reward schema; do not treat as chat SFT.
+  train:
+    local_path: data/preference-smoke.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      stage: preference_tuning
+    settings:
+      format: preference
+      description: DPO smoke on local preference pairs
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/17
+domains:
+  alignment:
+    sector: alignment
+    description: alignment sources configured in labs; candidate inventory, not an enabled training mix.
+    train_sources:
+    - ref: labs_anthropic_hh_rlhf
+      include_in_halo: false
+    - ref: labs_data_preference_smoke_jsonl
+      include_in_halo: false
+    eval_benchmarks: []
+    halo_ready: false
+    halo_dataset: null
+evaluation_profiles: {}

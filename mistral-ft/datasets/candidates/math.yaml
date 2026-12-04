@@ -1,0 +1,2155 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: math
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: math_gsm8k_train
+  domain: math
+  sector: education
+  task: word_problems
+  knowledge: grade_school_math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/benchmark_datasets.yaml (openai/gsm8k)
+  train:
+    hf_path: openai/gsm8k
+    subset: main
+    split: train
+    format: prompt
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: Train split only. Never merge with math_gsm8k_test.
+- id: math_gsm8k_test
+  domain: math
+  sector: education
+  task: word_problems_eval
+  knowledge: grade_school_math
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/benchmark_datasets.yaml (openai/gsm8k)
+  train: null
+  eval:
+  - benchmark: gsm8k
+    tool: lm-eval
+    profile_hint: math
+    hf_path: openai/gsm8k
+    subset: main
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 1319
+  notes: 'Eval-only. Brainstorm flags ~GSM8K noise floor as crowded / high-variance for a 10-day ~1 GB
+    entry — size n before freezing as primary.
+
+    '
+- id: math_openr1
+  domain: math
+  sector: education
+  task: math_reasoning_traces
+  knowledge: competition_math_traces
+  status: repo_known
+  halo_ready: true
+  export: true
+  source: labs/configs/math_datasets.yaml (openr1_math_220k)
+  train:
+    hf_path: open-r1/OpenR1-Math-220k
+    subset: default
+    split: train
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset: open-r1/OpenR1-Math-220k
+  eval: null
+  notes: Prefer default subset (~94k). Halo-messages ready.
+- id: math_metamath
+  domain: math
+  sector: education
+  task: math_nl_cot
+  knowledge: grade_school_math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/datasets_presets.yaml (math-lora-multi)
+  train:
+    hf_path: meta-math/MetaMathQA
+    split: train
+    format: prompt
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Prompt/response (query/response). Convert before Halo. Weight 3 in math-lora-multi.
+- id: math_hendrycks_algebra
+  domain: math
+  sector: education
+  task: competition_math
+  knowledge: competition_math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/math_datasets.yaml (hendrycks_math); datasets_presets math-lora-multi
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: algebra
+    split: train
+    format: prompt
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: Train split only. Never use hendrycks test in SFT.
+- id: math_hendrycks_geometry
+  domain: math
+  sector: education
+  task: competition_math
+  knowledge: competition_math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/datasets_presets.yaml (math-lora-multi)
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: geometry
+    split: train
+    format: prompt
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: Train split only.
+- id: eval_math_500
+  domain: math
+  sector: education
+  task: competition_math_eval
+  knowledge: competition_math
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: labs/configs/math_datasets.yaml (math_500); packages/evals benchmark_datasets.yaml
+  train: null
+  eval:
+  - benchmark: math_500
+    tool: slm-benchmark
+    hf_path: HuggingFaceH4/MATH-500
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 500
+  notes: Eval-only MATH subset.
+- id: labs_eleutherai_hendrycks_math_algebra
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: algebra
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train
+      max_samples: 1000
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-math-full/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[:250]
+      max_samples: 250
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3/sources/4
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[:40]
+      max_samples: 40
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-smoke/sources/4
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[:800]
+      max_samples: 800
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-overall/sources/4
+  - source_context: {}
+    settings:
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[:1000]
+      max_samples: 1000
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-mix/sources/1
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train
+      max_samples: 700
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/1
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[1000:1700]
+      max_samples: 700
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/1
+  - source_context: {}
+    settings:
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train
+      max_samples: 1000
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-multi/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-multi-disjoint/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[250:500]
+      max_samples: 250
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[40:80]
+      max_samples: 40
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-smoke/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[800:1600]
+      max_samples: 800
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-overall/sources/3
+  - source_context: {}
+    settings:
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[:200]
+      max_samples: 200
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-reasoning-smoke/sources/0
+  - source_context:
+      publishable: true
+    settings:
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[:20]
+      max_samples: 20
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth-smoke/sources/2
+  - source_context:
+      publishable: true
+    settings:
+      format: prompt
+      dataset_config: algebra
+      dataset_split: train[:1000]
+      max_samples: 1000
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth/sources/2
+- id: labs_eleutherai_hendrycks_math_counting_and_probability
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: counting_and_probability
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: counting_and_probability
+      dataset_split: train
+      max_samples: 700
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/2
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/2
+- id: labs_eleutherai_hendrycks_math_geometry
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: geometry
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train
+      max_samples: 800
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-math-full/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train[:250]
+      max_samples: 250
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3/sources/5
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train[:40]
+      max_samples: 40
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-smoke/sources/5
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train[:400]
+      max_samples: 400
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-overall/sources/5
+  - source_context: {}
+    settings:
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train
+      max_samples: 800
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-mix/sources/2
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-multi/sources/2
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-multi-disjoint/sources/2
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train
+      max_samples: 700
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/3
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train[800:870]
+      max_samples: 70
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train[250:500]
+      max_samples: 250
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3/sources/4
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train[40:80]
+      max_samples: 40
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-smoke/sources/4
+  - source_context:
+      publishable: false
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: geometry
+      dataset_split: train[400:800]
+      max_samples: 400
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-overall/sources/4
+- id: labs_eleutherai_hendrycks_math_intermediate_algebra
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: intermediate_algebra
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: intermediate_algebra
+      dataset_split: train
+      max_samples: 700
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/4
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/4
+- id: labs_eleutherai_hendrycks_math_number_theory
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: number_theory
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: number_theory
+      dataset_split: train
+      max_samples: 700
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/5
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/5
+- id: labs_eleutherai_hendrycks_math_prealgebra
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: prealgebra
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: prealgebra
+      dataset_split: train
+      max_samples: 700
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/6
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/6
+- id: labs_eleutherai_hendrycks_math_precalculus
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: precalculus
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+      format: prompt
+      dataset_config: precalculus
+      dataset_split: train
+      max_samples: 700
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/7
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/7
+- id: labs_eleutherai_hendrycks_math
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      modality: text
+      license: mit
+      train_policy: train_split_only
+      description: MATH competition problems (7 subject configs); train ~7.5k, test ~5k.
+      splits:
+        train: per-subject train (~7.5k total)
+        test: per-subject test (~5k total) — eval only
+      sft:
+        format: prompt
+        columns:
+          prompt: problem
+          response: solution
+        notes: Prefer NL-CoT solutions; filter by level for curriculum.
+    sources:
+    - labs/configs/math_datasets.yaml#/datasets/hendrycks_math
+- id: labs_huggingfaceh4_math_500_eval
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: eval_only
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - evaluation
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  train: null
+  eval:
+  - hf_path: HuggingFaceH4/MATH-500
+    subset: null
+    train_policy: never
+    role: candidate
+  lab_configurations:
+  - source_context: {}
+    settings:
+      modality: text
+      license: see dataset card
+      train_policy: never
+      description: 500-problem MATH benchmark subset (test only).
+      splits:
+        test: test (500)
+      eval:
+        tool: slm-benchmark
+        task_or_key: math_500
+        config: packages/evals/configs/benchmark_math_500.yaml
+        limit: null
+        columns:
+          prompt: problem
+          reference: answer
+        notes: Run via slm-benchmark or slm-benchmark-task; not in default H0/finetune profiles.
+    sources:
+    - labs/configs/math_datasets.yaml#/datasets/math_500
+- id: labs_mathllms_mathcodeinstruct_mathcodeinstruct
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: MathLLMs/MathCodeInstruct
+    subset: MathCodeInstruct
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      dataset_config: MathCodeInstruct
+      format: chat
+      dataset_split: train[:200]
+      max_samples: 200
+      processor: mathcode_flatten
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/mathcode-instruct-smoke/sources/0
+- id: labs_mathllms_mathcodeinstruct
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: MathLLMs/MathCodeInstruct
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      modality: text
+      license: see dataset card
+      train_policy: ok
+      description: 'MathCoder interleaved NL + code + execution (~79k config MathCodeInstruct). H0 math×code
+        bridge only — not NL-CoT MetaMath replacement. SFT via processor mathcode_flatten (typed content
+        blocks → plain chat).
+
+        '
+      configs:
+        MathCodeInstruct: ~79k primary
+      splits:
+        train: train
+      sft:
+        format: chat
+        processor: mathcode_flatten
+        notes: Preset mathcode-instruct-smoke; keep out of multi-h0-v2.
+    sources:
+    - labs/configs/math_datasets.yaml#/datasets/mathcode_instruct
+- id: labs_tiger_lab_mathinstruct
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: TIGER-Lab/MathInstruct
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:200]
+      max_samples: 200
+      weight: 1
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-reasoning-smoke/sources/1
+  - source_context: {}
+    settings:
+      modality: text
+      license: mixed
+      train_policy: ok
+      description: MAmmoTH hybrid CoT + PoT mix (~262k). PoT-heavy rows regressed GSM8K in math-lora.
+      splits:
+        train: train (~262k)
+      sft:
+        format: alpaca
+        columns:
+          instruction: instruction
+          output: output
+        notes: 'Filter source for NL-CoT (e.g. data/CoT/gsm_rft.json, data/CoT/MATH_train.json) when GSM8K-aligned
+          tuning matters; avoid PoT-only for word-problem eval.
+
+          '
+    sources:
+    - labs/configs/math_datasets.yaml#/datasets/mathinstruct
+- id: labs_data_codex_math_qa_train_smoke_jsonl
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/codex-math-qa-train-smoke.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      columns:
+        prompt: question
+        response: reply
+      max_samples: 50
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/codex-math-qa-smoke/sources/0
+- id: labs_data_fixtures_nemotron_math_v2_smoke_sft_jsonl
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/fixtures/nemotron-math-v2-smoke-sft.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      max_samples: 40
+      weight: 1
+      processor: nemotron_math_no_tool
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-smoke/sources/1
+- id: labs_data_fixtures_nemotron_math_v2_smoke_ssl_jsonl
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    local_path: data/fixtures/nemotron-math-v2-smoke-ssl.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      max_samples: 40
+      processor: nemotron_math_no_tool
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-smoke/sources/2
+- id: labs_data_fixtures_prismmath_smoke_sft_jsonl
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/fixtures/prismmath-smoke-sft.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      max_samples: 40
+      weight: 1
+      processor: prismmath_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-smoke/sources/2
+- id: labs_data_fixtures_prismmath_smoke_ssl_jsonl
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    local_path: data/fixtures/prismmath-smoke-ssl.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      max_samples: 40
+      processor: prismmath_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-smoke/sources/3
+- id: labs_data_gsm8k_wiki_char
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    local_path: data/gsm8k_wiki_char
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      description: 'Legacy local char memmap CPT smoke — vocab must match the causal init ckpt (gsm8k_wiki_char
+        ↔ memmap-gsm8k-train+wikitext-2-modern.pt). Prefer hybrid-cpt-local-bpe for a real corpus BPE
+        check.
+
+        '
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-local-memmap
+- id: labs_data_h0_cpt_math_train_jsonl
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/h0-cpt-math-train.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings: {}
+    sources:
+    - labs/configs/experiments/exp-001.yaml#/defaults
+- id: labs_meta_math_metamathqa
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: meta-math/MetaMathQA
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: aa4f34d3d2d3231299b5b03d9b3e5a20da45aa18
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:3000]
+      max_samples: 3000
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-stack-adapt/sources/0
+  - source_context: {}
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:500]
+      max_samples: 500
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-math-smoke/sources/0
+  - source_context: {}
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:3000]
+      max_samples: 3000
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-math-full/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: aa4f34d3d2d3231299b5b03d9b3e5a20da45aa18
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:1500]
+      max_samples: 1500
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-multi-v2/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/h0-multi-v2/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:80]
+      max_samples: 80
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-multi-v2-smoke/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/h0-multi-v2-smoke/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: aa4f34d3d2d3231299b5b03d9b3e5a20da45aa18
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:250]
+      max_samples: 250
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:40]
+      max_samples: 40
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-smoke/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: aa4f34d3d2d3231299b5b03d9b3e5a20da45aa18
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:2000]
+      max_samples: 2000
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-overall/sources/0
+  - source_context: {}
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:3000]
+      max_samples: 3000
+      weight: 3
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-mix/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-multi/sources/0
+  - source_context: {}
+    settings:
+      revision: aa4f34d3d2d3231299b5b03d9b3e5a20da45aa18
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:6000]
+      max_samples: 6000
+      weight: 2
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/0
+  - source_context: {}
+    settings:
+      revision: aa4f34d3d2d3231299b5b03d9b3e5a20da45aa18
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[3000:9000]
+      max_samples: 6000
+      weight: 2
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/0
+  - source_context: {}
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[3000:6000]
+      max_samples: 3000
+      weight: 3
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-lora-multi-disjoint/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: aa4f34d3d2d3231299b5b03d9b3e5a20da45aa18
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[250:500]
+      max_samples: 250
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[40:80]
+      max_samples: 40
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-smoke/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: aa4f34d3d2d3231299b5b03d9b3e5a20da45aa18
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[2000:5000]
+      max_samples: 3000
+      weight: 2
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-overall/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:1200]
+      max_samples: 1200
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-math-reasoning-traces/sources/0
+  - source_context:
+      publishable: true
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:40]
+      max_samples: 40
+      weight: 2
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth-smoke/sources/1
+  - source_context:
+      publishable: true
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:3000]
+      max_samples: 3000
+      weight: 2
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth/sources/1
+  - source_context:
+      stage: task_tuning
+    settings:
+      format: prompt
+      columns:
+        prompt: query
+        response: response
+      dataset_split: train[:3000]
+      max_samples: 3000
+    sources:
+    - labs/configs/experiments/exp-006.yaml#/task_tuning/mix/0
+- id: labs_nvidia_nemotron_cc_math_v1_4plus
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-CC-Math-v1
+    subset: 4plus
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      domain: math
+      dataset_config: 4plus
+      dataset_split: train
+      text_column: text
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-production/sources/2
+  - source_context: {}
+    settings:
+      description: 'Full Nemotron-CC-Math-v1 (4plus). Huge — always set max_samples / streaming caps for
+        smoke. Collection item from Nemotron-Pre-Training-Datasets.
+
+        '
+      dataset_config: 4plus
+      dataset_split: train
+      text_column: text
+      max_samples: 20000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-nemotron-cc-math-v1
+- id: labs_nvidia_nemotron_math_humanreasoning
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-Math-HumanReasoning
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      dataset_split: train
+      max_samples: 250
+      processor: humanreasoning_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-overall/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      dataset_split: train[:40]
+      max_samples: 40
+      processor: humanreasoning_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-smoke/sources/1
+- id: labs_nvidia_nemotron_math_v2
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-Math-v2
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      revision: 8e793210e175b6406c752a870f585f62de98c0d3
+      format: chat
+      dataset_split: medium[:250]
+      max_samples: 250
+      processor: nemotron_math_no_tool
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 8e793210e175b6406c752a870f585f62de98c0d3
+      format: chat
+      dataset_split: medium[:3000]
+      max_samples: 3000
+      processor: nemotron_math_no_tool
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-overall/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 8e793210e175b6406c752a870f585f62de98c0d3
+      format: chat
+      dataset_split: medium[250:500]
+      max_samples: 250
+      weight: 1
+      processor: nemotron_math_no_tool
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: 8e793210e175b6406c752a870f585f62de98c0d3
+      format: chat
+      dataset_split: medium[3000:6000]
+      max_samples: 3000
+      weight: 2
+      processor: nemotron_math_no_tool
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-overall/sources/1
+- id: labs_nvidia_nemotron_pretraining_dataset_sample_nemotron_cc_math
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-Pretraining-Dataset-sample
+    subset: Nemotron-CC-MATH
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      domain: math
+      dataset_config: Nemotron-CC-MATH
+      dataset_split: train
+      text_column: text
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix/sources/2
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2/sources/2
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2-smoke/sources/2
+  - source_context: {}
+    settings:
+      domain: math
+      dataset_config: Nemotron-CC-MATH
+      dataset_split: train
+      text_column: text
+      max_samples: 200
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-smoke/sources/2
+  - source_context: {}
+    settings:
+      description: Math subset from the Nemotron sample (Nemotron-CC-MATH).
+      dataset_config: Nemotron-CC-MATH
+      dataset_split: train
+      text_column: text
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-nemotron-math
+- id: labs_nvidia_nemotron_prismmath
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-PrismMath
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      revision: 8a35a0602167ad1f1ec9d6db5e72281e486738a7
+      format: chat
+      dataset_split: train[:250]
+      max_samples: 250
+      processor: prismmath_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      revision: 8a35a0602167ad1f1ec9d6db5e72281e486738a7
+      format: chat
+      dataset_split: train[:1500]
+      max_samples: 1500
+      processor: prismmath_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-overall/sources/3
+  - source_context:
+      publishable: false
+    settings:
+      revision: 8a35a0602167ad1f1ec9d6db5e72281e486738a7
+      format: chat
+      dataset_split: train[250:500]
+      max_samples: 250
+      weight: 1
+      processor: prismmath_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 8a35a0602167ad1f1ec9d6db5e72281e486738a7
+      format: chat
+      dataset_split: train[1500:3000]
+      max_samples: 1500
+      weight: 2
+      processor: prismmath_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-overall/sources/2
+- id: labs_nvidia_openmathinstruct_2
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: nvidia/OpenMathInstruct-2
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: 469216e3f46f4dacf476b382e192485ea51a143e
+      format: prompt
+      dataset_split: train[:3000]
+      max_samples: 3000
+      weight: 1
+      columns:
+        prompt: problem
+        response: generated_solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1/sources/8
+    - labs/configs/datasets_presets.yaml#/presets/math-sft-v1-disjoint/sources/8
+- id: labs_nvidia_openmathreasoning
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: nvidia/OpenMathReasoning
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      modality: text
+      license: cc-by-4.0
+      train_policy: ok
+      description: 'Large olympiad / long CoT+TIR corpus (~5.7M). Cap heavily for 1B H0; prefer cot with
+        problem_type=has_answer_extracted; tir for tool-math bridge.
+
+        '
+      configs:
+        cot: ~3.2M
+        tir: ~1.7M
+        genselect: ~566k
+      splits:
+        train: train
+      sft:
+        format: prompt
+        columns:
+          prompt: problem
+          response: generated_solution
+        notes: Hard/scale ablation only — not default multi-h0 math leg.
+    sources:
+    - labs/configs/math_datasets.yaml#/datasets/openmath_reasoning
+- id: labs_open_r1_dapo_math_17k_processed_en
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - preference
+  - rl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Requires method-specific preference/reward schema; do not treat as chat SFT.
+  train:
+    hf_path: open-r1/DAPO-Math-17k-Processed
+    subset: en
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      dataset_config: en
+      dataset_split: train[:100]
+    sources:
+    - labs/configs/alignment/grpo.yaml#/data
+  - source_context:
+      stage: preference_tuning
+    settings:
+      dataset_config: en
+      dataset_split: train[:5]
+      description: GRPO smoke on math dataset subset
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/18
+- id: labs_open_r1_openr1_math_220k_default
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: open-r1/OpenR1-Math-220k
+    subset: default
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: prompt
+      dataset_config: default
+      dataset_split: train[:10000]
+      max_samples: 10000
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-math-full/sources/1
+  - source_context: {}
+    settings:
+      format: prompt
+      dataset_config: default
+      dataset_split: train[:300]
+      max_samples: 300
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/math-r1-smoke/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      dataset_config: default
+      dataset_split: train[:1200]
+      max_samples: 1200
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-big/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      format: prompt
+      dataset_config: default
+      dataset_split: train[:40]
+      max_samples: 40
+      weight: 1
+      columns:
+        prompt: problem
+        response: solution
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-smoke/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-big-smoke/sources/0
+- id: labs_open_r1_openr1_math_220k
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: open-r1/OpenR1-Math-220k
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      modality: text
+      license: apache-2.0
+      train_policy: ok
+      description: DeepSeek-R1 reasoning traces on NuminaMath (~220k). Prefer `default` subset (~94k).
+      configs:
+        default: ~94k — best post-SFT quality
+        extended: ~131k — includes cn_k12 (easier)
+        all: ~225k
+      splits:
+        train: train
+      sft:
+        format: prompt
+        columns:
+          prompt: problem
+          response: solution
+        alt_format: chat
+        alt_columns:
+          messages: messages
+        notes: solution includes reasoning; filter is_reasoning_complete when needed.
+    sources:
+    - labs/configs/math_datasets.yaml#/datasets/openr1_math_220k
+- id: labs_openbmb_ultradata_math_ultradata_math_l2_preview
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: openbmb/UltraData-Math
+    subset: UltraData-Math-L2-preview
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      description: 'UltraData-Math L2-preview smoke (streamed). Prefer for MiniCPM/OpenBMB-aligned math
+        CPT before larger L3/L1 pulls.
+
+        '
+      dataset_config: UltraData-Math-L2-preview
+      dataset_split: train
+      text_column: content
+      max_samples: 500
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-ultradata-math-smoke
+- id: labs_openbmb_ultradata_math_ultradata_math_l3_textbook_exercise_synthetic
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: openbmb/UltraData-Math
+    subset: UltraData-Math-L3-Textbook-Exercise-Synthetic
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      domain: math
+      dataset_config: UltraData-Math-L3-Textbook-Exercise-Synthetic
+      dataset_split: train
+      text_column: content
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix/sources/3
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-production/sources/3
+  - source_context: {}
+    settings:
+      domain: math
+      dataset_config: UltraData-Math-L3-Textbook-Exercise-Synthetic
+      dataset_split: train
+      text_column: content
+      max_samples: 200
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-smoke/sources/3
+  - source_context: {}
+    settings:
+      domain: math
+      dataset_config: UltraData-Math-L3-Textbook-Exercise-Synthetic
+      dataset_split: train
+      text_column: content
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2/sources/3
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2-smoke/sources/3
+  - source_context: {}
+    settings:
+      description: UltraData-Math L3 Textbook-Exercise-Synthetic (streamed).
+      dataset_config: UltraData-Math-L3-Textbook-Exercise-Synthetic
+      dataset_split: train
+      text_column: content
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-ultradata-math-l3-textbook
+- id: labs_theblackcat102_codex_math_qa
+  domain: math
+  sector: math
+  task: lab_source_reuse
+  knowledge: math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: theblackcat102/codex-math-qa
+    subset: null
+    train_policy: research_only
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      modality: text
+      license: see dataset card
+      train_policy: research_only
+      description: 'Legacy Codex-davinci PoT on MathQA (~25k train). Unvalidated (many wrong answers).
+        Hub dataset script broken — load train.jsonl or data/codex-math-qa-train-smoke.jsonl. Never use
+        for H0 gates.
+
+        '
+      splits:
+        train: train.jsonl (~25k)
+        validation: validation.jsonl
+        test: test.jsonl — never train
+      sft:
+        format: prompt
+        columns:
+          prompt: question
+          response: reply
+        notes: Preset codex-math-qa-smoke only.
+    sources:
+    - labs/configs/math_datasets.yaml#/datasets/codex_math_qa
+domains:
+  math:
+    sector: education
+    description: 'Math post-train mix — OpenR1 (Halo-ready) + MetaMath + Hendrycks algebra/geometry train
+      (convert before Halo). Evals GSM8K test + MATH-500.
+
+      '
+    source: labs/configs/datasets_presets.yaml math-lora-multi; math_datasets.yaml
+    train_sources:
+    - ref: math_openr1
+      mix_weight_intent: 2
+      include_in_halo: true
+    - ref: math_metamath
+      mix_weight_intent: 3
+      include_in_halo: false
+    - ref: math_hendrycks_algebra
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: math_hendrycks_geometry
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: math_gsm8k_train
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: labs_eleutherai_hendrycks_math_algebra
+      include_in_halo: false
+    - ref: labs_eleutherai_hendrycks_math_counting_and_probability
+      include_in_halo: false
+    - ref: labs_eleutherai_hendrycks_math_geometry
+      include_in_halo: false
+    - ref: labs_eleutherai_hendrycks_math_intermediate_algebra
+      include_in_halo: false
+    - ref: labs_eleutherai_hendrycks_math_number_theory
+      include_in_halo: false
+    - ref: labs_eleutherai_hendrycks_math_prealgebra
+      include_in_halo: false
+    - ref: labs_eleutherai_hendrycks_math_precalculus
+      include_in_halo: false
+    - ref: labs_eleutherai_hendrycks_math
+      include_in_halo: false
+    - ref: labs_mathllms_mathcodeinstruct_mathcodeinstruct
+      include_in_halo: false
+    - ref: labs_mathllms_mathcodeinstruct
+      include_in_halo: false
+    - ref: labs_tiger_lab_mathinstruct
+      include_in_halo: false
+    - ref: labs_data_codex_math_qa_train_smoke_jsonl
+      include_in_halo: false
+    - ref: labs_data_fixtures_nemotron_math_v2_smoke_sft_jsonl
+      include_in_halo: false
+    - ref: labs_data_fixtures_nemotron_math_v2_smoke_ssl_jsonl
+      include_in_halo: false
+    - ref: labs_data_fixtures_prismmath_smoke_sft_jsonl
+      include_in_halo: false
+    - ref: labs_data_fixtures_prismmath_smoke_ssl_jsonl
+      include_in_halo: false
+    - ref: labs_data_gsm8k_wiki_char
+      include_in_halo: false
+    - ref: labs_data_h0_cpt_math_train_jsonl
+      include_in_halo: false
+    - ref: labs_meta_math_metamathqa
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_cc_math_v1_4plus
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_math_humanreasoning
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_math_v2
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_pretraining_dataset_sample_nemotron_cc_math
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_prismmath
+      include_in_halo: false
+    - ref: labs_nvidia_openmathinstruct_2
+      include_in_halo: false
+    - ref: labs_nvidia_openmathreasoning
+      include_in_halo: false
+    - ref: labs_open_r1_dapo_math_17k_processed_en
+      include_in_halo: false
+    - ref: labs_open_r1_openr1_math_220k_default
+      include_in_halo: false
+    - ref: labs_open_r1_openr1_math_220k
+      include_in_halo: false
+    - ref: labs_openbmb_ultradata_math_ultradata_math_l2_preview
+      include_in_halo: false
+    - ref: labs_openbmb_ultradata_math_ultradata_math_l3_textbook_exercise_synthetic
+      include_in_halo: false
+    - ref: labs_theblackcat102_codex_math_qa
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: math_gsm8k_test
+      role: primary
+    - ref: eval_math_500
+      role: secondary
+    - ref: labs_huggingfaceh4_math_500_eval
+      role: candidate
+    halo_ready: true
+    halo_dataset:
+    - open-r1/OpenR1-Math-220k
+    notes: 'Only OpenR1 is in halo_dataset until others are messages-converted. Never train on gsm8k test
+      / MATH-500 / hendrycks test.
+
+      '
+evaluation_profiles:
+  math:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/math
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better math reasoning
+    description: GSM8K + Hendrycks MATH (algebra, geometry) + AIME 2025 + regression guards.
+    config: lm_eval_math.yaml
+    tasks:
+    - gsm8k
+    - hendrycks_math_algebra
+    - hendrycks_math_geometry
+    - arc_challenge
+    - hellaswag
+    - piqa
+    benchmark_tasks:
+    - aime_2025

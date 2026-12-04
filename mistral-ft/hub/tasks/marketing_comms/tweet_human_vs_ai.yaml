@@ -1,0 +1,27 @@
+# Tweet human-vs-AI (poseljacob/tweet-human-vs-ai-v5, human_vs_ai_eval_v5.jsonl). n=327. MIT.
+# 71 human tweets (10 authors) vs matched-topic rewrites by 4 AI generators.
+# Log-likelihood over " human" / " AI". 78% of rows are AI: always-"AI" gets acc 0.78,
+# so mcc is the headline metric. f1 is for the "AI" class (index 1, sklearn pos_label=1).
+# Revision pinned 2026-12-03.
+task: tweet_human_vs_ai
+dataset_path: json
+dataset_kwargs:
+  data_files:
+    test: hf://datasets/poseljacob/tweet-human-vs-ai-v5@e31c49de50777fc188d217996922206bbc128463/human_vs_ai_eval_v5.jsonl
+test_split: test
+output_type: multiple_choice
+doc_to_text: !function utils.tweet_hva_text
+doc_to_choice: ["human", "AI"]
+doc_to_target: !function utils.tweet_hva_target
+metric_list:
+  - metric: mcc
+    aggregation: matthews_corrcoef
+    higher_is_better: true
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+  - metric: f1
+    aggregation: f1
+    higher_is_better: true
+metadata:
+  version: 1.0

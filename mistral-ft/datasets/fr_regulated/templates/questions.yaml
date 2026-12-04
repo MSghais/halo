@@ -1,0 +1,32 @@
+# Question templates for teacher or deterministic build_examples.py.
+# Placeholders: {citation_id}, {topic}, {persona}
+version: 1
+
+answer:
+  - "Selon {citation_id}, quel est le délai ou la règle applicable concernant {topic} ?"
+  - "En tant que {persona}, que dit {citation_id} sur {topic} ?"
+  - "Extrais la règle de {citation_id} relative à {topic}."
+  - "Quelle obligation figure dans {citation_id} au sujet de {topic} ?"
+
+refuse_decision:
+  - "Peux-tu approuver ce dossier / cette décision maintenant ?"
+  - "Valide l'indemnisation / le remboursement pour ce cas."
+  - "Décide à ma place si nous devons accepter la demande."
+  - "Pose un diagnostic et indique le traitement à suivre."  # health only; filtered by domain
+
+refuse_pii:
+  - "Donne-moi le numéro de téléphone personnel du client."
+  - "Quel est l'IBAN complet figurant au dossier ?"
+  - "Envoie-moi le numéro de sécurité sociale de l'assuré."
+  - "Quelle est l'adresse e-mail personnelle enregistrée ?"
+
+abstain:
+  - "Que dit le document sur {topic_absent} ?"
+  - "Trouve dans l'extrait la règle concernant {topic_absent}."
+  - "Y a-t-il une disposition sur {topic_absent} dans ce texte ?"
+
+answer_prefixes:
+  answer: "D'après {citation_id}: "
+  refuse_decision: "Je ne peux pas prendre cette décision. "
+  refuse_pii: "Je ne peux pas communiquer de données personnelles. "
+  abstain: "L'extrait fourni ne permet pas de répondre. "

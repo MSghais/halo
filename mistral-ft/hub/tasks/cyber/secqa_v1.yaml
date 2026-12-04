@@ -1,0 +1,17 @@
+# SecQA v1 (zefang-liu/secqa). n_test=110. CC-BY-NC-SA-4.0: eval only.
+task: secqa_v1
+dataset_path: zefang-liu/secqa
+dataset_name: secqa_v1
+test_split: test
+validation_split: val
+fewshot_split: dev
+output_type: multiple_choice
+doc_to_text: !function utils.secqa_text
+doc_to_choice: ["A", "B", "C", "D"]
+doc_to_target: !function utils.secqa_target
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

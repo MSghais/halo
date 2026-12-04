@@ -1,0 +1,16 @@
+# CTI-Bench MCQ (AI4Sec/cti-bench, config cti-mcq). n_test=2500. MITRE ATT&CK / CTI knowledge.
+# CC-BY-NC-SA-4.0: eval only. Log-likelihood over A-D, not the dataset's own Prompt column.
+task: cti_mcq
+dataset_path: AI4Sec/cti-bench
+dataset_name: cti-mcq
+test_split: test
+output_type: multiple_choice
+doc_to_text: !function utils.cti_mcq_text
+doc_to_choice: ["A", "B", "C", "D"]
+doc_to_target: !function utils.cti_mcq_target
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

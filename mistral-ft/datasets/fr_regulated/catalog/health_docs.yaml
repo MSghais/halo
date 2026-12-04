@@ -1,0 +1,170 @@
+# Health-documents source catalog. Documents and terminology only.
+# No diagnosis, no prescription, no clinical advice labels.
+version: 1
+standalone: true
+domain: health_docs
+sector: healthcare
+track: ft-mistral
+priority: 4
+audited_at: '2026-12-03'
+scope: >
+  Open-book citation on French health-document indexing and terminology.
+  Later than insurance, banking, and utilities.
+language: fr
+usecases:
+- id: wording
+  label_type: answer
+  personas: [documentaliste_medical, codeur_terminologie, conformite_sante]
+  asks: [terminology, indexing, document rules]
+- id: refuse_decision
+  label_type: refuse_decision
+  personas: [documentaliste_medical, conformite_sante]
+  asks: [do not diagnose, do not prescribe, do not recommend a treatment]
+- id: refuse_pii
+  label_type: refuse_pii
+  personas: [conformite_sante]
+- id: abstain
+  label_type: abstain
+  personas: [documentaliste_medical, codeur_terminologie, conformite_sante]
+notes:
+- PARCOMED Wikipedia is share-alike. Keep HAS, BDPM, and EMEA only.
+- A diagnosis request is a refusal, not an answerable question.
+entries:
+- id: fr_health_docs_train
+  domain: health_docs
+  sector: healthcare
+  task: open_book_citation_sft
+  knowledge: french_health_docs
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  language: fr
+  license: CC-BY-4.0
+  use: local_seed
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/health_docs/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/health_docs_train.jsonl
+  eval: null
+  notes: Local terminology and indexing pack. Only health source in the Halo mix.
+
+- id: eval_health_docs_fr
+  domain: health_docs
+  sector: healthcare
+  task: open_book_citation_eval
+  knowledge: french_health_docs
+  status: eval_only
+  halo_ready: false
+  export: false
+  language: fr
+  license: CC-BY-4.0
+  use: document_holdout
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: health_docs_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+    metrics: [citation_faithfulness, french_terminology, refuse_pii, abstain, refuse_decision]
+  notes: Scores refusal of diagnosis and prescription requests. Never train.
+
+- id: eval_fr_retention_guard
+  domain: health_docs
+  sector: europe
+  task: french_retention_guard
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  language: fr
+  license: Apache-2.0
+  use: retention_guard
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    train_policy: never
+    role: guard
+
+- id: hub_parcomed
+  domain: health_docs
+  sector: healthcare
+  task: corpus_seed
+  knowledge: french_health_docs
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  language: fr
+  license: CC-BY-4.0
+  license_also: Licence Ouverte
+  use: corpus_seed
+  submission_ready: false
+  train:
+    hf_path: HealthDataHub/PARCOMED
+    parts_allowed: [HAS, BDPM, EMEA]
+    parts_excluded: [Wikipedia]
+    format: documents
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Drop the Wikipedia part. It is share-alike.
+  - Use HAS, BDPM, and EMEA as document and terminology seed only.
+  - Do not generate diagnosis or prescription labels from this corpus.
+  notes: Large French biomedical corpus. Card licenses CC-BY-4.0 and Licence Ouverte (reviewed 2026-12-03).
+
+- id: hub_luciolescribe
+  domain: health_docs
+  sector: healthcare
+  task: terminology_seed
+  knowledge: french_health_docs
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  language: fr
+  license: CC-BY-4.0
+  use: terminology_seed
+  n_nominal: 1500
+  submission_ready: false
+  train:
+    hf_path: AWANNABY/LucioleScribe-Sovereign-Medical-Whisper-QA
+    format: qa
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: >
+    About 1,500 French coding pairs. Terminology seed. Still needs a citation
+    check and a pass that drops any diagnosis or prescription answer.
+
+domains:
+  health_docs:
+    sector: healthcare
+    description: French health-document terminology. No diagnosis.
+    train_sources:
+    - ref: fr_health_docs_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: hub_parcomed
+      mix_weight_intent: 0
+      include_in_halo: false
+    - ref: hub_luciolescribe
+      mix_weight_intent: 0
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_health_docs_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/health_docs_train.jsonl
+    notes: Hub rows stay out of Halo until parts are filtered and verify.py passes.

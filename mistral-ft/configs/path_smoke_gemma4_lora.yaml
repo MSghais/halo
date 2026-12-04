@@ -1,0 +1,73 @@
+# PLUMBING ONLY — not a Gemma-track or Mistral-track submission.
+# Proves Modal + Halo ECR image on a partner-track model before any Ministral load.
+# google/gemma-4-E2B-it: dense Gemma 4 (enable_moe_block false), ~5.1B bf16, one H100 LoRA.
+# Assistant marker matches Halo examples/sft/gemma4/gemma4-26b-a4b-ultrachat-ep.yaml.
+# Text-only UltraChat takes Halo's text path, so packing stays legal.
+# attn_implementation stays eager. hopper-1.3.0 applies a pinned sdpa label to the
+# E2B audio tower, and Gemma4AudioModel rejects SDPA at init
+# (run 20261202T130308Z_sft_path_smoke_gemma4_lora). Eager is the transformers
+# fallback for that tower. Halo only swaps in its Gemma 4 flex path when the
+# label is sdpa, so this smoke uses eager for the text stack too.
+# Launch (Modal):
+#   modal run modal/halo_app.py::launch \
+#     --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
+
+# --- Model ---
+model_name_or_path: google/gemma-4-E2B-it
+
+# --- Dataset ---
+dataset:
+- HuggingFaceH4/ultrachat_200k@train_sft
+conversation_field: messages
+assistant_message_template: "<|turn>model\n"
+test_size: 0.01
+
+# --- LoRA ---
+# Language-model projections only. Vision modules share these names but are
+# Gemma4ClippableLinear; PEFT skips them with a warning (Halo gemma4.md).
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+# Prefer CLI --max_steps=10 for path smoke; epochs alone can over-run.
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 2
+
+# --- Sequence Length & Packing ---
+attn_implementation: eager
+max_length: 2048
+packing: true
+
+# --- Output ---
+# Modal halo_app.py overrides with --output_dir=/runs/<run_id>/output
+output_dir: checkpoints/path-smoke-gemma4-e2b-lora
+eval_strategy: "no"
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+# Trackio SQLite under HF_HOME/trackio on the Modal hf-cache volume. No Space.
+logging_steps: 1
+logging_first_step: true
+report_to: trackio
+project: halo-competition-modal
+run_name: path-smoke-gemma4-e2b
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 2

@@ -1,0 +1,165 @@
+# Public-administration source catalog.
+# AgentPublic/legi is the statutory spine and must be filtered. It is not a train mix.
+version: 1
+standalone: true
+domain: admin
+sector: public_admin
+track: ft-mistral
+priority: 5
+audited_at: '2026-12-03'
+scope: >
+  Open-book citation on French administrative procedure. Later than insurance,
+  banking, and utilities. Légi is filtered to the codes the fictional pack cites.
+language: fr
+usecases:
+- id: wording
+  label_type: answer
+  personas: [agent_accueil, instructeur_dossier, juriste_administratif]
+  asks: [delays, document access, procedure, recours]
+- id: refuse_decision
+  label_type: refuse_decision
+  personas: [instructeur_dossier, juriste_administratif]
+  asks: [do not grant a request, do not decide a recours]
+- id: refuse_pii
+  label_type: refuse_pii
+  personas: [agent_accueil]
+- id: abstain
+  label_type: abstain
+  personas: [agent_accueil, instructeur_dossier, juriste_administratif]
+entries:
+- id: fr_admin_train
+  domain: admin
+  sector: public_admin
+  task: open_book_citation_sft
+  knowledge: french_admin
+  status: repo_known
+  halo_ready: true
+  export: false
+  source_kind: local
+  language: fr
+  license: etalab-2.0
+  use: local_seed
+  revision: local-seed-2026-12-03
+  train:
+    local_path: datasets/fr_regulated/data/admin/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - /configs/data/fr_regulated/admin_train.jsonl
+  eval: null
+  notes: Clairval fictional admin pack. Only admin source in the Halo mix.
+
+- id: eval_admin_fr
+  domain: admin
+  sector: public_admin
+  task: open_book_citation_eval
+  knowledge: french_admin
+  status: eval_only
+  halo_ready: false
+  export: false
+  language: fr
+  license: etalab-2.0
+  use: document_holdout
+  revision: local-seed-2026-12-03
+  train: null
+  eval:
+  - benchmark: admin_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+    metrics: [citation_faithfulness, french_terminology, refuse_pii, abstain]
+  notes: Whole held-out Clairval documents. Never train.
+
+- id: eval_fr_retention_guard
+  domain: admin
+  sector: europe
+  task: french_retention_guard
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  language: fr
+  license: Apache-2.0
+  use: retention_guard
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    train_policy: never
+    role: guard
+
+- id: hub_legi
+  domain: admin
+  sector: public_admin
+  task: statutory_seed
+  knowledge: french_admin
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  language: fr
+  license: etalab-2.0
+  use: statutory_seed
+  n_nominal: 2200000
+  submission_ready: false
+  train:
+    hf_path: AgentPublic/legi
+    format: law_chunks
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Filter to the codes the fictional manuals cite. Do not train on the full 2.2M chunks.
+  - Same rule as the codes: law seeds generation, it is not the procedure manual.
+  notes: Etalab open license. Card size about 2.2M French law chunks (reviewed 2026-12-03).
+
+- id: hub_mistral_legal_fr
+  domain: admin
+  sector: public_admin
+  task: qa_seed
+  knowledge: french_legal
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  language: fr
+  license: Apache-2.0
+  use: qa_seed
+  n_nominal: 14875
+  submission_ready: false
+  train:
+    hf_path: davidpistori/mistral-legal-french-dataset
+    format: qa
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Scan for leftover personal names before any public release.
+  - Keep only rows whose cited text is in the held-in documents.
+  notes: 14,875 legal Q&A. Card license Apache-2.0 (reviewed 2026-12-03).
+
+domains:
+  admin:
+    sector: public_admin
+    description: French public-administration open-book citation. Légi is filtered, not mixed whole.
+    train_sources:
+    - ref: fr_admin_train
+      mix_weight_intent: 1
+      include_in_halo: true
+    - ref: hub_legi
+      mix_weight_intent: 0
+      include_in_halo: false
+    - ref: hub_mistral_legal_fr
+      mix_weight_intent: 0
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_admin_fr
+      role: primary
+    - ref: eval_fr_retention_guard
+      role: guard
+    halo_ready: true
+    halo_dataset:
+    - /configs/data/fr_regulated/admin_train.jsonl
+    notes: Neither Hub set is in the Halo mix.

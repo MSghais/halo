@@ -1,0 +1,567 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: code
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: code_python_alpaca
+  domain: code
+  sector: software
+  task: python_instruct
+  knowledge: python_functions
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/finetune_jobs.yaml (coding-lora)
+  train:
+    hf_path: iamtarun/python_code_instructions_18k_alpaca
+    split: train
+    format: alpaca
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Convert alpaca → messages for Halo.
+- id: eval_humaneval
+  domain: code
+  sector: software
+  task: code_gen_eval
+  knowledge: python_functions
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/eval_profiles.yaml (code)
+  train: null
+  eval:
+  - benchmark: humaneval
+    tool: lm-eval
+    profile_hint: code
+    split: test
+    train_policy: never
+    role: primary
+  notes: Needs code-exec sandbox for a full claim; workshop has none yet.
+- id: eval_mbpp
+  domain: code
+  sector: software
+  task: code_gen_eval
+  knowledge: python_functions
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/eval_profiles.yaml (code)
+  train: null
+  eval:
+  - benchmark: mbpp
+    tool: lm-eval
+    profile_hint: code
+    split: test
+    train_policy: never
+    role: secondary
+  notes: Secondary code eval beside HumanEval.
+- id: labs_code_refinement_utf_20_refs_pairs
+  domain: code
+  sector: code
+  task: lab_source_reuse
+  knowledge: code
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: Code-Refinement/utf_20_refs_pairs
+    subset: null
+    train_policy: research_only
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: 1c0453f5fb13260e606bb4fbc356cdfbd610e69b
+      modality: text
+      license: unspecified
+      train_policy: research_only
+      description: 'Buggy/refined Python solution pairs for competitive-programming problems (~3.7k rows:
+        3050 train / 624 test). `chosen` is the corrected solution, `rejected` is the initial buggy attempt;
+        `prompt` embeds both the problem statement and the buggy attempt. prompt->chosen is a bug-fix
+        view pair for JEPA/SFT; `rejected` is unused here but is ready-made DPO preference data for decoder-alignment-tune
+        if that track wants it later — not wired into any preset in this file.
+
+        '
+      splits:
+        train: train (3050)
+        test: test (624) — never train
+      sft:
+        format: prompt
+        columns:
+          prompt: prompt
+          response: chosen
+        notes: Small corpus — train[:3000] is effectively the full split.
+    sources:
+    - labs/configs/code_datasets.yaml#/datasets/utf_20_refs_pairs
+  - source_context:
+      publishable: false
+    settings:
+      revision: 1c0453f5fb13260e606bb4fbc356cdfbd610e69b
+      format: prompt
+      columns:
+        prompt: prompt
+        response: chosen
+      dataset_split: train[:3000]
+      max_samples: 3000
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-pairs-jepa/sources/2
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-pairs-jepa/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 1c0453f5fb13260e606bb4fbc356cdfbd610e69b
+      format: prompt
+      columns:
+        prompt: prompt
+        response: chosen
+      dataset_split: train[:60]
+      max_samples: 60
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-pairs-jepa-smoke/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 1c0453f5fb13260e606bb4fbc356cdfbd610e69b
+      format: prompt
+      columns:
+        prompt: prompt
+        response: chosen
+      dataset_split: train[:60]
+      max_samples: 60
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-pairs-jepa-smoke/sources/2
+- id: labs_andersonbcdefg_code_search_pairs_processed
+  domain: code
+  sector: code
+  task: lab_source_reuse
+  knowledge: code
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: andersonbcdefg/code_search_pairs_processed
+    subset: null
+    train_policy: research_only
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: 834d3e090d8e711af2e138b17b0bb3d456b66821
+      modality: text
+      license: unspecified
+      train_policy: research_only
+      description: 'CodeSearchNet-style docstring/function pairs (~1.88M rows, single train split), processed
+        from real library source (XML/tree-navigation, annotation utilities, etc. in the sampled rows).
+        Docstring is the query view, function body is the target view — same natural-pair shape as github_jupyter_text_code_pairs,
+        sourced from library code instead of notebooks.
+
+        '
+      splits:
+        train: train (~1.88M, single split)
+      sft:
+        format: prompt
+        columns:
+          prompt: func_documentation_string
+          response: func_code_string
+        notes: '1.88M rows is pretrain-corpus scale, not an SFT slice — always cap with dataset_split
+          / max_samples. No license stated; verify before publish.
+
+          '
+    sources:
+    - labs/configs/code_datasets.yaml#/datasets/code_search_pairs
+  - source_context:
+      publishable: false
+    settings:
+      revision: 834d3e090d8e711af2e138b17b0bb3d456b66821
+      format: prompt
+      columns:
+        prompt: func_documentation_string
+        response: func_code_string
+      dataset_split: train[:3000]
+      max_samples: 3000
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-pairs-jepa/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-pairs-jepa/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: 834d3e090d8e711af2e138b17b0bb3d456b66821
+      format: prompt
+      columns:
+        prompt: func_documentation_string
+        response: func_code_string
+      dataset_split: train[:60]
+      max_samples: 60
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-pairs-jepa-smoke/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: 834d3e090d8e711af2e138b17b0bb3d456b66821
+      format: prompt
+      columns:
+        prompt: func_documentation_string
+        response: func_code_string
+      dataset_split: train[:60]
+      max_samples: 60
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-pairs-jepa-smoke/sources/1
+- id: labs_codeparrot_github_jupyter_text_code_pairs
+  domain: code
+  sector: code
+  task: lab_source_reuse
+  knowledge: code
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: codeparrot/github-jupyter-text-code-pairs
+    subset: null
+    train_policy: research_only
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      revision: bb88e1af8514f9d01d0134aa319dc77d5ac61699
+      modality: text
+      license: mixed
+      train_policy: research_only
+      description: 'GitHub Jupyter notebooks parsed into markdown-cell / code-cell pairs (~452k rows,
+        single train split). Domain skews ML / data-science / scientific-computing Python, not general
+        software. Each row is already a natural text->code pair (markdown explains an operation, the next
+        code cell performs it) — no synthesis needed for a JEPA context/target pair.
+
+        '
+      splits:
+        train: train (~452k, single split)
+      sft:
+        format: prompt
+        columns:
+          prompt: markdown
+          response: code
+        notes: 'Per-row `license` column is mixed; filter to a known-permissive subset (mit / bsd-3-clause
+          / apache-2.0) before any publishable use.
+
+          '
+    sources:
+    - labs/configs/code_datasets.yaml#/datasets/github_jupyter_text_code_pairs
+  - source_context:
+      publishable: false
+    settings:
+      revision: bb88e1af8514f9d01d0134aa319dc77d5ac61699
+      format: prompt
+      columns:
+        prompt: markdown
+        response: code
+      dataset_split: train[:3000]
+      max_samples: 3000
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-pairs-jepa/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-pairs-jepa/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: bb88e1af8514f9d01d0134aa319dc77d5ac61699
+      format: prompt
+      columns:
+        prompt: markdown
+        response: code
+      dataset_split: train[:60]
+      max_samples: 60
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-pairs-jepa-smoke/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: bb88e1af8514f9d01d0134aa319dc77d5ac61699
+      format: prompt
+      columns:
+        prompt: markdown
+        response: code
+      dataset_split: train[:60]
+      max_samples: 60
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-pairs-jepa-smoke/sources/0
+- id: labs_iamtarun_python_code_instructions_18k_alpaca
+  domain: code
+  sector: code
+  task: lab_source_reuse
+  knowledge: code
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: iamtarun/python_code_instructions_18k_alpaca
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:200]
+      max_samples: 200
+      weight: 1
+    sources:
+    - labs/configs/code_datasets.yaml#/presets/code-sft-smoke/sources/0
+    - labs/configs/code_datasets.yaml#/presets/code-cyber-sft-smoke/sources/0
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:1000]
+      max_samples: 1000
+      weight: 1
+    sources:
+    - labs/configs/code_datasets.yaml#/presets/code-sft/sources/0
+    - labs/configs/code_datasets.yaml#/presets/code-cyber-sft/sources/0
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:200]
+      max_samples: 200
+      weight: 1
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-sft-smoke/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-sft-smoke/sources/0
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:1000]
+      max_samples: 1000
+      weight: 1
+      processor: alpaca_clean
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-sft/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/code-cyber-sft/sources/0
+  - source_context: {}
+    settings:
+      format: alpaca
+      dataset_split: train[:1000]
+      max_samples: 1000
+      description: Python code instruction tuning (Hub, alpaca columns)
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/3
+- id: labs_nphearum_code_reasoning_4k
+  domain: code
+  sector: code
+  task: lab_source_reuse
+  knowledge: code
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nphearum/Code-Reasoning-4k
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      revision: 15bda65764afedf0a2bc961285716ce1fd26d462
+      format: chat
+      dataset_split: train[:1500]
+      max_samples: 1500
+      processor: bucket_code
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-multi-v2/sources/2
+    - labs/configs/datasets_presets.yaml#/presets/h0-multi-v2/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 15bda65764afedf0a2bc961285716ce1fd26d462
+      format: chat
+      dataset_split: train[:80]
+      max_samples: 80
+      processor: bucket_code
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-multi-v2-smoke/sources/2
+    - labs/configs/datasets_presets.yaml#/presets/h0-multi-v2-smoke/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 15bda65764afedf0a2bc961285716ce1fd26d462
+      format: chat
+      dataset_split: train[:3000]
+      max_samples: 3000
+      weight: 1
+      processor: bucket_code
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-reasoning-4k/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: 15bda65764afedf0a2bc961285716ce1fd26d462
+      format: chat
+      dataset_split: train[:200]
+      max_samples: 200
+      processor: bucket_code
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-reasoning-4k-smoke/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: 15bda65764afedf0a2bc961285716ce1fd26d462
+      format: chat
+      dataset_split: train[1500:3000]
+      max_samples: 1500
+      weight: 1
+      processor: bucket_code
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2/sources/2
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-big/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 15bda65764afedf0a2bc961285716ce1fd26d462
+      format: chat
+      dataset_split: train[1500:1580]
+      max_samples: 80
+      weight: 1
+      processor: bucket_code
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-smoke/sources/2
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-big-smoke/sources/2
+- id: labs_sahil2801_codealpaca_20k
+  domain: code
+  sector: code
+  task: lab_source_reuse
+  knowledge: code
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: sahil2801/CodeAlpaca-20k
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: true
+    settings:
+      format: alpaca
+      dataset_split: train[:30]
+      max_samples: 30
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth-smoke/sources/4
+  - source_context:
+      publishable: true
+    settings:
+      format: alpaca
+      dataset_split: train[:1500]
+      max_samples: 1500
+      weight: 1
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth/sources/4
+domains:
+  code:
+    sector: software
+    description: Python instruct train + HumanEval/MBPP eval
+    source: finetune_jobs coding-lora; eval_profiles code
+    train_sources:
+    - ref: code_python_alpaca
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: labs_code_refinement_utf_20_refs_pairs
+      include_in_halo: false
+    - ref: labs_andersonbcdefg_code_search_pairs_processed
+      include_in_halo: false
+    - ref: labs_codeparrot_github_jupyter_text_code_pairs
+      include_in_halo: false
+    - ref: labs_iamtarun_python_code_instructions_18k_alpaca
+      include_in_halo: false
+    - ref: labs_nphearum_code_reasoning_4k
+      include_in_halo: false
+    - ref: labs_sahil2801_codealpaca_20k
+      include_in_halo: false
+    eval_benchmarks:
+    - ref: eval_humaneval
+      role: primary
+    - ref: eval_mbpp
+      role: secondary
+    halo_ready: false
+    halo_dataset: null
+    notes: Convert alpaca → messages; code-exec sandbox still missing for a full claim.
+evaluation_profiles:
+  code:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/code
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better code generation
+    description: Python function synthesis (HumanEval + MBPP via lm-eval).
+    config: lm_eval_code.yaml
+    tasks:
+    - humaneval
+    - mbpp

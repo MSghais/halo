@@ -1,0 +1,17 @@
+{#- Ministral-3 Base path-check chat template for UltraChat / Tulu-style messages.
+    Matches Instruct special-token layout ([INST]/[/INST], bos/eos) without the
+    Instruct default system prompt, tools, or multimodal branches.
+    Completions marker for Halo: assistant_message_template: "[/INST]"
+-#}
+{{- bos_token -}}
+{%- for message in messages -%}
+    {%- if message['role'] == 'user' -%}
+        {{- '[INST]' + message['content'] + '[/INST]' -}}
+    {%- elif message['role'] == 'assistant' -%}
+        {{- message['content'] + eos_token -}}
+    {%- elif message['role'] == 'system' -%}
+        {{- '[SYSTEM_PROMPT]' + message['content'] + '[/SYSTEM_PROMPT]' -}}
+    {%- else -%}
+        {{- raise_exception('Only user, assistant, and system roles are supported, got ' + message['role']) -}}
+    {%- endif -%}
+{%- endfor -%}

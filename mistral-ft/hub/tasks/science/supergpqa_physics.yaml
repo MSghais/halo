@@ -1,0 +1,19 @@
+# SuperGPQA (m-a-p/SuperGPQA, ODC-BY), field == Physics, n=2845. Up to 10 options (A-J).
+# One JSONL file, one split named train: it is the eval set. train_policy: never.
+task: supergpqa_physics
+dataset_path: json
+dataset_kwargs:
+  data_files:
+    test: hf://datasets/m-a-p/SuperGPQA/SuperGPQA-all.jsonl
+test_split: test
+process_docs: !function utils.physics_docs
+output_type: multiple_choice
+doc_to_text: !function utils.supergpqa_text
+doc_to_choice: !function utils.supergpqa_choices
+doc_to_target: !function utils.supergpqa_target
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

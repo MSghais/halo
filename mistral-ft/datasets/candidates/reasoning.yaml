@@ -1,0 +1,564 @@
+# Domain inventory: review candidates before adding them to a training recipe.
+version: 1
+standalone: true
+domain: reasoning
+audited_at: '2026-12-01'
+scope: Local configuration inventory; no new Hub validation or training performed.
+notes:
+- Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
+- lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
+- export means the source is Hub-addressable, not permission to redistribute.
+- A missing split/revision is unresolved, not an implicit train/latest selection.
+entries:
+- id: labs_supralabs_reasoning_corpus_4k_5m_v1
+  domain: reasoning
+  sector: reasoning
+  task: lab_source_reuse
+  knowledge: reasoning
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: SupraLabs/reasoning-corpus-4K-5M-v1
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      dataset_split: train[:5000]
+      max_samples: 5000
+      weight: 0.24
+      processor: supra_reason_leg
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-big/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      format: chat
+      dataset_split: train[:400]
+      max_samples: 400
+      weight: 0.2
+      processor: supra_reason_leg
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-big-smoke/sources/1
+- id: labs_allenai_ai2_arc_arc_challenge
+  domain: reasoning
+  sector: reasoning
+  task: lab_source_reuse
+  knowledge: reasoning
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: allenai/ai2_arc
+    subset: ARC-Challenge
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      revision: 210d026faf9955653af8916fad021475a3f00453
+      format: chat
+      dataset_config: ARC-Challenge
+      dataset_split: train
+      max_samples: 1000
+      weight: 1
+      processor: mcq_expand
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/reasoning-sft-v1/sources/1
+- id: labs_bespokelabs_bespoke_stratos_17k
+  domain: reasoning
+  sector: reasoning
+  task: lab_source_reuse
+  knowledge: reasoning
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: bespokelabs/Bespoke-Stratos-17k
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: true
+    settings:
+      format: chat
+      dataset_split: train[:20]
+      max_samples: 20
+      weight: 1
+      columns:
+        messages: conversations
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth-smoke/sources/5
+  - source_context:
+      publishable: true
+    settings:
+      format: chat
+      dataset_split: train[:1000]
+      max_samples: 1000
+      weight: 1
+      columns:
+        messages: conversations
+      processor: chat_drop_empty_assistant
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/aa-breadth/sources/5
+- id: labs_codelion_logical_puzzles_cot
+  domain: reasoning
+  sector: reasoning
+  task: lab_source_reuse
+  knowledge: reasoning
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  - ssl
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: codelion/logical-puzzles-cot
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings: {}
+    sources:
+    - labs/configs/arch_screen.yaml#/data_catalog/reasoning/pretrain
+    - labs/configs/arch_screen.yaml#/data_catalog/reasoning/holdout
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[:1200]
+      max_samples: 1200
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-multi-v2/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/h0-multi-v2/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[:80]
+      max_samples: 80
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-multi-v2-smoke/sources/1
+    - labs/configs/datasets_presets.yaml#/presets/h0-multi-v2-smoke/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[:250]
+      max_samples: 250
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3/sources/6
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[:40]
+      max_samples: 40
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-smoke/sources/6
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[:1000]
+      max_samples: 1000
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-ssl-v3-overall/sources/6
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[250:500]
+      max_samples: 250
+      weight: 1
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3/sources/5
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[40:80]
+      max_samples: 40
+      weight: 1
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-smoke/sources/5
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[1000:2200]
+      max_samples: 1200
+      weight: 1
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/h0-sft-v3-overall/sources/5
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[:1200]
+      max_samples: 1200
+      weight: 1
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-math-reasoning-traces/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[1200:2400]
+      max_samples: 1200
+      weight: 1
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2/sources/1
+  - source_context:
+      publishable: false
+    settings:
+      revision: 3a5a2c27993254acc97c29caa1965a1bafeaa92d
+      format: chat
+      dataset_split: train[1200:1280]
+      max_samples: 80
+      weight: 1
+      processor: logical_puzzles_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/multi-h0-v2-smoke/sources/1
+- id: labs_data_prontoqa_chat_jsonl
+  domain: reasoning
+  sector: reasoning
+  task: lab_source_reuse
+  knowledge: reasoning
+  status: repo_known
+  halo_ready: false
+  export: false
+  source_kind: local
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Materialize and package local files; paths below are relative to the monorepo, not this workshop.
+  train:
+    local_path: data/prontoqa-chat.jsonl
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      format: chat
+    sources:
+    - labs/configs/finetune_jobs.yaml#/jobs/5/mix/0
+- id: labs_nohurry_opus_4_6_reasoning_3000x_filtered
+  domain: reasoning
+  sector: reasoning
+  task: lab_source_reuse
+  knowledge: reasoning
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - sft
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  train:
+    hf_path: nohurry/Opus-4.6-Reasoning-3000x-filtered
+    subset: null
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context:
+      publishable: false
+    settings:
+      revision: 1cd388e9e1172066092a2b53e33dbdd3249b77bd
+      format: chat
+      dataset_split: train
+      max_samples: 2326
+      weight: 3
+      processor: traces_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/reasoning-sft-v1/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: train
+      max_samples: 2326
+      weight: 4
+      processor: traces_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/reasoning-traces/sources/0
+  - source_context: {}
+    settings:
+      format: chat
+      dataset_split: train[:200]
+      max_samples: 200
+      processor: traces_think_fold
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/reasoning-traces-smoke/sources/0
+  - source_context:
+      publishable: false
+    settings:
+      revision: 1cd388e9e1172066092a2b53e33dbdd3249b77bd
+      format: chat
+      dataset_split: train
+      weight: 6
+      processor: traces_think_fold_code
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-traces/sources/0
+    - labs/configs/datasets_presets.yaml#/presets/code-math-reasoning-traces/sources/2
+  - source_context:
+      publishable: false
+    settings:
+      revision: 1cd388e9e1172066092a2b53e33dbdd3249b77bd
+      format: chat
+      dataset_split: train
+      processor: traces_think_fold_code
+    sources:
+    - labs/configs/datasets_presets.yaml#/presets/code-traces-smoke/sources/0
+- id: labs_nvidia_nemotron_pretraining_dataset_sample_nemotron_cc_diverse_qa
+  domain: reasoning
+  sector: reasoning
+  task: lab_source_reuse
+  knowledge: reasoning
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: nvidia/Nemotron-Pretraining-Dataset-sample
+    subset: Nemotron-CC-Diverse-QA
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      domain: reasoning
+      dataset_config: Nemotron-CC-Diverse-QA
+      dataset_split: train
+      text_column: text
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix/sources/4
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-production/sources/4
+  - source_context: {}
+    settings:
+      domain: reasoning
+      dataset_config: Nemotron-CC-Diverse-QA
+      dataset_split: train
+      text_column: text
+      max_samples: 200
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-smoke/sources/4
+  - source_context: {}
+    settings:
+      domain: reasoning
+      dataset_config: Nemotron-CC-Diverse-QA
+      dataset_split: train
+      text_column: text
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2/sources/4
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2-smoke/sources/4
+  - source_context: {}
+    settings:
+      description: Diverse-QA subset from the Nemotron sample.
+      dataset_config: Nemotron-CC-Diverse-QA
+      dataset_split: train
+      text_column: text
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-nemotron-qa
+- id: labs_openbmb_ultradata_math_ultradata_math_l3_qa_synthetic
+  domain: reasoning
+  sector: reasoning
+  task: lab_source_reuse
+  knowledge: reasoning
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  stages:
+  - cpt
+  submission_ready: false
+  requirements:
+  - Pin source revision and check source terms.
+  - Preserve held-out splits and check overlap against selected evaluations.
+  - Select one lab configuration; port its processors/filters and validate with Halo before enabling.
+  - Lab CPT/SSL wiring is provenance only; choose a supported Halo objective and data representation.
+  train:
+    hf_path: openbmb/UltraData-Math
+    subset: UltraData-Math-L3-QA-Synthetic
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  lab_configurations:
+  - source_context: {}
+    settings:
+      domain: reasoning
+      dataset_config: UltraData-Math-L3-QA-Synthetic
+      dataset_split: train
+      text_column: content
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix/sources/5
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-production/sources/5
+  - source_context: {}
+    settings:
+      domain: reasoning
+      dataset_config: UltraData-Math-L3-QA-Synthetic
+      dataset_split: train
+      text_column: content
+      max_samples: 200
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-smoke/sources/5
+  - source_context: {}
+    settings:
+      domain: reasoning
+      dataset_config: UltraData-Math-L3-QA-Synthetic
+      dataset_split: train
+      text_column: content
+      max_samples: null
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2/sources/5
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-mix-v2-smoke/sources/5
+  - source_context: {}
+    settings:
+      description: UltraData-Math L3 QA-Synthetic (streamed; raise max_samples carefully).
+      dataset_config: UltraData-Math-L3-QA-Synthetic
+      dataset_split: train
+      text_column: content
+      max_samples: 2000
+    sources:
+    - labs/configs/hybrid_cpt_presets.yaml#/presets/hybrid-cpt-ultradata-math-l3-qa
+domains:
+  reasoning:
+    sector: reasoning
+    description: reasoning sources configured in labs; candidate inventory, not an enabled training mix.
+    train_sources:
+    - ref: labs_supralabs_reasoning_corpus_4k_5m_v1
+      include_in_halo: false
+    - ref: labs_allenai_ai2_arc_arc_challenge
+      include_in_halo: false
+    - ref: labs_bespokelabs_bespoke_stratos_17k
+      include_in_halo: false
+    - ref: labs_codelion_logical_puzzles_cot
+      include_in_halo: false
+    - ref: labs_data_prontoqa_chat_jsonl
+      include_in_halo: false
+    - ref: labs_nohurry_opus_4_6_reasoning_3000x_filtered
+      include_in_halo: false
+    - ref: labs_nvidia_nemotron_pretraining_dataset_sample_nemotron_cc_diverse_qa
+      include_in_halo: false
+    - ref: labs_openbmb_ultradata_math_ultradata_math_l3_qa_synthetic
+      include_in_halo: false
+    eval_benchmarks: []
+    halo_ready: false
+    halo_dataset: null
+evaluation_profiles:
+  reasoning:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/reasoning
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better reasoning
+    description: Math + commonsense + science QA (generation + multiple-choice).
+    config: lm_eval_reasoning.yaml
+    tasks:
+    - gsm8k
+    - arc_easy
+    - arc_challenge
+    - hellaswag
+  reasoning_h0:
+    source: packages/evals/configs/eval_profiles.yaml#profiles/reasoning_h0
+    train_policy: never
+    tool: slm-lm-eval
+    claim: Better non-math multi-step reasoning
+    description: BBH logical-deduction ladder (3/5/7 objects) + state-tracking diagnostics, math/commonsense
+      guards (H0-reason, exp-010).
+    config: lm_eval_reasoning_h0.yaml
+    tasks:
+    - bbh_fewshot_logical_deduction_three_objects
+    - bbh_fewshot_logical_deduction_five_objects
+    - bbh_fewshot_logical_deduction_seven_objects
+    - bbh_fewshot_tracking_shuffled_objects_three_objects
+    - bbh_fewshot_web_of_lies
+    - bbh_fewshot_dyck_languages
+    - gsm8k
+    - hellaswag
+    - piqa

@@ -1,0 +1,1756 @@
+survey_date: '2026-12-02'
+scope: Official model-track publisher inventories plus a selected, non-exhaustive HF-track comparison set. No model
+  download or execution.
+units: GB = 1e9 bytes; GiB = 2^30 bytes; weights only, excluding runtime/training allocations.
+coverage:
+- author: google
+  search: gemma
+  count: 157
+  pagination_remaining: false
+  source_url: https://huggingface.co/api/models?author=google&search=gemma&sort=createdAt&direction=-1&limit=1000&full=true
+- author: nvidia
+  search: nemotron
+  count: 238
+  pagination_remaining: false
+  source_url: https://huggingface.co/api/models?author=nvidia&search=nemotron&sort=createdAt&direction=-1&limit=1000&full=true
+- author: mistralai
+  search: null
+  count: 84
+  pagination_remaining: false
+  source_url: https://huggingface.co/api/models?author=mistralai&sort=createdAt&direction=-1&limit=1000&full=true
+- author: openai
+  search: null
+  count: 39
+  pagination_remaining: false
+  source_url: https://huggingface.co/api/models?author=openai&sort=createdAt&direction=-1&limit=1000&full=true
+- author: thinkingmachines
+  search: null
+  count: 10
+  pagination_remaining: false
+  source_url: https://huggingface.co/api/models?author=thinkingmachines&sort=createdAt&direction=-1&limit=1000&full=true
+- author: meta-models
+  search: null
+  count: 6
+  pagination_remaining: false
+  source_url: https://huggingface.co/api/models?author=meta-models&sort=createdAt&direction=-1&limit=1000&full=true
+artifacts:
+- label: Ministral 3 3B Reasoning Q4_K_M
+  track_family: Mistral
+  model_id: mistralai/Ministral-3-3B-Reasoning-2512-GGUF
+  revision: b432f0a2c144af8a1937b06e2ea7f75ebb4d0b31
+  weights_bytes: 2147021472
+  weights_gb: 2.147021
+  weights_gib: 1.99957
+  size_band: 1_to_4GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: Ministral-3-3B-Reasoning-2512-Q4_K_M.gguf
+    bytes: 2147021472
+  optional_projector_bytes: 841501856
+  with_projector_gb: 2.988523
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Text weights; vision projector is separate. Score is for original Reasoning model, not this Q4 file.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 53.4
+    score_model: mistralai/Ministral-3-3B-Reasoning-2512
+    source_url: https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Ministral 3 3B Reasoning safetensors
+  track_family: Mistral
+  model_id: mistralai/Ministral-3-3B-Reasoning-2512
+  revision: e050096d628a3d9f2bd6ee4123ffe09c252edfab
+  weights_bytes: 7698241056
+  weights_gb: 7.698241
+  weights_gib: 7.169546
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00002.safetensors
+    bytes: 4967581832
+  - path: model-00002-of-00002.safetensors
+    bytes: 2730659224
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Select sharded HF weights only; consolidated.safetensors is an alternative copy, not extra weights.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 53.4
+    score_model: mistralai/Ministral-3-3B-Reasoning-2512
+    source_url: https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Ministral 3 8B Reasoning Q4_K_M
+  track_family: Mistral
+  model_id: mistralai/Ministral-3-8B-Reasoning-2512-GGUF
+  revision: 4413bc9b7b091ddad28101650d1395f5e045a328
+  weights_bytes: 5198910368
+  weights_gb: 5.19891
+  weights_gib: 4.841863
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: Ministral-3-8B-Reasoning-2512-Q4_K_M.gguf
+    bytes: 5198910368
+  optional_projector_bytes: 858283168
+  with_projector_gb: 6.057194
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Text weights; vision projector is separate. Score is for original Reasoning model, not this Q4 file.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 66.8
+    score_model: mistralai/Ministral-3-8B-Reasoning-2512
+    source_url: https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Ministral 3 8B Reasoning safetensors
+  track_family: Mistral
+  model_id: mistralai/Ministral-3-8B-Reasoning-2512
+  revision: f92c85ca4ef2ea45cb3f5ac7445ff8243a997460
+  weights_bytes: 17836123192
+  weights_gb: 17.836123
+  weights_gib: 16.611184
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00004.safetensors
+    bytes: 4984292952
+  - path: model-00002-of-00004.safetensors
+    bytes: 4999804256
+  - path: model-00003-of-00004.safetensors
+    bytes: 4915917680
+  - path: model-00004-of-00004.safetensors
+    bytes: 2936108304
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Select sharded HF weights only; consolidated.safetensors is an alternative copy, not extra weights.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 66.8
+    score_model: mistralai/Ministral-3-8B-Reasoning-2512
+    source_url: https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Ministral 3 14B Reasoning Q4_K_M
+  track_family: Mistral
+  model_id: mistralai/Ministral-3-14B-Reasoning-2512-GGUF
+  revision: fe3b038f30334729263d860d5dadbaa34e0f2a18
+  weights_bytes: 8239591488
+  weights_gb: 8.239591
+  weights_gib: 7.673718
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: Ministral-3-14B-Reasoning-2512-Q4_K_M.gguf
+    bytes: 8239591488
+  optional_projector_bytes: 879258784
+  with_projector_gb: 9.11885
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Text weights; vision projector is separate. Score is for original Reasoning model, not this Q4 file.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 71.2
+    score_model: mistralai/Ministral-3-14B-Reasoning-2512
+    source_url: https://huggingface.co/mistralai/Ministral-3-14B-Reasoning-2512
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Ministral 3 14B Reasoning safetensors
+  track_family: Mistral
+  model_id: mistralai/Ministral-3-14B-Reasoning-2512
+  revision: 5d85865c0abc856c74b7e34088d66660f3d6db40
+  weights_bytes: 27890141208
+  weights_gb: 27.890141
+  weights_gib: 25.974718
+  size_band: over_24_to_32GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00006.safetensors
+    bytes: 4925537056
+  - path: model-00002-of-00006.safetensors
+    bytes: 4865565920
+  - path: model-00003-of-00006.safetensors
+    bytes: 4865565968
+  - path: model-00004-of-00006.safetensors
+    bytes: 4865565968
+  - path: model-00005-of-00006.safetensors
+    bytes: 4865565968
+  - path: model-00006-of-00006.safetensors
+    bytes: 3502340328
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Select sharded HF weights only; consolidated.safetensors is an alternative copy, not extra weights.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 71.2
+    score_model: mistralai/Ministral-3-14B-Reasoning-2512
+    source_url: https://huggingface.co/mistralai/Ministral-3-14B-Reasoning-2512
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 E2B QAT Q4_0
+  track_family: Gemma
+  model_id: google/gemma-4-E2B-it-qat-q4_0-gguf
+  revision: 675cff42a74c774d6cb76f76d8eacb49b48c9b93
+  weights_bytes: 3349516256
+  weights_gb: 3.349516
+  weights_gib: 3.11948
+  size_band: 1_to_4GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: gemma-4-E2B_q4_0-it.gguf
+    bytes: 3349516256
+  optional_projector_bytes: 986833664
+  with_projector_gb: 4.33635
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Text-only GGUF size. Parent IT benchmark is not an evaluation of this QAT export.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 43.4
+    score_model: google/gemma-4-E2B-it
+    source_url: https://huggingface.co/google/gemma-4-E2B-it
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 E2B IT safetensors
+  track_family: Gemma
+  model_id: google/gemma-4-E2B-it
+  revision: 4adf15748de9e1a0097b6274cee9c15836c41c37
+  weights_bytes: 10246621918
+  weights_gb: 10.246622
+  weights_gib: 9.54291
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors
+    bytes: 10246621918
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Full published checkpoint; E2B/E4B effective parameter names exclude substantial stored embeddings.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 43.4
+    score_model: google/gemma-4-E2B-it
+    source_url: https://huggingface.co/google/gemma-4-E2B-it
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 E4B QAT Q4_0
+  track_family: Gemma
+  model_id: google/gemma-4-E4B-it-qat-q4_0-gguf
+  revision: 4b4a2c1d584be7264f87aac328a1bc739ce81b6c
+  weights_bytes: 5154941280
+  weights_gb: 5.154941
+  weights_gib: 4.800913
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: gemma-4-E4B_q4_0-it.gguf
+    bytes: 5154941280
+  optional_projector_bytes: 991552256
+  with_projector_gb: 6.146494
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Text-only GGUF size. Parent IT benchmark is not an evaluation of this QAT export.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 58.6
+    score_model: google/gemma-4-E4B-it
+    source_url: https://huggingface.co/google/gemma-4-E4B-it
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 E4B IT safetensors
+  track_family: Gemma
+  model_id: google/gemma-4-E4B-it
+  revision: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
+  weights_bytes: 15992595884
+  weights_gb: 15.992596
+  weights_gib: 14.894266
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors
+    bytes: 15992595884
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Full published checkpoint; E2B/E4B effective parameter names exclude substantial stored embeddings.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 58.6
+    score_model: google/gemma-4-E4B-it
+    source_url: https://huggingface.co/google/gemma-4-E4B-it
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 12B QAT Q4_0
+  track_family: Gemma
+  model_id: google/gemma-4-12B-it-qat-q4_0-gguf
+  revision: 29d097773436b69ff9feafd636ab4cf873786537
+  weights_bytes: 6975879296
+  weights_gb: 6.975879
+  weights_gib: 6.496794
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: gemma-4-12b-it-qat-q4_0.gguf
+    bytes: 6975879296
+  optional_projector_bytes: 175115616
+  with_projector_gb: 7.150995
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Text-only GGUF size. Parent IT benchmark is not an evaluation of this QAT export.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 78.8
+    score_model: google/gemma-4-12B-it
+    source_url: https://huggingface.co/google/gemma-4-12B-it
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 12B IT safetensors
+  track_family: Gemma
+  model_id: google/gemma-4-12B-it
+  revision: 43c9d014b231474fa7212dbb48a762566c2b255d
+  weights_bytes: 23919549408
+  weights_gb: 23.919549
+  weights_gib: 22.276816
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors
+    bytes: 23919549408
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Full published checkpoint; E2B/E4B effective parameter names exclude substantial stored embeddings.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 78.8
+    score_model: google/gemma-4-12B-it
+    source_url: https://huggingface.co/google/gemma-4-12B-it
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 26B-A4B QAT Q4_0
+  track_family: Gemma
+  model_id: google/gemma-4-26B-A4B-it-qat-q4_0-gguf
+  revision: d1c082be9cf3c8a514acf63b8761f4b41935842e
+  weights_bytes: 14439363584
+  weights_gb: 14.439364
+  weights_gib: 13.447705
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: gemma-4-26B_q4_0-it.gguf
+    bytes: 14439363584
+  optional_projector_bytes: 1194828160
+  with_projector_gb: 15.634192
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Text-only GGUF size. Parent IT benchmark is not an evaluation of this QAT export.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 82.3
+    score_model: google/gemma-4-26B-A4B-it
+    source_url: https://huggingface.co/google/gemma-4-26B-A4B-it
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 26B-A4B IT safetensors
+  track_family: Gemma
+  model_id: google/gemma-4-26B-A4B-it
+  revision: 4d7ae4984b7db7de8f8457170b3f1a419ee76d52
+  weights_bytes: 51612009916
+  weights_gb: 51.61201
+  weights_gib: 48.06743
+  size_band: over_32GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00002.safetensors
+    bytes: 49907246508
+  - path: model-00002-of-00002.safetensors
+    bytes: 1704763408
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Full published checkpoint; E2B/E4B effective parameter names exclude substantial stored embeddings.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 82.3
+    score_model: google/gemma-4-26B-A4B-it
+    source_url: https://huggingface.co/google/gemma-4-26B-A4B-it
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 31B QAT Q4_0
+  track_family: Gemma
+  model_id: google/gemma-4-31B-it-qat-q4_0-gguf
+  revision: 59dde24573e7e61570dba08b18a2e1fe246955ed
+  weights_bytes: 17651001568
+  weights_gb: 17.651002
+  weights_gib: 16.438776
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: gemma-4-31B_q4_0-it.gguf
+    bytes: 17651001568
+  optional_projector_bytes: 1200726368
+  with_projector_gb: 18.851728
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Text-only GGUF size. Parent IT benchmark is not an evaluation of this QAT export.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 84.3
+    score_model: google/gemma-4-31B-it
+    source_url: https://huggingface.co/google/gemma-4-31B-it
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Gemma 4 31B IT safetensors
+  track_family: Gemma
+  model_id: google/gemma-4-31B-it
+  revision: 842da3794eaa0b77d5f08bae87a17459d91ff475
+  weights_bytes: 62546338248
+  weights_gb: 62.546338
+  weights_gib: 58.250817
+  size_band: over_32GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00002.safetensors
+    bytes: 49784788364
+  - path: model-00002-of-00002.safetensors
+    bytes: 12761549884
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Full published checkpoint; E2B/E4B effective parameter names exclude substantial stored embeddings.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 84.3
+    score_model: google/gemma-4-31B-it
+    source_url: https://huggingface.co/google/gemma-4-31B-it
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Nemotron 3 Nano 4B Q4_K_M
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF
+  revision: ba223d14e45525f7fae81db77ea8cabeb2fc6c25
+  weights_bytes: 2837072864
+  weights_gb: 2.837073
+  weights_gib: 2.64223
+  size_band: 1_to_4GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf
+    bytes: 2837072864
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Card reports GPQA 53.2 without identifying Diamond in the table; excluded from Diamond ordering.
+  scores:
+  - benchmark: GPQA (variant unspecified)
+    value_percent: 53.2
+    source_url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
+    scope: parent_checkpoint_proxy
+- label: Nemotron 3 Nano 4B BF16
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
+  revision: dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f
+  weights_bytes: 7947142640
+  weights_gb: 7.947143
+  weights_gib: 7.401353
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors
+    bytes: 7947142640
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Hybrid Mamba/Transformer; Halo path unverified. GPQA table variant unspecified.
+  scores: []
+- label: Nemotron 3.5 Bolt E4B Q4_K_M
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
+  revision: 0e5d71fc20036486786f71befa103d23a97b79b1
+  weights_bytes: 6180446208
+  weights_gb: 6.180446
+  weights_gib: 5.755989
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf
+    bytes: 6180446208
+  optional_projector_bytes: 991551840
+  with_projector_gb: 7.171998
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Name says 4GB but selected file is about 6.18 GB. Derived from Gemma 4 E4B; dual-track eligibility requires
+    organizer confirmation.
+  scores:
+  - benchmark: BFCL-v3
+    value_percent: 67.31
+    scope: publisher_quantized_variant
+    source_url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
+  - benchmark: IFBench
+    value_percent: 64.0
+    scope: publisher_quantized_variant
+    source_url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
+- label: Nemotron 3.5 Bolt E4B BF16
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16
+  revision: 49843eed8db1f1c616c47af75cfd36e07aec0667
+  weights_bytes: 15992612746
+  weights_gb: 15.992613
+  weights_gib: 14.894281
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00001.safetensors
+    bytes: 15882494698
+  - path: model-frozen-shared-kv.safetensors
+    bytes: 110118048
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Gemma-derived 8B stored / approximately 4B effective. More appropriate training starting point than a GGUF,
+    but Halo path unverified.
+  scores: []
+- label: Nemotron 3.5 Bolt 74B IQ2 safetensors
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
+  revision: e0590ed2f3a564fd99725d9d891cb09deb7cc201
+  weights_bytes: 24083745496
+  weights_gb: 24.083745
+  weights_gib: 22.429736
+  size_band: over_24_to_32GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00090.safetensors
+    bytes: 1644175760
+  - path: model-00002-of-00090.safetensors
+    bytes: 61765944
+  - path: model-00003-of-00090.safetensors
+    bytes: 281832856
+  - path: model-00004-of-00090.safetensors
+    bytes: 61765944
+  - path: model-00005-of-00090.safetensors
+    bytes: 216952088
+  - path: model-00006-of-00090.safetensors
+    bytes: 61765944
+  - path: model-00007-of-00090.safetensors
+    bytes: 281832856
+  - path: model-00008-of-00090.safetensors
+    bytes: 61765944
+  - path: model-00009-of-00090.safetensors
+    bytes: 37888672
+  - path: model-00010-of-00090.safetensors
+    bytes: 392672584
+  - path: model-00011-of-00090.safetensors
+    bytes: 61765944
+  - path: model-00012-of-00090.safetensors
+    bytes: 314273704
+  - path: model-00013-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00014-of-00090.safetensors
+    bytes: 281833344
+  - path: model-00015-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00016-of-00090.safetensors
+    bytes: 281833344
+  - path: model-00017-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00018-of-00090.safetensors
+    bytes: 37888680
+  - path: model-00019-of-00090.safetensors
+    bytes: 392673200
+  - path: model-00020-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00021-of-00090.safetensors
+    bytes: 351582080
+  - path: model-00022-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00023-of-00090.safetensors
+    bytes: 607865224
+  - path: model-00024-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00025-of-00090.safetensors
+    bytes: 549472184
+  - path: model-00026-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00027-of-00090.safetensors
+    bytes: 37888680
+  - path: model-00028-of-00090.safetensors
+    bytes: 281833344
+  - path: model-00029-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00030-of-00090.safetensors
+    bytes: 549472184
+  - path: model-00031-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00032-of-00090.safetensors
+    bytes: 433764608
+  - path: model-00033-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00034-of-00090.safetensors
+    bytes: 392673200
+  - path: model-00035-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00036-of-00090.safetensors
+    bytes: 549472184
+  - path: model-00037-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00038-of-00090.safetensors
+    bytes: 37888680
+  - path: model-00039-of-00090.safetensors
+    bytes: 471072688
+  - path: model-00040-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00041-of-00090.safetensors
+    bytes: 421330824
+  - path: model-00042-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00043-of-00090.safetensors
+    bytes: 471072688
+  - path: model-00044-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00045-of-00090.safetensors
+    bytes: 607865224
+  - path: model-00046-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00047-of-00090.safetensors
+    bytes: 520814912
+  - path: model-00048-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00049-of-00090.safetensors
+    bytes: 37888680
+  - path: model-00050-of-00090.safetensors
+    bytes: 694915528
+  - path: model-00051-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00052-of-00090.safetensors
+    bytes: 607865224
+  - path: model-00053-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00054-of-00090.safetensors
+    bytes: 314273704
+  - path: model-00055-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00056-of-00090.safetensors
+    bytes: 471072688
+  - path: model-00057-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00058-of-00090.safetensors
+    bytes: 520814912
+  - path: model-00059-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00060-of-00090.safetensors
+    bytes: 37888680
+  - path: model-00061-of-00090.safetensors
+    bytes: 351582080
+  - path: model-00062-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00063-of-00090.safetensors
+    bytes: 314273704
+  - path: model-00064-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00065-of-00090.safetensors
+    bytes: 314273704
+  - path: model-00066-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00067-of-00090.safetensors
+    bytes: 281833344
+  - path: model-00068-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00069-of-00090.safetensors
+    bytes: 281833344
+  - path: model-00070-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00071-of-00090.safetensors
+    bytes: 37888680
+  - path: model-00072-of-00090.safetensors
+    bytes: 421330824
+  - path: model-00073-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00074-of-00090.safetensors
+    bytes: 471072688
+  - path: model-00075-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00076-of-00090.safetensors
+    bytes: 549472184
+  - path: model-00077-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00078-of-00090.safetensors
+    bytes: 607865224
+  - path: model-00079-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00080-of-00090.safetensors
+    bytes: 37888680
+  - path: model-00081-of-00090.safetensors
+    bytes: 694915528
+  - path: model-00082-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00083-of-00090.safetensors
+    bytes: 607865224
+  - path: model-00084-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00085-of-00090.safetensors
+    bytes: 607865224
+  - path: model-00086-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00087-of-00090.safetensors
+    bytes: 694915528
+  - path: model-00088-of-00090.safetensors
+    bytes: 61765960
+  - path: model-00089-of-00090.safetensors
+    bytes: 520814912
+  - path: model-00090-of-00090.safetensors
+    bytes: 1684771096
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: 24GB in name is not a decimal artifact-size guarantee; selected weights exceed 24 decimal GB. Mixed low-bit
+    model, not 9B of storage.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 86.43
+    score_model: nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
+    source_url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
+    scope: publisher_quantized_variant
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Nemotron 3.5 Bolt 74B IQ2 GGUF
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF
+  revision: e0fecb69cb3e5e4c5e8a056fa2aec98c78e91246
+  weights_bytes: 22018326528
+  weights_gb: 22.018327
+  weights_gib: 20.506165
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf
+    bytes: 22018326528
+  optional_projector_bytes: 1733692736
+  with_projector_gb: 23.752019
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Benchmark belongs to published IQ2 model; this GGUF serialization was not separately benchmarked here.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 86.43
+    score_model: nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
+    source_url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
+    scope: other_serialization_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Nemotron 3.5 Lightning 30B NVFP4
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4
+  revision: bee7596271d1495f6992ae224aefde4410e816b8
+  weights_bytes: 21561882284
+  weights_gb: 21.561882
+  weights_gib: 20.081068
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00052.safetensors
+    bytes: 743427168
+  - path: model-00002-of-00052.safetensors
+    bytes: 731109880
+  - path: model-00003-of-00052.safetensors
+    bytes: 38783920
+  - path: model-00004-of-00052.safetensors
+    bytes: 731109880
+  - path: model-00005-of-00052.safetensors
+    bytes: 38783920
+  - path: model-00006-of-00052.safetensors
+    bytes: 46798848
+  - path: model-00007-of-00052.safetensors
+    bytes: 731109880
+  - path: model-00008-of-00052.safetensors
+    bytes: 38783920
+  - path: model-00009-of-00052.safetensors
+    bytes: 731109880
+  - path: model-00010-of-00052.safetensors
+    bytes: 38783920
+  - path: model-00011-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00012-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00013-of-00052.safetensors
+    bytes: 46798856
+  - path: model-00014-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00015-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00016-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00017-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00018-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00019-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00020-of-00052.safetensors
+    bytes: 46798856
+  - path: model-00021-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00022-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00023-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00024-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00025-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00026-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00027-of-00052.safetensors
+    bytes: 46798856
+  - path: model-00028-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00029-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00030-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00031-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00032-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00033-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00034-of-00052.safetensors
+    bytes: 46798856
+  - path: model-00035-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00036-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00037-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00038-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00039-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00040-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00041-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00042-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00043-of-00052.safetensors
+    bytes: 46798856
+  - path: model-00044-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00045-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00046-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00047-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00048-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00049-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00050-of-00052.safetensors
+    bytes: 731110656
+  - path: model-00051-of-00052.safetensors
+    bytes: 38783936
+  - path: model-00052-of-00052.safetensors
+    bytes: 3599984132
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Card distinguishes NVFP4 75.44 from BF16 75.57. Total weights determine storage, not 3B active count.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 75.44
+    score_model: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4
+    source_url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4
+    scope: publisher_quantized_variant
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Nemotron Labs Dory 4B Q5_K_M (2 loops)
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-GGUF
+  revision: df53755cb8741843af8e019e088819fbef17e29b
+  weights_bytes: 3673288864
+  weights_gb: 3.673289
+  weights_gib: 3.421017
+  size_band: 1_to_4GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: NVIDIA-Nemotron-Labs-Dory1.0-4B-Q5_K_M.gguf
+    bytes: 3673288864
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Research architecture; 2-loop parent score. Loop count changes compute and quality. Q5 and Halo training
+    unverified.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 72.41
+    score_model: nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+    source_url: https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Nemotron Labs Dory 4B BF16 (2 loops)
+  track_family: Nemotron
+  model_id: nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+  revision: ee517dd388a9b348890ae1e00dacc5eb4d0c750d
+  weights_bytes: 7950515472
+  weights_gb: 7.950515
+  weights_gib: 7.404495
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors
+    bytes: 7950515472
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: '2-loop setting: card reports 69.19/72.41/72.16 at 1/2/4 loops. Research-model track acceptance and Halo
+    support unverified.'
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 72.41
+    score_model: nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+    source_url: https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Nemotron Labs Sigma 3B Instruct
+  track_family: Nemotron
+  model_id: nvidia/Nemotron-Labs-Sigma-3B-instruct
+  revision: 057a0843f4979c1f8ef0182b194dd1133e85b764
+  weights_bytes: 7672326160
+  weights_gb: 7.672326
+  weights_gib: 7.145411
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00002.safetensors
+    bytes: 5347991960
+  - path: model-00002-of-00002.safetensors
+    bytes: 2324334200
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Released 2026-11-12 per card. Diffusion parallel decoding; not assumed compatible with ordinary Halo autoregressive
+    SFT. No comparable score extracted.
+  scores: []
+- label: Nemotron Labs Sigma 8B Instruct
+  track_family: Nemotron
+  model_id: nvidia/Nemotron-Labs-Sigma-8B-instruct
+  revision: e5aab187fd3312cdaebe3335e29a757eb52470ba
+  weights_bytes: 16988320200
+  weights_gb: 16.98832
+  weights_gib: 15.821606
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00004.safetensors
+    bytes: 5318535320
+  - path: model-00002-of-00004.safetensors
+    bytes: 5352158064
+  - path: model-00003-of-00004.safetensors
+    bytes: 5234709096
+  - path: model-00004-of-00004.safetensors
+    bytes: 1082917720
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Released 2026-11-12 per card. Diffusion parallel decoding; not assumed compatible with ordinary Halo autoregressive
+    SFT. No comparable score extracted.
+  scores: []
+- label: gpt-oss-20b native MXFP4
+  track_family: gpt-oss
+  model_id: openai/gpt-oss-20b
+  revision: 6cee5e81ee83917806bbde320786a8fb61efebee
+  weights_bytes: 13761316904
+  weights_gb: 13.761317
+  weights_gib: 12.816225
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00000-of-00002.safetensors
+    bytes: 4792272488
+  - path: model-00001-of-00002.safetensors
+    bytes: 4798702184
+  - path: model-00002-of-00002.safetensors
+    bytes: 4170342232
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: High reasoning effort, no tools. Only root HF shards; original/model.safetensors is a duplicate representation.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 71.5
+    score_model: openai/gpt-oss-20b
+    source_url: https://deploymentsafety.openai.com/gpt-oss
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: gpt-oss-120b native MXFP4
+  track_family: gpt-oss
+  model_id: openai/gpt-oss-120b
+  revision: b5c939de8f754692c1647ca79fbf85e8c1e70f8a
+  weights_bytes: 65248893184
+  weights_gb: 65.248893
+  weights_gib: 60.767767
+  size_band: over_32GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00000-of-00014.safetensors
+    bytes: 4625017896
+  - path: model-00001-of-00014.safetensors
+    bytes: 4115586736
+  - path: model-00002-of-00014.safetensors
+    bytes: 4625017888
+  - path: model-00003-of-00014.safetensors
+    bytes: 4115586752
+  - path: model-00004-of-00014.safetensors
+    bytes: 4625017896
+  - path: model-00005-of-00014.safetensors
+    bytes: 4115586696
+  - path: model-00006-of-00014.safetensors
+    bytes: 4625017856
+  - path: model-00007-of-00014.safetensors
+    bytes: 4060267176
+  - path: model-00008-of-00014.safetensors
+    bytes: 4625017896
+  - path: model-00009-of-00014.safetensors
+    bytes: 4170906304
+  - path: model-00010-of-00014.safetensors
+    bytes: 4625017896
+  - path: model-00011-of-00014.safetensors
+    bytes: 4115586752
+  - path: model-00012-of-00014.safetensors
+    bytes: 4064660808
+  - path: model-00013-of-00014.safetensors
+    bytes: 4625017896
+  - path: model-00014-of-00014.safetensors
+    bytes: 4115586736
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Outside 32 GB. High reasoning effort, no tools.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 80.1
+    score_model: openai/gpt-oss-120b
+    source_url: https://deploymentsafety.openai.com/gpt-oss
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Inkling 2 Mini mixed NVFP4/MXFP8
+  track_family: Inkling
+  model_id: thinkingmachines/Inkling-2-Mini
+  revision: fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
+  weights_bytes: 19526019168
+  weights_gb: 19.526019
+  weights_gib: 18.185022
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00001.safetensors
+    bytes: 19526019168
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Released 2026-11-20. Main checkpoint only; optional mtp.safetensors adds 0.636 GB. 26.4B total / 3.4B active,
+    5.4B effective with loops. Inference card recommends 32 GB memory; Halo looped-model training unverified.
+  scores:
+  - benchmark: Artificial Analysis Intelligence Index v5.0
+    value: 20.1
+    scope: third_party_score_reproduced_by_publisher
+    source_url: https://huggingface.co/thinkingmachines/Inkling-2-Mini
+- label: Inkling 2 Small published weights
+  track_family: Inkling
+  model_id: thinkingmachines/Inkling-2-Small
+  revision: 885d78bfca61a7e9a498e33cfa7ad35850533b8c
+  weights_bytes: 390056654720
+  weights_gb: 390.056655
+  weights_gib: 363.268568
+  size_band: over_32GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00024.safetensors
+    bytes: 16210440824
+  - path: model-00002-of-00024.safetensors
+    bytes: 18746427716
+  - path: model-00003-of-00024.safetensors
+    bytes: 16652544868
+  - path: model-00004-of-00024.safetensors
+    bytes: 18746409068
+  - path: model-00005-of-00024.safetensors
+    bytes: 16652563500
+  - path: model-00006-of-00024.safetensors
+    bytes: 18745818988
+  - path: model-00007-of-00024.safetensors
+    bytes: 16653153588
+  - path: model-00008-of-00024.safetensors
+    bytes: 18745819004
+  - path: model-00009-of-00024.safetensors
+    bytes: 16653134932
+  - path: model-00010-of-00024.safetensors
+    bytes: 18745837620
+  - path: model-00011-of-00024.safetensors
+    bytes: 16652544868
+  - path: model-00012-of-00024.safetensors
+    bytes: 18746409068
+  - path: model-00013-of-00024.safetensors
+    bytes: 16652563516
+  - path: model-00014-of-00024.safetensors
+    bytes: 18745818980
+  - path: model-00015-of-00024.safetensors
+    bytes: 15306547892
+  - path: model-00016-of-00024.safetensors
+    bytes: 12812777160
+  - path: model-00017-of-00024.safetensors
+    bytes: 12812758520
+  - path: model-00018-of-00024.safetensors
+    bytes: 12812758520
+  - path: model-00019-of-00024.safetensors
+    bytes: 12812758520
+  - path: model-00020-of-00024.safetensors
+    bytes: 12812758520
+  - path: model-00021-of-00024.safetensors
+    bytes: 12813348576
+  - path: model-00022-of-00024.safetensors
+    bytes: 19893058608
+  - path: model-00023-of-00024.safetensors
+    bytes: 18745818948
+  - path: model-00024-of-00024.safetensors
+    bytes: 11884582916
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Outside 32 GB; 594B nominal total. Do not confuse active parameters with storage.
+  scores: []
+- label: Muse Glimmer 30B Q4_K_M
+  track_family: Muse
+  model_id: meta-models/Muse-Glimmer-30B-GGUF
+  revision: b44f1072cf75e918a1b82a3a17b45c4389b076e7
+  weights_bytes: 16756683904
+  weights_gb: 16.756684
+  weights_gib: 15.605878
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: Muse-Glimmer-30B-KQuant-17GB-Q4_K_M.gguf
+    bytes: 16756683904
+  optional_projector_bytes: 1400328928
+  with_projector_gb: 18.157013
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Optional projector and DFlash drafter excluded; GPQA Diamond (AA) is parent-model score.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 83.5
+    score_model: meta-models/Muse-Glimmer-30B
+    source_url: https://huggingface.co/meta-models/Muse-Glimmer-30B
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Muse Glimmer 30B BF16
+  track_family: Muse
+  model_id: meta-models/Muse-Glimmer-30B
+  revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+  weights_bytes: 59553435272
+  weights_gb: 59.553435
+  weights_gib: 55.463459
+  size_band: over_32GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00002.safetensors
+    bytes: 49950112952
+  - path: model-00002-of-00002.safetensors
+    bytes: 9603322320
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Outside 32 GB. Official 3B assistant companion is a drafter, not a standalone substitute.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 83.5
+    score_model: meta-models/Muse-Glimmer-30B
+    source_url: https://huggingface.co/meta-models/Muse-Glimmer-30B
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Qwen3.5 0.8B published weights
+  track_family: Hugging Face
+  model_id: Qwen/Qwen3.5-0.8B
+  revision: 2fc06364715b967f1860aea9cf38778875588b17
+  weights_bytes: 1746942600
+  weights_gb: 1.746943
+  weights_gib: 1.626967
+  size_band: 1_to_4GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors-00001-of-00001.safetensors
+    bytes: 1746942600
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: HF-track alternative, not a dedicated Qwen partner track. Small .8B/2B card labels GPQA without Diamond,
+    so omitted from Diamond ordering.
+  scores: []
+- label: Qwen3.5 2B published weights
+  track_family: Hugging Face
+  model_id: Qwen/Qwen3.5-2B
+  revision: 15852e8c16360a2fea060d615a32b45270f8a8fc
+  weights_bytes: 4548221488
+  weights_gb: 4.548221
+  weights_gib: 4.235861
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors-00001-of-00001.safetensors
+    bytes: 4548221488
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: HF-track alternative, not a dedicated Qwen partner track. Small .8B/2B card labels GPQA without Diamond,
+    so omitted from Diamond ordering.
+  scores: []
+- label: Qwen3.5 4B published weights
+  track_family: Hugging Face
+  model_id: Qwen/Qwen3.5-4B
+  revision: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+  weights_bytes: 9319828096
+  weights_gb: 9.319828
+  weights_gib: 8.679766
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors-00001-of-00002.safetensors
+    bytes: 5329398688
+  - path: model.safetensors-00002-of-00002.safetensors
+    bytes: 3990429408
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: HF-track alternative, not a dedicated Qwen partner track. Small .8B/2B card labels GPQA without Diamond,
+    so omitted from Diamond ordering.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 76.2
+    score_model: Qwen/Qwen3.5-4B
+    source_url: https://huggingface.co/Qwen/Qwen3.5-4B
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Qwen3.5 9B published weights
+  track_family: Hugging Face
+  model_id: Qwen/Qwen3.5-9B
+  revision: c202236235762e1c871ad0ccb60c8ee5ba337b9a
+  weights_bytes: 19306310880
+  weights_gb: 19.306311
+  weights_gib: 17.980403
+  size_band: over_12_to_24GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model.safetensors-00001-of-00004.safetensors
+    bytes: 5276436216
+  - path: model.safetensors-00002-of-00004.safetensors
+    bytes: 5335161512
+  - path: model.safetensors-00003-of-00004.safetensors
+    bytes: 5368717440
+  - path: model.safetensors-00004-of-00004.safetensors
+    bytes: 3325995712
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: HF-track alternative, not a dedicated Qwen partner track. Small .8B/2B card labels GPQA without Diamond,
+    so omitted from Diamond ordering.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 81.7
+    score_model: Qwen/Qwen3.5-9B
+    source_url: https://huggingface.co/Qwen/Qwen3.5-9B
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: Qwen3.8 27B FP8
+  track_family: Hugging Face
+  model_id: Qwen/Qwen3.8-27B-FP8
+  revision: c3a462cc3d38cf351f3b26cbd763469eeb74ef81
+  weights_bytes: 30389664704
+  weights_gb: 30.389665
+  weights_gib: 28.302581
+  size_band: over_24_to_32GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: layers-0.safetensors
+    bytes: 383865448
+  - path: layers-1.safetensors
+    bytes: 383865448
+  - path: layers-10.safetensors
+    bytes: 383865472
+  - path: layers-11.safetensors
+    bytes: 372313760
+  - path: layers-12.safetensors
+    bytes: 383865472
+  - path: layers-13.safetensors
+    bytes: 383865472
+  - path: layers-14.safetensors
+    bytes: 383865472
+  - path: layers-15.safetensors
+    bytes: 372313760
+  - path: layers-16.safetensors
+    bytes: 383865472
+  - path: layers-17.safetensors
+    bytes: 383865472
+  - path: layers-18.safetensors
+    bytes: 383865472
+  - path: layers-19.safetensors
+    bytes: 372313760
+  - path: layers-2.safetensors
+    bytes: 383865448
+  - path: layers-20.safetensors
+    bytes: 383865472
+  - path: layers-21.safetensors
+    bytes: 383865472
+  - path: layers-22.safetensors
+    bytes: 383865472
+  - path: layers-23.safetensors
+    bytes: 372313760
+  - path: layers-24.safetensors
+    bytes: 383865472
+  - path: layers-25.safetensors
+    bytes: 383865472
+  - path: layers-26.safetensors
+    bytes: 383865472
+  - path: layers-27.safetensors
+    bytes: 372313760
+  - path: layers-28.safetensors
+    bytes: 383865472
+  - path: layers-29.safetensors
+    bytes: 383865472
+  - path: layers-3.safetensors
+    bytes: 372313744
+  - path: layers-30.safetensors
+    bytes: 383865472
+  - path: layers-31.safetensors
+    bytes: 372313760
+  - path: layers-32.safetensors
+    bytes: 383865472
+  - path: layers-33.safetensors
+    bytes: 383865472
+  - path: layers-34.safetensors
+    bytes: 383865472
+  - path: layers-35.safetensors
+    bytes: 372313760
+  - path: layers-36.safetensors
+    bytes: 383865472
+  - path: layers-37.safetensors
+    bytes: 383865472
+  - path: layers-38.safetensors
+    bytes: 383865472
+  - path: layers-39.safetensors
+    bytes: 372313760
+  - path: layers-4.safetensors
+    bytes: 383865448
+  - path: layers-40.safetensors
+    bytes: 383865472
+  - path: layers-41.safetensors
+    bytes: 383865472
+  - path: layers-42.safetensors
+    bytes: 383865472
+  - path: layers-43.safetensors
+    bytes: 372313760
+  - path: layers-44.safetensors
+    bytes: 383865472
+  - path: layers-45.safetensors
+    bytes: 383865472
+  - path: layers-46.safetensors
+    bytes: 383865472
+  - path: layers-47.safetensors
+    bytes: 372313760
+  - path: layers-48.safetensors
+    bytes: 383865472
+  - path: layers-49.safetensors
+    bytes: 383865472
+  - path: layers-5.safetensors
+    bytes: 383865448
+  - path: layers-50.safetensors
+    bytes: 383865472
+  - path: layers-51.safetensors
+    bytes: 372313760
+  - path: layers-52.safetensors
+    bytes: 383865472
+  - path: layers-53.safetensors
+    bytes: 383865472
+  - path: layers-54.safetensors
+    bytes: 383865472
+  - path: layers-55.safetensors
+    bytes: 372313760
+  - path: layers-56.safetensors
+    bytes: 383865472
+  - path: layers-57.safetensors
+    bytes: 383865472
+  - path: layers-58.safetensors
+    bytes: 383865472
+  - path: layers-59.safetensors
+    bytes: 372313760
+  - path: layers-6.safetensors
+    bytes: 383865448
+  - path: layers-60.safetensors
+    bytes: 383865472
+  - path: layers-61.safetensors
+    bytes: 383865472
+  - path: layers-62.safetensors
+    bytes: 383865472
+  - path: layers-63.safetensors
+    bytes: 372313760
+  - path: layers-7.safetensors
+    bytes: 372313744
+  - path: layers-8.safetensors
+    bytes: 383865448
+  - path: layers-9.safetensors
+    bytes: 383865448
+  - path: outside.safetensors
+    bytes: 6007102112
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: Score reported for parent model; FP8-specific quality not independently established. Optional MTP excluded.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 89.2
+    score_model: Qwen/Qwen3.8-27B
+    source_url: https://huggingface.co/Qwen/Qwen3.8-27B
+    scope: parent_checkpoint_proxy
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: MiniCPM5 1B published weights
+  track_family: Hugging Face
+  model_id: openbmb/MiniCPM5-1B
+  revision: ac83f813ba7da263c51a9f3ec37c2072597e54af
+  weights_bytes: 2161290912
+  weights_gb: 2.161291
+  weights_gib: 2.012859
+  size_band: 1_to_4GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00000-of-00001.safetensors
+    bytes: 2161290912
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: HF-track alternative. 2B card marks GPQA-Diamond with a dagger; retain as publisher-reported and verify
+    protocol before comparison.
+  scores: []
+- label: MiniCPM5 2B published weights
+  track_family: Hugging Face
+  model_id: openbmb/MiniCPM5-2B
+  revision: 42433e90dad95123ab87729fd7011e7110629556
+  weights_bytes: 5033557096
+  weights_gb: 5.033557
+  weights_gib: 4.687865
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00000-of-00001.safetensors
+    bytes: 5033557096
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: HF-track alternative. 2B card marks GPQA-Diamond with a dagger; retain as publisher-reported and verify
+    protocol before comparison.
+  scores:
+  - benchmark: GPQA Diamond
+    value_percent: 70.2
+    score_model: openbmb/MiniCPM5-2B
+    source_url: https://huggingface.co/openbmb/MiniCPM5-2B
+    scope: publisher_checkpoint
+    comparability: Publisher-reported; cross-publisher protocols not normalized.
+- label: SmolLM3 3B published weights
+  track_family: Hugging Face
+  model_id: HuggingFaceTB/SmolLM3-3B
+  revision: a07cc9a04f16550a088caea529712d1d335b0ac1
+  weights_bytes: 6150235008
+  weights_gb: 6.150235
+  weights_gib: 5.727853
+  size_band: over_4_to_12GB
+  size_basis: Hub file manifest, one selected representation; no weights downloaded
+  files:
+  - path: model-00001-of-00002.safetensors
+    bytes: 4966315264
+  - path: model-00002-of-00002.safetensors
+    bytes: 1183919744
+  optional_projector_bytes: null
+  with_projector_gb: null
+  halo_training_verified: false
+  track_eligibility: candidate; participant rules and checkpoint acceptance unverified
+  notes: HF-owned alternative; published benchmarks separate thinking modes. Not assigned a single GPQA score in
+    this survey.
+  scores: []
+sources:
+  mistralai/Ministral-3-3B-Reasoning-2512-GGUF:
+    url: https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512-GGUF
+    metadata_url: https://huggingface.co/api/models/mistralai/Ministral-3-3B-Reasoning-2512-GGUF?blobs=true
+    revision: b432f0a2c144af8a1937b06e2ea7f75ebb4d0b31
+    created_at: '2025-10-31T08:45:49.000Z'
+    last_modified: '2026-01-15T11:19:18.000Z'
+  mistralai/Ministral-3-3B-Reasoning-2512:
+    url: https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512
+    metadata_url: https://huggingface.co/api/models/mistralai/Ministral-3-3B-Reasoning-2512?blobs=true
+    revision: e050096d628a3d9f2bd6ee4123ffe09c252edfab
+    created_at: '2025-10-31T08:39:58.000Z'
+    last_modified: '2026-11-24T08:48:46.000Z'
+  mistralai/Ministral-3-8B-Reasoning-2512-GGUF:
+    url: https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512-GGUF
+    metadata_url: https://huggingface.co/api/models/mistralai/Ministral-3-8B-Reasoning-2512-GGUF?blobs=true
+    revision: 4413bc9b7b091ddad28101650d1395f5e045a328
+    created_at: '2025-10-31T08:46:38.000Z'
+    last_modified: '2026-01-15T11:19:00.000Z'
+  mistralai/Ministral-3-8B-Reasoning-2512:
+    url: https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512
+    metadata_url: https://huggingface.co/api/models/mistralai/Ministral-3-8B-Reasoning-2512?blobs=true
+    revision: f92c85ca4ef2ea45cb3f5ac7445ff8243a997460
+    created_at: '2025-10-31T08:41:36.000Z'
+    last_modified: '2026-11-24T08:49:11.000Z'
+  mistralai/Ministral-3-14B-Reasoning-2512-GGUF:
+    url: https://huggingface.co/mistralai/Ministral-3-14B-Reasoning-2512-GGUF
+    metadata_url: https://huggingface.co/api/models/mistralai/Ministral-3-14B-Reasoning-2512-GGUF?blobs=true
+    revision: fe3b038f30334729263d860d5dadbaa34e0f2a18
+    created_at: '2025-10-31T08:47:40.000Z'
+    last_modified: '2026-01-15T11:18:42.000Z'
+  mistralai/Ministral-3-14B-Reasoning-2512:
+    url: https://huggingface.co/mistralai/Ministral-3-14B-Reasoning-2512
+    metadata_url: https://huggingface.co/api/models/mistralai/Ministral-3-14B-Reasoning-2512?blobs=true
+    revision: 5d85865c0abc856c74b7e34088d66660f3d6db40
+    created_at: '2025-10-31T08:42:28.000Z'
+    last_modified: '2026-11-24T08:49:32.000Z'
+  google/gemma-4-E2B-it-qat-q4_0-gguf:
+    url: https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-E2B-it-qat-q4_0-gguf?blobs=true
+    revision: 675cff42a74c774d6cb76f76d8eacb49b48c9b93
+    created_at: '2026-05-01T04:15:00.000Z'
+    last_modified: '2026-07-17T21:23:24.000Z'
+  google/gemma-4-E2B-it:
+    url: https://huggingface.co/google/gemma-4-E2B-it
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-E2B-it?blobs=true
+    revision: 4adf15748de9e1a0097b6274cee9c15836c41c37
+    created_at: '2026-03-02T19:58:09.000Z'
+    last_modified: '2026-11-03T16:10:29.000Z'
+  google/gemma-4-E4B-it-qat-q4_0-gguf:
+    url: https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-E4B-it-qat-q4_0-gguf?blobs=true
+    revision: 4b4a2c1d584be7264f87aac328a1bc739ce81b6c
+    created_at: '2026-05-01T04:25:27.000Z'
+    last_modified: '2026-07-17T21:23:49.000Z'
+  google/gemma-4-E4B-it:
+    url: https://huggingface.co/google/gemma-4-E4B-it
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-E4B-it?blobs=true
+    revision: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
+    created_at: '2026-03-02T19:57:40.000Z'
+    last_modified: '2026-11-03T16:13:15.000Z'
+  google/gemma-4-12B-it-qat-q4_0-gguf:
+    url: https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-12B-it-qat-q4_0-gguf?blobs=true
+    revision: 29d097773436b69ff9feafd636ab4cf873786537
+    created_at: '2026-06-05T00:28:47.000Z'
+    last_modified: '2026-07-17T21:24:41.000Z'
+  google/gemma-4-12B-it:
+    url: https://huggingface.co/google/gemma-4-12B-it
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-12B-it?blobs=true
+    revision: 43c9d014b231474fa7212dbb48a762566c2b255d
+    created_at: '2026-05-23T01:17:15.000Z'
+    last_modified: '2026-10-30T15:47:58.000Z'
+  google/gemma-4-26B-A4B-it-qat-q4_0-gguf:
+    url: https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-26B-A4B-it-qat-q4_0-gguf?blobs=true
+    revision: d1c082be9cf3c8a514acf63b8761f4b41935842e
+    created_at: '2026-05-01T04:26:14.000Z'
+    last_modified: '2026-07-17T21:25:44.000Z'
+  google/gemma-4-26B-A4B-it:
+    url: https://huggingface.co/google/gemma-4-26B-A4B-it
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-26B-A4B-it?blobs=true
+    revision: 4d7ae4984b7db7de8f8457170b3f1a419ee76d52
+    created_at: '2026-03-11T21:25:57.000Z'
+    last_modified: '2026-07-20T16:42:12.000Z'
+  google/gemma-4-31B-it-qat-q4_0-gguf:
+    url: https://huggingface.co/google/gemma-4-31B-it-qat-q4_0-gguf
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-31B-it-qat-q4_0-gguf?blobs=true
+    revision: 59dde24573e7e61570dba08b18a2e1fe246955ed
+    created_at: '2026-05-01T04:27:56.000Z'
+    last_modified: '2026-07-17T21:26:48.000Z'
+  google/gemma-4-31B-it:
+    url: https://huggingface.co/google/gemma-4-31B-it
+    metadata_url: https://huggingface.co/api/models/google/gemma-4-31B-it?blobs=true
+    revision: 842da3794eaa0b77d5f08bae87a17459d91ff475
+    created_at: '2026-03-11T18:22:36.000Z'
+    last_modified: '2026-07-20T16:42:18.000Z'
+  nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF?blobs=true
+    revision: ba223d14e45525f7fae81db77ea8cabeb2fc6c25
+    created_at: '2026-03-07T02:10:52.000Z'
+    last_modified: '2026-03-16T21:10:15.000Z'
+  nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16?blobs=true
+    revision: dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f
+    created_at: '2026-03-07T01:23:35.000Z'
+    last_modified: '2026-03-20T20:50:41.000Z'
+  nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB?blobs=true
+    revision: 0e5d71fc20036486786f71befa103d23a97b79b1
+    created_at: '2026-10-05T04:26:43.000Z'
+    last_modified: '2026-11-24T05:17:55.000Z'
+  nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16?blobs=true
+    revision: 49843eed8db1f1c616c47af75cfd36e07aec0667
+    created_at: '2026-10-05T04:25:48.000Z'
+    last_modified: '2026-10-23T17:12:03.000Z'
+  nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB?blobs=true
+    revision: e0590ed2f3a564fd99725d9d891cb09deb7cc201
+    created_at: '2026-10-07T17:50:42.000Z'
+    last_modified: '2026-11-07T10:54:51.000Z'
+  nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF?blobs=true
+    revision: e0fecb69cb3e5e4c5e8a056fa2aec98c78e91246
+    created_at: '2026-10-07T19:15:58.000Z'
+    last_modified: '2026-10-15T18:10:28.000Z'
+  nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4?blobs=true
+    revision: bee7596271d1495f6992ae224aefde4410e816b8
+    created_at: '2026-08-04T19:10:45.000Z'
+    last_modified: '2026-09-10T14:41:52.000Z'
+  nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-GGUF:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-GGUF
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-GGUF?blobs=true
+    revision: df53755cb8741843af8e019e088819fbef17e29b
+    created_at: '2026-10-16T16:25:01.000Z'
+    last_modified: '2026-10-26T17:39:55.000Z'
+  nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16:
+    url: https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16
+    metadata_url: https://huggingface.co/api/models/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16?blobs=true
+    revision: ee517dd388a9b348890ae1e00dacc5eb4d0c750d
+    created_at: '2026-10-16T18:25:29.000Z'
+    last_modified: '2026-11-13T17:31:29.000Z'
+  nvidia/Nemotron-Labs-Sigma-3B-instruct:
+    url: https://huggingface.co/nvidia/Nemotron-Labs-Sigma-3B-instruct
+    metadata_url: https://huggingface.co/api/models/nvidia/Nemotron-Labs-Sigma-3B-instruct?blobs=true
+    revision: 057a0843f4979c1f8ef0182b194dd1133e85b764
+    created_at: '2026-10-05T02:23:42.000Z'
+    last_modified: '2026-11-16T17:01:40.000Z'
+  nvidia/Nemotron-Labs-Sigma-8B-instruct:
+    url: https://huggingface.co/nvidia/Nemotron-Labs-Sigma-8B-instruct
+    metadata_url: https://huggingface.co/api/models/nvidia/Nemotron-Labs-Sigma-8B-instruct?blobs=true
+    revision: e5aab187fd3312cdaebe3335e29a757eb52470ba
+    created_at: '2026-10-05T02:24:03.000Z'
+    last_modified: '2026-11-16T17:02:31.000Z'
+  openai/gpt-oss-20b:
+    url: https://huggingface.co/openai/gpt-oss-20b
+    metadata_url: https://huggingface.co/api/models/openai/gpt-oss-20b?blobs=true
+    revision: 6cee5e81ee83917806bbde320786a8fb61efebee
+    created_at: '2025-08-04T22:33:29.000Z'
+    last_modified: '2025-08-26T17:25:47.000Z'
+  openai/gpt-oss-120b:
+    url: https://huggingface.co/openai/gpt-oss-120b
+    metadata_url: https://huggingface.co/api/models/openai/gpt-oss-120b?blobs=true
+    revision: b5c939de8f754692c1647ca79fbf85e8c1e70f8a
+    created_at: '2025-08-04T22:33:06.000Z'
+    last_modified: '2025-08-26T17:25:03.000Z'
+  thinkingmachines/Inkling-2-Mini:
+    url: https://huggingface.co/thinkingmachines/Inkling-2-Mini
+    metadata_url: https://huggingface.co/api/models/thinkingmachines/Inkling-2-Mini?blobs=true
+    revision: fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
+    created_at: '2026-11-17T00:26:57.000Z'
+    last_modified: '2026-11-30T22:50:10.000Z'
+  thinkingmachines/Inkling-2-Small:
+    url: https://huggingface.co/thinkingmachines/Inkling-2-Small
+    metadata_url: https://huggingface.co/api/models/thinkingmachines/Inkling-2-Small?blobs=true
+    revision: 885d78bfca61a7e9a498e33cfa7ad35850533b8c
+    created_at: '2026-11-04T19:51:05.000Z'
+    last_modified: '2026-11-20T14:09:59.000Z'
+  meta-models/Muse-Glimmer-30B-GGUF:
+    url: https://huggingface.co/meta-models/Muse-Glimmer-30B-GGUF
+    metadata_url: https://huggingface.co/api/models/meta-models/Muse-Glimmer-30B-GGUF?blobs=true
+    revision: b44f1072cf75e918a1b82a3a17b45c4389b076e7
+    created_at: '2026-08-09T17:54:22.000Z'
+    last_modified: '2026-10-20T13:35:07.000Z'
+  meta-models/Muse-Glimmer-30B:
+    url: https://huggingface.co/meta-models/Muse-Glimmer-30B
+    metadata_url: https://huggingface.co/api/models/meta-models/Muse-Glimmer-30B?blobs=true
+    revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+    created_at: '2026-08-09T17:51:35.000Z'
+    last_modified: '2026-11-18T23:58:48.000Z'
+  Qwen/Qwen3.5-0.8B:
+    url: https://huggingface.co/Qwen/Qwen3.5-0.8B
+    metadata_url: https://huggingface.co/api/models/Qwen/Qwen3.5-0.8B?blobs=true
+    revision: 2fc06364715b967f1860aea9cf38778875588b17
+    created_at: '2026-02-28T23:57:01.000Z'
+    last_modified: '2026-03-02T11:26:58.000Z'
+  Qwen/Qwen3.5-2B:
+    url: https://huggingface.co/Qwen/Qwen3.5-2B
+    metadata_url: https://huggingface.co/api/models/Qwen/Qwen3.5-2B?blobs=true
+    revision: 15852e8c16360a2fea060d615a32b45270f8a8fc
+    created_at: '2026-02-28T23:56:16.000Z'
+    last_modified: '2026-03-02T11:26:29.000Z'
+  Qwen/Qwen3.5-4B:
+    url: https://huggingface.co/Qwen/Qwen3.5-4B
+    metadata_url: https://huggingface.co/api/models/Qwen/Qwen3.5-4B?blobs=true
+    revision: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+    created_at: '2026-02-27T14:45:03.000Z'
+    last_modified: '2026-03-02T00:52:52.000Z'
+  Qwen/Qwen3.5-9B:
+    url: https://huggingface.co/Qwen/Qwen3.5-9B
+    metadata_url: https://huggingface.co/api/models/Qwen/Qwen3.5-9B?blobs=true
+    revision: c202236235762e1c871ad0ccb60c8ee5ba337b9a
+    created_at: '2026-02-27T12:58:26.000Z'
+    last_modified: '2026-03-02T00:51:43.000Z'
+  Qwen/Qwen3.8-27B-FP8:
+    url: https://huggingface.co/Qwen/Qwen3.8-27B-FP8
+    metadata_url: https://huggingface.co/api/models/Qwen/Qwen3.8-27B-FP8?blobs=true
+    revision: c3a462cc3d38cf351f3b26cbd763469eeb74ef81
+    created_at: '2026-08-13T08:01:58.000Z'
+    last_modified: '2026-11-07T04:42:31.000Z'
+  openbmb/MiniCPM5-1B:
+    url: https://huggingface.co/openbmb/MiniCPM5-1B
+    metadata_url: https://huggingface.co/api/models/openbmb/MiniCPM5-1B?blobs=true
+    revision: ac83f813ba7da263c51a9f3ec37c2072597e54af
+    created_at: '2026-05-21T07:27:59.000Z'
+    last_modified: '2026-11-09T08:13:40.000Z'
+  openbmb/MiniCPM5-2B:
+    url: https://huggingface.co/openbmb/MiniCPM5-2B
+    metadata_url: https://huggingface.co/api/models/openbmb/MiniCPM5-2B?blobs=true
+    revision: 42433e90dad95123ab87729fd7011e7110629556
+    created_at: '2026-09-06T11:12:19.000Z'
+    last_modified: '2026-11-09T08:14:20.000Z'
+  HuggingFaceTB/SmolLM3-3B:
+    url: https://huggingface.co/HuggingFaceTB/SmolLM3-3B
+    metadata_url: https://huggingface.co/api/models/HuggingFaceTB/SmolLM3-3B?blobs=true
+    revision: a07cc9a04f16550a088caea529712d1d335b0ac1
+    created_at: '2025-07-08T10:11:45.000Z'
+    last_modified: '2025-09-10T12:28:11.000Z'

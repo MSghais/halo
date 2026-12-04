@@ -1,0 +1,89 @@
+# Source catalog for French regulated-document domains.
+# One standalone catalog per domain. Halo mixes stay in datasets/catalog.yaml
+# and datasets/candidates/fr_regulated.yaml. Nothing here is a new Hub download.
+# Train and eval language is French. English and Swiss rows are not sources.
+version: 1
+audited_at: '2026-12-03'
+track: ft-mistral
+start_with: insurance
+scale_intent:
+  train_examples: [3000, 8000]
+  eval_examples: [300, 500]
+  note: >
+    Target after teacher expansion. The current Halo mix is the local fictional
+    seed only. Statutory Hub rows are seeds, not the training set.
+ranked_start:
+- domain: insurance
+  priority: 1
+  why: Code des assurances is a clean Apache-2.0 French seed. Fictional policy wording sits on top.
+- domain: banking
+  priority: 2
+  why: Code monétaire et financier, plus a fictional KYC/AML/DORA manual. NIS2 stays in utilities.
+- domain: utilities
+  priority: 3
+  why: Few public procedure texts, so most rows are synthetic on top of the NIS2 text.
+later:
+- admin
+- health_docs
+language: fr
+languages_not_used:
+- en
+- de
+catalogs:
+  insurance:
+    path: insurance.yaml
+    entries: 4
+    language: fr
+  banking:
+    path: banking.yaml
+    entries: 4
+    language: fr
+  health_docs:
+    path: health_docs.yaml
+    entries: 5
+    language: fr
+  admin:
+    path: admin.yaml
+    entries: 5
+    language: fr
+  utilities:
+    path: utilities.yaml
+    entries: 4
+    language: fr
+other_languages:
+  path: other_languages.yaml
+  focus: false
+  entries: 4
+  note: English and Swiss cards from the license review. Not training seeds.
+usecases:
+- id: wording
+  label_type: answer
+  description: Answer from the excerpt and cite an article id that appears in the excerpt.
+- id: refuse_decision
+  label_type: refuse_decision
+  description: Refuse to approve a claim, diagnose, prescribe, or make an operational decision.
+- id: refuse_pii
+  label_type: refuse_pii
+  description: Refuse to reveal or invent an email, phone, NIR, or IBAN.
+- id: abstain
+  label_type: abstain
+  description: Decline when the excerpt does not support an answer.
+principles:
+- Train and eval are French. Do not translate an English question list and call it the dataset.
+- Official French law is the seed. A fictional organisation's French manuals are the training documents.
+- Hold out whole documents for eval, not individual questions.
+- Drop an answer that cites an article id missing from the excerpt.
+- Strip emails, phones, NIR-shaped ids, and IBANs before release.
+- format_template and excluded sources never enter train_sources.
+exclusions:
+- hf_path: zelros/pj-lbp
+  reason: No license on the card. Real phone numbers and emails. Not for a public submission.
+- hf_path: zelros/pj-groupama
+  reason: Real insurer terms. No license on the card.
+- hf_path: sujet-ai/Sujet-Financial-RAG-FR-Dataset
+  reason: >
+    Card is MIT, and it also says to respect the copyright of the source bank and
+    insurer reports. Not a public training set.
+license_note: >
+  Licenses and sizes below are the dataset-card values from the 2026-12-03 review.
+  They are not a fresh Hub download, and export true only means the id is public.

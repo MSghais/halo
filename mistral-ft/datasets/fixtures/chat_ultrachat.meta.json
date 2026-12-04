@@ -1,0 +1,15 @@
+{
+  "captured_at": "2026-12-03T18:45:30.052871+00:00",
+  "columns": [
+    "prompt",
+    "prompt_id",
+    "messages"
+  ],
+  "entry_id": "chat_ultrachat",
+  "hf_path": "HuggingFaceH4/ultrachat_200k",
+  "n": 20,
+  "parquet": "chat_ultrachat.parquet",
+  "revision": "8049631c405ae6576f93f445c6b8166f76f5505a",
+  "split": "train_sft",
+  "subset": null
+}

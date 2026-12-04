@@ -1,0 +1,14 @@
+{
+  "captured_at": "2026-12-03T18:46:15.036284+00:00",
+  "columns": [
+    "question",
+    "answer"
+  ],
+  "entry_id": "math_gsm8k_train",
+  "hf_path": "openai/gsm8k",
+  "n": 20,
+  "parquet": "math_gsm8k_train.parquet",
+  "revision": "740312add88f781978c0658806c59bc2815b9866",
+  "split": "train",
+  "subset": "main"
+}

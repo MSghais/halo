@@ -1,0 +1,42 @@
+label,track_family,model_id,size_band,weights_gb,weights_gib,with_projector_gb,gpqa_diamond_percent,score_scope,score_source,halo_training_verified
+Ministral 3 3B Reasoning Q4_K_M,Mistral,mistralai/Ministral-3-3B-Reasoning-2512-GGUF,1_to_4GB,2.147021,1.99957,2.988523,53.4,parent_checkpoint_proxy,https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512,False
+Ministral 3 3B Reasoning safetensors,Mistral,mistralai/Ministral-3-3B-Reasoning-2512,over_4_to_12GB,7.698241,7.169546,,53.4,publisher_checkpoint,https://huggingface.co/mistralai/Ministral-3-3B-Reasoning-2512,False
+Ministral 3 8B Reasoning Q4_K_M,Mistral,mistralai/Ministral-3-8B-Reasoning-2512-GGUF,over_4_to_12GB,5.19891,4.841863,6.057194,66.8,parent_checkpoint_proxy,https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512,False
+Ministral 3 8B Reasoning safetensors,Mistral,mistralai/Ministral-3-8B-Reasoning-2512,over_12_to_24GB,17.836123,16.611184,,66.8,publisher_checkpoint,https://huggingface.co/mistralai/Ministral-3-8B-Reasoning-2512,False
+Ministral 3 14B Reasoning Q4_K_M,Mistral,mistralai/Ministral-3-14B-Reasoning-2512-GGUF,over_4_to_12GB,8.239591,7.673718,9.11885,71.2,parent_checkpoint_proxy,https://huggingface.co/mistralai/Ministral-3-14B-Reasoning-2512,False
+Ministral 3 14B Reasoning safetensors,Mistral,mistralai/Ministral-3-14B-Reasoning-2512,over_24_to_32GB,27.890141,25.974718,,71.2,publisher_checkpoint,https://huggingface.co/mistralai/Ministral-3-14B-Reasoning-2512,False
+Gemma 4 E2B QAT Q4_0,Gemma,google/gemma-4-E2B-it-qat-q4_0-gguf,1_to_4GB,3.349516,3.11948,4.33635,43.4,parent_checkpoint_proxy,https://huggingface.co/google/gemma-4-E2B-it,False
+Gemma 4 E2B IT safetensors,Gemma,google/gemma-4-E2B-it,over_4_to_12GB,10.246622,9.54291,,43.4,publisher_checkpoint,https://huggingface.co/google/gemma-4-E2B-it,False
+Gemma 4 E4B QAT Q4_0,Gemma,google/gemma-4-E4B-it-qat-q4_0-gguf,over_4_to_12GB,5.154941,4.800913,6.146494,58.6,parent_checkpoint_proxy,https://huggingface.co/google/gemma-4-E4B-it,False
+Gemma 4 E4B IT safetensors,Gemma,google/gemma-4-E4B-it,over_12_to_24GB,15.992596,14.894266,,58.6,publisher_checkpoint,https://huggingface.co/google/gemma-4-E4B-it,False
+Gemma 4 12B QAT Q4_0,Gemma,google/gemma-4-12B-it-qat-q4_0-gguf,over_4_to_12GB,6.975879,6.496794,7.150995,78.8,parent_checkpoint_proxy,https://huggingface.co/google/gemma-4-12B-it,False
+Gemma 4 12B IT safetensors,Gemma,google/gemma-4-12B-it,over_12_to_24GB,23.919549,22.276816,,78.8,publisher_checkpoint,https://huggingface.co/google/gemma-4-12B-it,False
+Gemma 4 26B-A4B QAT Q4_0,Gemma,google/gemma-4-26B-A4B-it-qat-q4_0-gguf,over_12_to_24GB,14.439364,13.447705,15.634192,82.3,parent_checkpoint_proxy,https://huggingface.co/google/gemma-4-26B-A4B-it,False
+Gemma 4 26B-A4B IT safetensors,Gemma,google/gemma-4-26B-A4B-it,over_32GB,51.61201,48.06743,,82.3,publisher_checkpoint,https://huggingface.co/google/gemma-4-26B-A4B-it,False
+Gemma 4 31B QAT Q4_0,Gemma,google/gemma-4-31B-it-qat-q4_0-gguf,over_12_to_24GB,17.651002,16.438776,18.851728,84.3,parent_checkpoint_proxy,https://huggingface.co/google/gemma-4-31B-it,False
+Gemma 4 31B IT safetensors,Gemma,google/gemma-4-31B-it,over_32GB,62.546338,58.250817,,84.3,publisher_checkpoint,https://huggingface.co/google/gemma-4-31B-it,False
+Nemotron 3 Nano 4B Q4_K_M,Nemotron,nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF,1_to_4GB,2.837073,2.64223,,,,,False
+Nemotron 3 Nano 4B BF16,Nemotron,nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16,over_4_to_12GB,7.947143,7.401353,,,,,False
+Nemotron 3.5 Bolt E4B Q4_K_M,Nemotron,nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB,over_4_to_12GB,6.180446,5.755989,7.171998,,,,False
+Nemotron 3.5 Bolt E4B BF16,Nemotron,nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16,over_12_to_24GB,15.992613,14.894281,,,,,False
+Nemotron 3.5 Bolt 74B IQ2 safetensors,Nemotron,nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB,over_24_to_32GB,24.083745,22.429736,,86.43,publisher_quantized_variant,https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB,False
+Nemotron 3.5 Bolt 74B IQ2 GGUF,Nemotron,nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF,over_12_to_24GB,22.018327,20.506165,23.752019,86.43,other_serialization_proxy,https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB,False
+Nemotron 3.5 Lightning 30B NVFP4,Nemotron,nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4,over_12_to_24GB,21.561882,20.081068,,75.44,publisher_quantized_variant,https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4,False
+Nemotron Labs Dory 4B Q5_K_M (2 loops),Nemotron,nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-GGUF,1_to_4GB,3.673289,3.421017,,72.41,parent_checkpoint_proxy,https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16,False
+Nemotron Labs Dory 4B BF16 (2 loops),Nemotron,nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16,over_4_to_12GB,7.950515,7.404495,,72.41,publisher_checkpoint,https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16,False
+Nemotron Labs Sigma 3B Instruct,Nemotron,nvidia/Nemotron-Labs-Sigma-3B-instruct,over_4_to_12GB,7.672326,7.145411,,,,,False
+Nemotron Labs Sigma 8B Instruct,Nemotron,nvidia/Nemotron-Labs-Sigma-8B-instruct,over_12_to_24GB,16.98832,15.821606,,,,,False
+gpt-oss-20b native MXFP4,gpt-oss,openai/gpt-oss-20b,over_12_to_24GB,13.761317,12.816225,,71.5,publisher_checkpoint,https://deploymentsafety.openai.com/gpt-oss,False
+gpt-oss-120b native MXFP4,gpt-oss,openai/gpt-oss-120b,over_32GB,65.248893,60.767767,,80.1,publisher_checkpoint,https://deploymentsafety.openai.com/gpt-oss,False
+Inkling 2 Mini mixed NVFP4/MXFP8,Inkling,thinkingmachines/Inkling-2-Mini,over_12_to_24GB,19.526019,18.185022,,,,,False
+Inkling 2 Small published weights,Inkling,thinkingmachines/Inkling-2-Small,over_32GB,390.056655,363.268568,,,,,False
+Muse Glimmer 30B Q4_K_M,Muse,meta-models/Muse-Glimmer-30B-GGUF,over_12_to_24GB,16.756684,15.605878,18.157013,83.5,parent_checkpoint_proxy,https://huggingface.co/meta-models/Muse-Glimmer-30B,False
+Muse Glimmer 30B BF16,Muse,meta-models/Muse-Glimmer-30B,over_32GB,59.553435,55.463459,,83.5,publisher_checkpoint,https://huggingface.co/meta-models/Muse-Glimmer-30B,False
+Qwen3.5 0.8B published weights,Hugging Face,Qwen/Qwen3.5-0.8B,1_to_4GB,1.746943,1.626967,,,,,False
+Qwen3.5 2B published weights,Hugging Face,Qwen/Qwen3.5-2B,over_4_to_12GB,4.548221,4.235861,,,,,False
+Qwen3.5 4B published weights,Hugging Face,Qwen/Qwen3.5-4B,over_4_to_12GB,9.319828,8.679766,,76.2,publisher_checkpoint,https://huggingface.co/Qwen/Qwen3.5-4B,False
+Qwen3.5 9B published weights,Hugging Face,Qwen/Qwen3.5-9B,over_12_to_24GB,19.306311,17.980403,,81.7,publisher_checkpoint,https://huggingface.co/Qwen/Qwen3.5-9B,False
+Qwen3.8 27B FP8,Hugging Face,Qwen/Qwen3.8-27B-FP8,over_24_to_32GB,30.389665,28.302581,,89.2,parent_checkpoint_proxy,https://huggingface.co/Qwen/Qwen3.8-27B,False
+MiniCPM5 1B published weights,Hugging Face,openbmb/MiniCPM5-1B,1_to_4GB,2.161291,2.012859,,,,,False
+MiniCPM5 2B published weights,Hugging Face,openbmb/MiniCPM5-2B,over_4_to_12GB,5.033557,4.687865,,70.2,publisher_checkpoint,https://huggingface.co/openbmb/MiniCPM5-2B,False
+SmolLM3 3B published weights,Hugging Face,HuggingFaceTB/SmolLM3-3B,over_4_to_12GB,6.150235,5.727853,,,,,False
