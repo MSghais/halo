@@ -23,6 +23,7 @@ claim until the track's POSTTRAINING.md freeze table is filled.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -222,9 +223,13 @@ def remote_evaluate(
     apply_chat_template: bool = True,
     base_model: str = "",
     seed: int = 1234,
+    model_revision: str = "",
+    tokenizer: str = "",
+    tokenizer_revision: str = "",
 ) -> dict:
     import lm_eval
 
+    runs_vol.reload()
     if bool(run_id) == bool(model):
         raise ValueError("pass exactly one of --run-id (trained run) or --model (Hub baseline)")
 
@@ -248,6 +253,12 @@ def remote_evaluate(
     margs = _model_args(model_dir, model or None, base_model)
     model_args = {k: v for k, v in margs.items() if k != "kind"}
     model_args.update({"dtype": "bfloat16", "trust_remote_code": False})
+    if model_revision:
+        model_args["revision"] = model_revision
+    if tokenizer:
+        model_args["tokenizer"] = tokenizer
+    if tokenizer_revision and tokenizer_revision != model_revision:
+        raise ValueError("tokenizer_revision must match model_revision for the shared HF evaluator")
 
     unsafe = any(
         (bench_map.get(b) or {}).get("unsafe_code")
@@ -296,6 +307,16 @@ def remote_evaluate(
         "run_id": run_id or None,
         "label": label,
         "model": margs,
+        "model_revision": model_revision,
+        "tokenizer": tokenizer,
+        "tokenizer_revision": tokenizer_revision,
+        "sample_fingerprints": {
+            task: hashlib.sha256(json.dumps(sorted(
+                [[str(row.get(key, "")) for key in ("doc_id", "doc_hash", "prompt_hash", "target_hash")]
+                 for row in rows]
+            ), sort_keys=True).encode()).hexdigest()
+            for task, rows in (res.get("samples") or {}).items()
+        },
         "harness": "lm-eval",
         "lm_eval_version": getattr(lm_eval, "__version__", None),
         "halo_image": TRACK.halo_image,

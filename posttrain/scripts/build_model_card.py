@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shlex
 import subprocess
 import sys
@@ -132,6 +133,54 @@ def _pick_metric(task: str, row: dict, bench: dict) -> tuple[str, dict, bool]:
     raise ValueError(f"{task}: no numeric metric in results")
 
 
+def _load_comparison(path: Path, run_id: str) -> tuple[dict, dict, dict]:
+    """Adapt matched means to card rows, rejecting another run or incomplete repeats."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if doc.get("schema") != "halo-comparison/v1" or doc.get("run_id") != run_id:
+        raise ValueError("comparison must be halo-comparison/v1 for this run_id")
+    seeds = doc.get("seeds")
+    if not isinstance(seeds, list) or not seeds or any(type(seed) is not int for seed in seeds):
+        raise ValueError("comparison requires integer seeds")
+    if len(set(seeds)) != len(seeds) or doc.get("repeats") != len(seeds):
+        raise ValueError("comparison repeats must match its unique seeds")
+    settings = doc.get("settings") or {}
+    tasks = doc.get("tasks")
+    if not settings.get("tasks_requested") or not isinstance(tasks, dict) or not tasks:
+        raise ValueError("comparison requires requested tasks and task results")
+    missing = set(settings["tasks_requested"]) - set(tasks)
+    if missing:
+        raise ValueError(f"comparison missing requested tasks: {sorted(missing)}")
+    if type(doc.get("limited")) is not bool or doc["limited"] != bool(settings.get("limit")):
+        raise ValueError("comparison limit metadata is inconsistent")
+    runs, baselines = {}, {}
+    for task, row in tasks.items():
+        if not row.get("metrics"):
+            raise ValueError(f"comparison missing metrics for {task}")
+        trained_metrics, baseline_metrics = {}, {}
+        for metric, scores in row["metrics"].items():
+            per_seed = scores.get("per_seed") or []
+            if len(per_seed) != len(seeds) or sorted(item["seed"] for item in per_seed) != sorted(seeds):
+                raise ValueError(f"comparison {task}/{metric} has missing or duplicate seeds")
+            for key in ("baseline", "trained", "delta"):
+                values = [item.get(key) for item in per_seed]
+                value = scores.get(f"{key}_mean")
+                if any(type(item) not in (int, float) or not math.isfinite(item) for item in [*values, value]):
+                    raise ValueError(f"comparison {task}/{metric} requires finite scores")
+                if not math.isclose(value, math.fsum(values) / len(values), rel_tol=1e-12, abs_tol=1e-12):
+                    raise ValueError(f"comparison {task}/{metric} mean differs from its repeats")
+            if any(not math.isclose(item["delta"], item["trained"] - item["baseline"],
+                                    rel_tol=1e-12, abs_tol=1e-12) for item in per_seed):
+                raise ValueError(f"comparison {task}/{metric} has inconsistent deltas")
+            trained_metrics[metric] = {"value": scores["trained_mean"]}
+            baseline_metrics[metric] = {"value": scores["baseline_mean"]}
+        runs[task] = {
+            **row, "metrics": trained_metrics, "_limited": doc["limited"],
+            "_doc": {**settings, "seed": ", ".join(map(str, seeds))},
+        }
+        baselines[task] = {"metrics": baseline_metrics}
+    return runs, baselines, doc
+
+
 def _fmt(v: dict | None) -> str:
     if not v or not isinstance(v.get("value"), (int, float)):
         return "—"
@@ -176,8 +225,16 @@ def build(args: argparse.Namespace) -> str:
     benchmarks = yaml.safe_load((HUB_DIR / "benchmarks.yaml").read_text()).get("benchmarks", {})
     by_task = _task_to_bench(benchmarks)
 
-    runs = _load_evals(sorted(run_dir.glob("eval/*/results.json")))
-    base_rows = _load_evals([Path(p) for p in args.baseline]) if args.baseline else {}
+    comparison = None
+    if getattr(args, "comparison", ""):
+        if args.baseline:
+            raise ValueError("--comparison already contains baselines; omit --baseline")
+        runs, base_rows, comparison = _load_comparison(
+            Path(args.comparison), meta.get("run_id", run_dir.name)
+        )
+    else:
+        runs = _load_evals(sorted(run_dir.glob("eval/*/results.json")))
+        base_rows = _load_evals([Path(p) for p in args.baseline]) if args.baseline else {}
 
     rows, eval_results, limited = [], [], False
     first_doc = None
@@ -332,6 +389,7 @@ def build(args: argparse.Namespace) -> str:
         has_baseline=bool(base_rows),
         baseline_name=args.baseline_name or "Baseline",
         limited=limited,
+        comparison_repeats=comparison["repeats"] if comparison else None,
         extra_limitations=args.limitation,
         repro=repro,
         git_commit=_git_commit(),
@@ -347,6 +405,7 @@ def main() -> int:
     ap.add_argument("--repo-id", required=True, help="<user-or-org>/<model-name>")
     ap.add_argument("--status", required=True, choices=sorted(STATUSES))
     ap.add_argument("--baseline", action="append", default=[], help="baseline results.json (repeatable)")
+    ap.add_argument("--comparison", default="", help="matched halo-comparison/v1 JSON for this run")
     ap.add_argument("--baseline-name", default="")
     ap.add_argument("--license", default="", help="default: base model's licence from the Hub")
     ap.add_argument("--language", nargs="+", default=["en"])

@@ -325,16 +325,21 @@ def _halo_parser_dataclasses(method: str):
         RUNS_PATH: runs_vol,
     },
 )
-def remote_parse_config(method: str, config: str, trackio: bool = True) -> str:
+def remote_parse_config(method: str, config: str, trackio: bool = True, config_text: str = "") -> str:
     """Call Halo's HaloArgumentParser on the YAML (its Trackio copy with ``trackio``). CPU only."""
     from halo.configs.parser import HaloArgumentParser
 
     config_remote = _require_config(config)
     os.chdir(REPO_ROOT)
+    if config_text:
+        supplied = Path(tempfile.mkdtemp()) / "training-config.yaml"
+        supplied.write_text(config_text, encoding="utf-8")
+        config_remote = str(supplied)
     if trackio:
         copy = Path(tempfile.mkdtemp()) / "config.trackio.yaml"
         write_trackio_config(
-            REPO_ROOT / config_remote, copy, project=TRACK.track_id, run_name="parse-config-check"
+            Path(config_remote) if Path(config_remote).is_absolute() else REPO_ROOT / config_remote,
+            copy, project=TRACK.track_id, run_name="parse-config-check"
         )
         config_remote = str(copy)
     dataclasses = _halo_parser_dataclasses(method)
@@ -388,6 +393,7 @@ def remote_launch(
     report_to_none: bool = False,
     trackio: bool = False,
     push_settings: dict | None = None,
+    config_text: str = "",
 ) -> dict:
     config_rel = _require_config(config)
 
@@ -396,12 +402,14 @@ def remote_launch(
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "run.log"
 
-    launched_config = config_rel
+    snapshot = run_dir / "training-config.yaml"
+    snapshot.write_text(config_text or (REPO_ROOT / config_rel).read_text(), encoding="utf-8")
+    launched_config = str(snapshot)
     env = dict(os.environ)
     tracking = None
     if trackio:
         launched = run_dir / "config.trackio.yaml"
-        write_trackio_config(REPO_ROOT / config_rel, launched, project=TRACK.track_id, run_name=rid)
+        write_trackio_config(snapshot, launched, project=TRACK.track_id, run_name=rid)
         launched_config = str(launched)
         # One SQLite per run: parallel runs never commit over each other's database.
         env["TRACKIO_DIR"] = str(run_dir / "trackio")

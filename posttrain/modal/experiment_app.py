@@ -1,0 +1,205 @@
+"""Run and resume matched baseline, Halo training and checkpoint evaluation on Modal."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+import subprocess
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import modal
+from ruamel.yaml import YAML
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from posttrain.experiments import compare_evaluations, load_eval_spec  # noqa: E402
+from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative, load_track  # noqa: E402
+from posttrain.modal import halo_app, release_app  # noqa: E402
+
+app = modal.App("halo-competition-experiments")
+app.include(halo_app.app)
+app.include(release_app.app)
+TRACK = load_track()
+
+
+def _dump_yaml(value: dict) -> str:
+    stream = io.StringIO()
+    YAML().dump(value, stream)
+    return stream.getvalue()
+
+
+def _source_digest() -> str:
+    digest = hashlib.sha256()
+    for folder in ("modal", "scripts", "hub", "datasets", "tracks"):
+        for path in sorted((POSTTRAIN_DIR / folder).rglob("*")):
+            if path.is_file() and path.suffix in {".py", ".yaml", ".jinja", ".j2", ".jsonl"}:
+                digest.update(str(path.relative_to(POSTTRAIN_DIR)).encode())
+                with path.open("rb") as handle:
+                    for block in iter(lambda: handle.read(1024 * 1024), b""):
+                        digest.update(block)
+    for name in ("experiments.py", "launch.py", "layout.py"):
+        digest.update((POSTTRAIN_DIR / name).read_bytes())
+    return digest.hexdigest()
+
+
+@app.function(image=release_app.image, secrets=[modal.Secret.from_name("huggingface")])
+def resolve_model_revision(model: str, revision: str) -> str:
+    from huggingface_hub import HfApi
+
+    sha = HfApi().model_info(model, revision=revision or "main").sha
+    if not sha:
+        raise ValueError(f"cannot resolve revision for {model}")
+    return sha
+
+
+@app.function(image=release_app.image, volumes={"/runs": release_app.runs_vol})
+def save_experiment(state: dict) -> None:
+    experiment_id = state["experiment_id"]
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+", experiment_id):
+        raise ValueError("invalid experiment id")
+    release_app.runs_vol.reload()
+    root = Path("/runs/experiments") / experiment_id
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+    (root / "training-config.yaml").write_text(state["training_config"])
+    (root / "evaluation-spec.yaml").write_text(_dump_yaml(state["eval_spec"]))
+    if state.get("comparison"):
+        (root / "comparison.json").write_text(json.dumps(state["comparison"], indent=2) + "\n")
+    release_app.runs_vol.commit()
+
+
+def _save(root: Path, state: dict) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    temporary = root / "state.tmp"
+    temporary.write_text(json.dumps(state, indent=2) + "\n")
+    temporary.replace(root / "state.json")
+    (root / "training-config.yaml").write_text(state["training_config"])
+    (root / "evaluation-spec.yaml").write_text(_dump_yaml(state["eval_spec"]))
+    if state.get("comparison"):
+        (root / "comparison.json").write_text(json.dumps(state["comparison"], indent=2) + "\n")
+    save_experiment.remote(state)
+
+
+def _call(root: Path, state: dict, key: str, function, **kwargs) -> dict:
+    if key in state["results"]:
+        return state["results"][key]
+    pending = state.get("pending")
+    if pending:
+        if pending["key"] != key:
+            raise ValueError(f"resume pending stage {pending['key']} first")
+        call = modal.FunctionCall.from_id(pending["call_id"])
+    else:
+        call = function.spawn(**kwargs)
+        state["pending"] = {"key": key, "call_id": call.object_id}
+        _save(root, state)
+    result = call.get()
+    state["results"][key] = result
+    state.pop("pending", None)
+    _save(root, state)
+    return result
+
+
+def _score(root: Path, state: dict, subject: str) -> list[dict]:
+    spec = state["eval_spec"]
+    training = YAML(typ="safe").load(state["training_config"])
+    model = training["model_name_or_path"]
+    revision = training["model_revision"]
+    results = []
+    for seed in spec["seeds"]:
+        key = f"{subject}-{seed}"
+        results.append(_call(
+            root, state, key, release_app.remote_evaluate,
+            model=model if subject == "baseline" else "",
+            run_id=state["results"]["train"]["run_id"] if subject == "trained" else "",
+            tasks=",".join(spec["tasks"]), seed=seed,
+            label=f"{state['experiment_id']}-{key}",
+            limit=spec["limit"], num_fewshot=spec["num_fewshot"],
+            batch_size=spec["batch_size"], apply_chat_template=spec["apply_chat_template"],
+            base_model=model, model_revision=revision, tokenizer=model, tokenizer_revision=revision,
+        ))
+    return results
+
+
+@app.local_entrypoint()
+def run(
+    config: str,
+    eval_spec: str,
+    max_steps: int = 10,
+    method: str = "sft",
+    stage: str = "all",
+    resume: str = "",
+) -> None:
+    """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id."""
+    if stage not in {"all", "baseline", "train", "evaluate", "compare"}:
+        raise ValueError("stage must be all, baseline, train, evaluate or compare")
+    if max_steps < 0:
+        raise ValueError("max_steps must be nonnegative; 0 uses the recipe budget")
+    config_path = TRACK.config_path(config)
+    spec_path = Path(eval_spec)
+    if not spec_path.is_file():
+        spec_path = REPO_ROOT / eval_spec
+    spec = load_eval_spec(spec_path)
+    original = config_path.read_text()
+    request = {
+        "config": checkout_relative(config_path), "config_text": original,
+        "eval_spec": spec, "max_steps": max_steps, "method": method,
+        "track": TRACK.name, "image": TRACK.halo_image, "source_digest": _source_digest(),
+    }
+    if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
+        raise ValueError("resume must be an experiment id")
+    experiment_id = resume or f"{TRACK.name}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    root = POSTTRAIN_DIR / "runs" / "experiments" / experiment_id
+    if resume:
+        state = json.loads((root / "state.json").read_text())
+        if state["request"] != request:
+            raise ValueError("experiment inputs or workshop code changed; start a new experiment")
+    else:
+        if stage not in {"all", "baseline"}:
+            raise ValueError("start with baseline or all; later stages require --resume")
+        training = YAML(typ="safe").load(original)
+        model = training.get("model_name_or_path")
+        if not isinstance(model, str) or not model:
+            raise ValueError("training config must name a Hub model")
+        training["model_revision"] = resolve_model_revision.remote(model, training.get("model_revision") or "main")
+        training["seed"] = training.get("seed", 42)
+        training["report_to"] = "none"
+        if max_steps:
+            training["max_steps"] = max_steps
+        frozen = _dump_yaml(training)
+        print(halo_app.remote_parse_config.remote(method, request["config"], False, frozen))
+        state = {
+            "schema": "halo-experiment/v1", "experiment_id": experiment_id,
+            "request": request, "eval_spec": spec, "training_config": frozen,
+            "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, text=True).strip(),
+            "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO_ROOT, text=True).strip()),
+            "results": {}, "claim": False,
+            "dataset_revision_policy": "Dataset references are preserved from the recipe; unpinned references remain unpinned.",
+        }
+        _save(root, state)
+    print(f"experiment: {experiment_id}\nlocal artifacts: {root}", flush=True)
+    if stage in {"all", "baseline"}:
+        _score(root, state, "baseline")
+    if stage in {"all", "train"}:
+        if any(f"baseline-{seed}" not in state["results"] for seed in spec["seeds"]):
+            raise ValueError("complete the baseline stage before training")
+        _call(root, state, "train", halo_app.remote_launch,
+              method=method, config=request["config"], arm=experiment_id,
+              config_text=state["training_config"], report_to_none=True, trackio=False,
+              push_settings={"push": False}, max_steps=0)
+    if stage in {"all", "evaluate"}:
+        if "train" not in state["results"]:
+            raise ValueError("complete training before checkpoint evaluation")
+        _score(root, state, "trained")
+    if stage in {"all", "compare"}:
+        before = [state["results"][f"baseline-{seed}"] for seed in spec["seeds"]]
+        after = [state["results"][f"trained-{seed}"] for seed in spec["seeds"]]
+        comparison = compare_evaluations(before, after)
+        comparison.update({"experiment_id": experiment_id, "run_id": state["results"]["train"]["run_id"]})
+        state["comparison"] = comparison
+        _save(root, state)
+        print(json.dumps(comparison, indent=2))

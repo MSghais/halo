@@ -54,9 +54,13 @@ The exact Halo YAML and run metadata are in [`halo/`](./halo) in this repo.
 ## Evaluation
 
 {% if eval_rows -%}
-Harness: lm-eval {{ lm_eval_version }}, `hf` backend, bf16, seed {{ eval_seed }},
+Harness: lm-eval {{ lm_eval_version }}, `hf` backend, bf16, seed{% if comparison_repeats %}s{% endif %} {{ eval_seed }},
 chat template {{ "applied" if chat_template_applied else "not applied" }}.
+{% if comparison_repeats %}
+Scores are means across {{ comparison_repeats }} matched evaluation seed{% if comparison_repeats != 1 %}s{% endif %}.
+{% else %}
 ± is the standard error lm-eval reports for that metric.
+{% endif %}
 
 | Benchmark | Split | n | Shots | Metric | This model |{% if has_baseline %} {{ baseline_name }} | Δ |{% endif %}
 | --- | --- | --- | --- | --- | --- |{% if has_baseline %} --- | --- |{% endif %}
@@ -64,8 +68,13 @@ chat template {{ "applied" if chat_template_applied else "not applied" }}.
 | {{ r.display }} | {{ r.split }} | {{ r.n }} | {{ r.shots }} | `{{ r.metric }}`{% if r.auto %} (auto){% endif %} | {{ r.value }} |{% if has_baseline %} {{ r.baseline }} | {{ r.delta }} |{% endif %}
 {% endfor %}
 {% if has_baseline %}
+{% if comparison_repeats %}
+Δ is the mean of this model minus the baseline across matched seeds, tasks and settings.
+Statistical significance is not assessed in this card.
+{% else %}
 Δ is this model minus the baseline on the same task, settings and seed. It is an
 unpaired difference; significance is not assessed in this card.
+{% endif %}
 {% endif %}
 {% if limited %}
 **Some rows used `--limit` (subset smoke). They are excluded from `model-index`.**
