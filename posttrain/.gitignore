@@ -7,14 +7,14 @@ checkpoints/
 outputs/
 
 # Compose CLI output (re-generate with compose_config.py)
-configs/generated/
+tracks/*/configs/generated/
 
-# convert.py output (JSONL); fixtures/parquet are committed after capture_fixtures.py
+# convert.py and fr_regulated/build_examples.py output (JSONL); fixtures/parquet are committed
+# after capture_fixtures.py
 datasets/out/
 
 # fr_regulated generated JSONL (rebuild: python datasets/fr_regulated/build_examples.py)
 datasets/fr_regulated/data/**/*.jsonl
-configs/data/fr_regulated/*.jsonl
 hub/tasks/fr_regulated/data/*.jsonl
 
 # local Trackio SQLite from scripts/local_sft.py (project halo-competition-local)

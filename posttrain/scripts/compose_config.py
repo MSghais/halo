@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """Compose Halo YAMLs from catalog domains + student/teacher registry.
 
-Usage (repo root):
+Usage (repo root; --track defaults to $POSTTRAIN_TRACK, else the only track):
 
-    python scripts/compose_config.py list domains
-    python scripts/compose_config.py list students
-    python scripts/compose_config.py show domain math
-    python scripts/compose_config.py compose \\
+    python posttrain/scripts/compose_config.py list domains
+    python posttrain/scripts/compose_config.py --track mistral list students
+    python posttrain/scripts/compose_config.py show domain math
+    python posttrain/scripts/compose_config.py compose \\
       --method sft --domain math --student ministral3-3b-base
-    python scripts/compose_config.py compose \\
+    python posttrain/scripts/compose_config.py compose \\
       --method teacher-distill --domain general --student ministral3-3b-base \\
       --teacher ministral3-8b-base
-    python scripts/compose_config.py matrix \\
+    python posttrain/scripts/compose_config.py matrix \\
       --method sft
 
+Reads the track's models.yaml and configs/templates/, writes its configs/generated/.
 Does not launch Modal. Refuses domains with halo_ready: false. Distill refuses
 tokenizer_family mismatch.
 """
@@ -32,19 +33,18 @@ except ImportError:  # pragma: no cover
     print("PyYAML required: pip install pyyaml", file=sys.stderr)
     raise SystemExit(2) from None
 
-_SCRIPTS = Path(__file__).resolve().parent
-_WORKSHOP = _SCRIPTS.parent
-_REPO_ROOT = _WORKSHOP.parent
-_DATASETS = _WORKSHOP / "datasets"
-_CONFIGS = _WORKSHOP / "configs"
-_GENERATED = _CONFIGS / "generated"
-_TEMPLATES = _CONFIGS / "templates"
-_MODELS = _WORKSHOP / "models.yaml"
-# Checkout-relative prefix for Halo launches from the Halo repo root.
-_CHECKOUT_CONFIGS = "mistral-ft/configs"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-if str(_DATASETS) not in sys.path:
-    sys.path.insert(0, str(_DATASETS))
+from posttrain.layout import (  # noqa: E402
+    DATASETS_DIR,
+    REPO_ROOT,
+    Track,
+    checkout_relative,
+    load_track,
+)
+
+if str(DATASETS_DIR) not in sys.path:
+    sys.path.insert(0, str(DATASETS_DIR))
 
 from catalog_lib import (  # noqa: E402
     domain_eval_benchmarks,
@@ -55,9 +55,8 @@ from catalog_lib import (  # noqa: E402
 METHODS = ("sft", "teacher-distill")
 
 
-def load_models(path: Path | None = None) -> dict:
-    target = path or _MODELS
-    return yaml.safe_load(target.read_text(encoding="utf-8"))
+def load_models(track: Track) -> dict:
+    return yaml.safe_load(track.models_path.read_text(encoding="utf-8"))
 
 
 def _method_slug(method: str) -> str:
@@ -76,9 +75,9 @@ def stem_for(
     return "__".join(parts)
 
 
-def load_template(method: str) -> dict:
+def load_template(method: str, track: Track) -> dict:
     name = "sft_base.yaml" if method == "sft" else "distill_base.yaml"
-    path = _TEMPLATES / name
+    path = track.configs_dir / "templates" / name
     if not path.is_file():
         raise FileNotFoundError(f"missing template: {path}")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -87,54 +86,36 @@ def load_template(method: str) -> dict:
     return data
 
 
-def resolve_checkout_path(raw: str | None) -> str | None:
-    """Map a template/data path to a Halo-repo-root-relative path.
+def resolve_checkout_path(raw: str | None, track: Track) -> str | None:
+    """Map a template/data path to a repo-root-relative path.
 
-    Accepts null, absolute paths, Modal `/configs/...`, paths under configs/, or
-    already-prefixed `mistral-ft/configs/...` values.
+    Accepts null, absolute paths inside the checkout, `posttrain/...` values, or paths
+    relative to the track's configs/ (e.g. templates/foo.jinja).
     """
     if raw is None:
         return None
     text = str(raw).strip()
     if not text:
         return None
-    if text.startswith(_CHECKOUT_CONFIGS + "/"):
+    if text.startswith("posttrain/"):
         return text
-    if text.startswith("/configs/"):
-        return f"{_CHECKOUT_CONFIGS}/{text[len('/configs/') :]}"
     candidate = Path(text)
     if candidate.is_absolute():
         try:
-            rel = candidate.resolve().relative_to(_CONFIGS.resolve()).as_posix()
+            return checkout_relative(candidate)
         except ValueError as e:
-            raise ValueError(
-                f"path outside mistral-ft/configs/: {text}"
-            ) from e
-        return f"{_CHECKOUT_CONFIGS}/{rel}"
-    # Relative to configs/ (e.g. templates/foo.jinja or data/fr_regulated/x.jsonl).
-    under_configs = (_CONFIGS / text).resolve()
-    if under_configs.is_file() or text.startswith(("templates/", "data/", "generated/")):
-        return f"{_CHECKOUT_CONFIGS}/{Path(text).as_posix()}"
-    # Already repo-root relative (mistral-ft/...).
-    if text.startswith("mistral-ft/"):
-        return text
-    return f"{_CHECKOUT_CONFIGS}/{Path(text).as_posix()}"
+            raise ValueError(f"path outside the checkout: {text}") from e
+    return checkout_relative(track.configs_dir / candidate)
 
 
-def rewrite_dataset_paths(dataset: list | str) -> list | str:
-    """Rewrite local JSONL /configs paths to checkout-relative paths; leave Hub ids."""
+def rewrite_dataset_paths(dataset: list | str, track: Track) -> list | str:
+    """Rewrite local JSONL paths to checkout-relative paths; leave Hub ids."""
 
     def _one(item: str) -> str:
         text = str(item)
-        local = (
-            text.endswith(".jsonl")
-            or text.startswith("/configs/")
-            or text.startswith("mistral-ft/configs/")
-            or text.startswith("configs/")
-        )
-        if not local:
+        if not (text.endswith(".jsonl") or text.startswith("posttrain/")):
             return text
-        resolved = resolve_checkout_path(text)
+        resolved = resolve_checkout_path(text, track)
         return resolved if resolved is not None else text
 
     if isinstance(dataset, list):
@@ -173,7 +154,7 @@ def compose_payload(
     student_id: str,
     teacher_id: str | None,
     catalog: dict,
-    models: dict,
+    track: Track,
 ) -> tuple[dict, dict, str]:
     if method not in METHODS:
         raise ValueError(f"unsupported method: {method}; expected {METHODS}")
@@ -188,6 +169,7 @@ def compose_payload(
     if not halo_dataset:
         raise ValueError(f"domain {domain_id!r} has empty resolved halo_dataset")
 
+    models = load_models(track)
     student = _require_student(models, student_id)
     teacher = None
     if method == "teacher-distill":
@@ -205,9 +187,9 @@ def compose_payload(
         raise ValueError("--teacher is only valid with --method teacher-distill")
 
     stem = stem_for(student_id, domain_id, method, teacher_id)
-    cfg = load_template(method)
+    cfg = load_template(method, track)
     cfg["model_name_or_path"] = student["model_name_or_path"]
-    cfg["dataset"] = rewrite_dataset_paths(halo_dataset)
+    cfg["dataset"] = rewrite_dataset_paths(halo_dataset, track)
     cfg["conversation_field"] = cfg.get("conversation_field") or "messages"
     cfg["output_dir"] = f"checkpoints/{stem}"
     cfg["run_name"] = stem
@@ -215,7 +197,7 @@ def compose_payload(
 
     chat_template = student.get("chat_template")
     if chat_template:
-        cfg["chat_template"] = resolve_checkout_path(chat_template)
+        cfg["chat_template"] = resolve_checkout_path(chat_template, track)
     else:
         cfg.pop("chat_template", None)
     assistant = student.get("assistant_message_template")
@@ -227,6 +209,7 @@ def compose_payload(
 
     evals = domain_eval_benchmarks(catalog, domain_id)
     meta = {
+        "track": track.name,
         "student_id": student_id,
         "teacher_id": teacher_id,
         "domain": domain_id,
@@ -238,7 +221,7 @@ def compose_payload(
         "teacher_model": (teacher or {}).get("model_name_or_path"),
         "stem": stem,
         "claim": False,
-        "checkout_root": str(_REPO_ROOT),
+        "checkout_root": str(REPO_ROOT),
         "note": (
             "Generated by compose_config.py. Paths are relative to the Halo "
             "checkout root. Never put eval_benchmarks into dataset: "
@@ -269,24 +252,25 @@ def _header_comment(meta: dict) -> str:
     return "\n".join(lines)
 
 
-def write_composed(cfg: dict, meta: dict, stem: str) -> tuple[Path, Path]:
-    _GENERATED.mkdir(parents=True, exist_ok=True)
-    yaml_path = _GENERATED / f"{stem}.yaml"
-    meta_path = _GENERATED / f"{stem}.meta.json"
+def write_composed(cfg: dict, meta: dict, stem: str, track: Track) -> tuple[Path, Path]:
+    generated = track.configs_dir / "generated"
+    generated.mkdir(parents=True, exist_ok=True)
+    yaml_path = generated / f"{stem}.yaml"
+    meta_path = generated / f"{stem}.meta.json"
     body = yaml.safe_dump(cfg, sort_keys=False, default_flow_style=False)
     yaml_path.write_text(_header_comment(meta) + body, encoding="utf-8")
     meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return yaml_path, meta_path
 
 
-def _rel_config(path: Path) -> str:
-    return path.relative_to(_CONFIGS).as_posix()
+def _rel_config(path: Path, track: Track) -> str:
+    return path.relative_to(track.configs_dir).as_posix()
 
 
-def _print_next(method: str, rel: str) -> None:
-    checkout_cfg = f"mistral-ft/configs/{rel}"
+def _print_next(method: str, rel: str, track: Track) -> None:
+    checkout_cfg = checkout_relative(track.configs_dir / rel)
     dry = (
-        "python mistral-ft/scripts/launch_halo.py "
+        f"python posttrain/scripts/launch_halo.py --track {track.name} "
         f"--method {method} --config {rel} --dry-run"
     )
     halo = (
@@ -294,7 +278,8 @@ def _print_next(method: str, rel: str) -> None:
         "--max_steps=10 --report_to=none"
     )
     modal = (
-        "HALO_HF_PUSH=0 modal run mistral-ft/modal/halo_app.py::dry_run "
+        f"POSTTRAIN_TRACK={track.name} HALO_HF_PUSH=0 "
+        "modal run posttrain/modal/halo_app.py::dry_run "
         f"--method {method} --config {rel}"
     )
     print(f"# next: {dry}")
@@ -305,7 +290,7 @@ def _print_next(method: str, rel: str) -> None:
 def cmd_list(args: argparse.Namespace) -> int:
     what = args.what
     catalog = load_catalog()
-    models = load_models()
+    models = load_models(load_track(args.track))
 
     if what == "domains":
         domains = catalog.get("domains") or {}
@@ -373,7 +358,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 def cmd_compose(args: argparse.Namespace) -> int:
     catalog = load_catalog()
-    models = load_models()
+    track = load_track(args.track)
     try:
         cfg, meta, stem = compose_payload(
             method=args.method,
@@ -381,24 +366,25 @@ def cmd_compose(args: argparse.Namespace) -> int:
             student_id=args.student,
             teacher_id=args.teacher,
             catalog=catalog,
-            models=models,
+            track=track,
         )
     except (ValueError, FileNotFoundError) as e:
         print(e, file=sys.stderr)
         return 2
 
-    yaml_path, meta_path = write_composed(cfg, meta, stem)
-    rel = _rel_config(yaml_path)
+    yaml_path, meta_path = write_composed(cfg, meta, stem, track)
+    rel = _rel_config(yaml_path, track)
     print(f"wrote {yaml_path}")
     print(f"wrote {meta_path}")
     print(f"config={rel}")
-    _print_next(args.method, rel)
+    _print_next(args.method, rel, track)
     return 0
 
 
 def cmd_matrix(args: argparse.Namespace) -> int:
     catalog = load_catalog()
-    models = load_models()
+    track = load_track(args.track)
+    models = load_models(track)
     method = args.method
     domains = {
         name: dom
@@ -433,16 +419,18 @@ def cmd_matrix(args: argparse.Namespace) -> int:
                 student_id=student_id,
                 teacher_id=teacher_id,
                 catalog=catalog,
-                models=models,
+                track=track,
             )
         except (ValueError, FileNotFoundError) as e:
             print(f"# skip {student_id}/{domain_id}/{teacher_id}: {e}", file=sys.stderr)
             continue
-        yaml_path, _meta_path = write_composed(cfg, meta, stem)
-        rel = _rel_config(yaml_path)
+        yaml_path, _meta_path = write_composed(cfg, meta, stem, track)
+        rel = _rel_config(yaml_path, track)
         argv = [
             "python",
-            "scripts/launch_halo.py",
+            "posttrain/scripts/launch_halo.py",
+            "--track",
+            track.name,
             "--method",
             method,
             "--config",
@@ -457,6 +445,7 @@ def cmd_matrix(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--track", default=None, help="track under posttrain/tracks/")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     list_p = sub.add_parser("list", help="list domains / students / teachers")

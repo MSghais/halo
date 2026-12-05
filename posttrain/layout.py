@@ -1,0 +1,96 @@
+"""Where the post-training workshop keeps its shared files and each track's own.
+
+A checkout-relative path (``posttrain/tracks/<track>/configs/...``) means the same file
+in a local checkout and in the Halo container, where the workshop is mounted at
+``/workspace/posttrain`` and every command runs from ``/workspace``.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+POSTTRAIN_DIR = Path(__file__).resolve().parent
+REPO_ROOT = POSTTRAIN_DIR.parent
+TRACKS_DIR = POSTTRAIN_DIR / "tracks"
+DATASETS_DIR = POSTTRAIN_DIR / "datasets"
+HUB_DIR = POSTTRAIN_DIR / "hub"
+CONTAINER_REPO_ROOT = "/workspace"
+TRACK_ENV = "POSTTRAIN_TRACK"
+
+
+@dataclass(frozen=True)
+class Track:
+    """One post-training track: its manifest id, Halo image and GPU, and its files."""
+
+    name: str
+    track_id: str
+    halo_image: str
+    gpu: str
+
+    @property
+    def dir(self) -> Path:
+        return TRACKS_DIR / self.name
+
+    @property
+    def configs_dir(self) -> Path:
+        return self.dir / "configs"
+
+    @property
+    def models_path(self) -> Path:
+        return self.dir / "models.yaml"
+
+    def config_path(self, config: str) -> Path:
+        """Resolve ``config`` (checkout-relative, or relative to this track's configs/).
+
+        A name without a suffix gets ``.yaml``. Raises FileNotFoundError on a miss.
+        """
+        raw = Path(config)
+        if raw.suffix not in {".yaml", ".yml"}:
+            raw = raw.with_suffix(".yaml")
+        for candidate in (REPO_ROOT / raw, self.configs_dir / raw):
+            if candidate.is_file():
+                return candidate.resolve()
+        raise FileNotFoundError(f"missing config {config!r} under {checkout_relative(self.configs_dir)}/")
+
+
+def track_names() -> list[str]:
+    return sorted(p.name for p in TRACKS_DIR.iterdir() if (p / "track.yaml").is_file())
+
+
+def resolve_track_name(name: str | None = None) -> str:
+    """Return ``name``, else $POSTTRAIN_TRACK, else the only track. Raises when ambiguous."""
+    names = track_names()
+    chosen = name or os.environ.get(TRACK_ENV)
+    if chosen:
+        if chosen not in names:
+            raise ValueError(f"unknown track {chosen!r}; tracks/ holds {', '.join(names)}")
+        return chosen
+    if len(names) == 1:
+        return names[0]
+    raise ValueError(f"several tracks ({', '.join(names)}): pass --track or set {TRACK_ENV}")
+
+
+def load_track(name: str | None = None) -> Track:
+    resolved = resolve_track_name(name)
+    data = yaml.safe_load((TRACKS_DIR / resolved / "track.yaml").read_text(encoding="utf-8"))
+    return Track(
+        name=resolved,
+        track_id=data["track_id"],
+        halo_image=data["halo_image"],
+        gpu=data["gpu"],
+    )
+
+
+def checkout_relative(path: Path) -> str:
+    """Posix path of ``path`` relative to the repository root."""
+    return path.resolve().relative_to(REPO_ROOT).as_posix()
+
+
+def checkout_file(value: str) -> Path:
+    """Local path of a checkout-relative or absolute path string."""
+    path = Path(value)
+    return path if path.is_absolute() else REPO_ROOT / path
