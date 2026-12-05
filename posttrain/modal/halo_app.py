@@ -13,7 +13,11 @@ From repo root:
     modal run posttrain/modal/halo_app.py::parse_config --method sft --config path_smoke_gemma4_lora.yaml
     modal run posttrain/modal/halo_app.py::dry_run --method sft --config path_smoke_gemma4_lora.yaml
     POSTTRAIN_TRACK=mistral modal run posttrain/modal/halo_app.py::launch \
-        --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
+        --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10 --trackio
+
+A run's arm is its config stem, plus `__<variant>` when `--overrides` change the recipe
+(`--variant` is then required); its run id is `<arm>@<UTC stamp>`. `--trackio` logs to a
+Trackio SQLite under `/runs/<run id>/trackio`, project = the track id, run = the run id.
 
 `--config` is relative to the track's configs/ (e.g. generated/<stem>.yaml) or
 checkout-relative. A successful ::launch can push the model to a PRIVATE Hugging Face
@@ -43,12 +47,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import modal
+from ruamel.yaml import YAML
 
 # Locally the repo root; in the container (this file at /root) "/", harmless: there
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from posttrain.launch import RUNS_REMOTE, build_halo_argv  # noqa: E402
+from posttrain.launch import (  # noqa: E402
+    RUNS_REMOTE,
+    build_halo_argv,
+    resolve_arm,
+    write_trackio_config,
+)
 from posttrain.layout import (  # noqa: E402
     CONTAINER_MOUNT_IGNORE,
     CONTAINER_REPO_ROOT,
@@ -72,7 +82,6 @@ runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=Tru
 # Start without clearing the NGC entrypoint (Halo #223 maintainer: it already execs args).
 # If a run exits after the banner only, switch to .entrypoint([]).
 # Trackio is not in the Halo image; Transformers 5.24 TrackioCallback needs it.
-# SQLite lands under HF_HOME/trackio on the hf-cache volume (Trackio default).
 image = (
     modal.Image.from_registry(TRACK.halo_image)
     .pip_install("trackio>=0.21.1,<1")
@@ -114,22 +123,25 @@ def _sidecar_meta(config: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _run_id(method: str, config_name: str) -> str:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    stem = Path(config_name).stem
-    return f"{stamp}_{method.replace('/', '-')}_{stem}"
+def _parse_overrides(overrides: str | None) -> list[str]:
+    if not overrides:
+        return []
+    return shlex.split(overrides)
+
+
+def _arm(config_rel: str, variant: str, overrides: str) -> str:
+    stem = _sidecar_meta(config_rel).get("stem") or Path(config_rel).stem
+    return resolve_arm(stem, variant, _parse_overrides(overrides))
+
+
+def _run_id(arm: str) -> str:
+    return f"{arm}@{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
 
 def _write_meta(run_dir: Path, payload: dict) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / "meta.json"
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def _parse_overrides(overrides: str | None) -> list[str]:
-    if not overrides:
-        return []
-    return shlex.split(overrides)
 
 
 # Never uploaded: optimizer / RNG state, and anything that might hold a token.
@@ -312,19 +324,25 @@ def _halo_parser_dataclasses(method: str):
         RUNS_PATH: runs_vol,
     },
 )
-def remote_parse_config(method: str, config: str) -> str:
-    """Call Halo's HaloArgumentParser on the YAML. CPU only — no GPU, no training."""
-    import yaml
+def remote_parse_config(method: str, config: str, trackio: bool = False) -> str:
+    """Call Halo's HaloArgumentParser on the YAML (its Trackio copy with ``trackio``). CPU only."""
     from halo.configs.parser import HaloArgumentParser
 
     config_remote = _require_config(config)
     os.chdir(REPO_ROOT)
+    if trackio:
+        copy = Path(tempfile.mkdtemp()) / "config.trackio.yaml"
+        write_trackio_config(
+            REPO_ROOT / config_remote, copy, project=TRACK.track_id, run_name="parse-config-check"
+        )
+        config_remote = str(copy)
     dataclasses = _halo_parser_dataclasses(method)
     parser = HaloArgumentParser(dataclasses)
     # Modal CPU workers have no GPU; TrainingArguments.__post_init__ refuses bf16
     # without use_cpu. Inject for key validation only — does not change launch YAMLs.
     try:
-        values = yaml.safe_load(Path(config_remote).read_text(encoding="utf-8"))
+        # Same reader as Halo's parser (ruamel, YAML 1.2), so values match a real launch.
+        values = YAML(typ="safe").load(Path(config_remote))
         if not isinstance(values, dict):
             raise ValueError(f"YAML root must be a mapping: {config_remote}")
         values = {**values, "use_cpu": True}
@@ -337,7 +355,9 @@ def remote_parse_config(method: str, config: str) -> str:
     kinds = [type(obj).__name__ for obj in objs]
     tracking = []
     for obj in objs:
-        for key in ("report_to", "project", "project_name", "run_name", "enable_efficiency_metrics"):
+        for key in (
+            "report_to", "project", "run_name", "trackio_static_space_id", "enable_efficiency_metrics"
+        ):
             if hasattr(obj, key):
                 tracking.append(f"{type(obj).__name__}.{key}={getattr(obj, key)!r}")
     return (
@@ -359,22 +379,35 @@ def remote_parse_config(method: str, config: str) -> str:
 def remote_launch(
     method: str,
     config: str,
+    arm: str,
     nproc: int = 1,
     max_steps: int = 0,
     overrides: str = "",
     report_to_none: bool = False,
+    trackio: bool = False,
     push_settings: dict | None = None,
 ) -> dict:
     config_rel = _require_config(config)
 
-    rid = _run_id(method, config_rel)
+    rid = _run_id(arm)
     run_dir = Path(RUNS_PATH) / rid
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "run.log"
 
+    launched_config = config_rel
+    env = dict(os.environ)
+    tracking = None
+    if trackio:
+        launched = run_dir / "config.trackio.yaml"
+        write_trackio_config(REPO_ROOT / config_rel, launched, project=TRACK.track_id, run_name=rid)
+        launched_config = str(launched)
+        # One SQLite per run: parallel runs never commit over each other's database.
+        env["TRACKIO_DIR"] = str(run_dir / "trackio")
+        tracking = {"project": TRACK.track_id, "run": rid, "dir": env["TRACKIO_DIR"]}
+
     cmd = build_halo_argv(
         method,
-        config_rel,
+        launched_config,
         dry_run=False,
         nproc=nproc,
         output_dir=str(run_dir / "output"),
@@ -386,9 +419,13 @@ def remote_launch(
     sidecar = _sidecar_meta(config_rel)
     meta = {
         "run_id": rid,
+        "arm": arm,
         "track": TRACK.name,
+        "track_id": TRACK.track_id,
         "method": method,
         "config": config_rel,
+        "launched_config": launched_config,
+        "trackio": tracking,
         "halo_image": TRACK.halo_image,
         "nproc": nproc,
         "max_steps": max_steps if max_steps > 0 else None,
@@ -414,7 +451,7 @@ def remote_launch(
             stderr=subprocess.STDOUT,
             text=True,
             cwd=REPO_ROOT,
-            env={**os.environ},
+            env=env,
         )
     elapsed = time.time() - t0
 
@@ -427,7 +464,7 @@ def remote_launch(
         }
     )
     _write_meta(run_dir, meta)
-    # Persist run artifacts and any Trackio SQLite under HF_HOME even on failure.
+    # Persist run artifacts (Trackio SQLite included) and downloaded weights even on failure.
     runs_vol.commit()
     hf_cache_vol.commit()
 
@@ -492,9 +529,10 @@ def dry_run(
 def parse_config(
     method: str = "sft",
     config: str = "path_smoke_gemma4_lora.yaml",
+    trackio: bool = False,
 ) -> None:
-    """CPU-only: call Halo's HaloArgumentParser on the mounted YAML (no GPU)."""
-    print(remote_parse_config.remote(method=method, config=config))
+    """CPU-only: call Halo's HaloArgumentParser on the mounted YAML, or its ``--trackio`` copy."""
+    print(remote_parse_config.remote(method=method, config=config, trackio=trackio))
 
 
 @app.local_entrypoint()
@@ -504,13 +542,23 @@ def launch(
     nproc: int = 1,
     max_steps: int = 10,
     overrides: str = "",
+    variant: str = "",
     report_to_none: bool = False,
+    trackio: bool = False,
 ) -> None:
     """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
 
-    Leaves YAML ``report_to`` alone unless ``--report-to-none`` is set (forces
-    ``--report_to=none``). Composed / smoke configs use Trackio SQLite on hf-cache.
+    Leaves YAML ``report_to`` alone unless ``--trackio`` (log to a per-run Trackio SQLite)
+    or ``--report-to-none`` (force ``--report_to=none``) is set. ``--variant`` names the arm
+    when ``--overrides`` change the recipe.
     """
+    if trackio and report_to_none:
+        raise SystemExit("--trackio and --report-to-none contradict each other; pass one")
+    try:
+        arm = _arm(_require_config(config), variant, overrides)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    print(f"arm: {arm}")
     if nproc != 1:
         print(
             "warning: nproc>1 on Modal is untested here; "
@@ -523,10 +571,12 @@ def launch(
     meta = remote_launch.remote(
         method=method,
         config=config,
+        arm=arm,
         nproc=nproc,
         max_steps=max_steps,
         overrides=overrides,
         report_to_none=report_to_none,
+        trackio=trackio,
         push_settings=push_settings,
     )
     print(json.dumps(meta, indent=2, sort_keys=True))

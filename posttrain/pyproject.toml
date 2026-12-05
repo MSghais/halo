@@ -8,6 +8,8 @@ requires-python = ">=3.12"
 dependencies = [
     "modal>=1.5",
     "pyyaml>=6",
+    # Halo reads its YAML as 1.2 with ruamel; launch.py writes a run's copy the same way.
+    "ruamel.yaml>=0.18",
 ]
 
 [dependency-groups]

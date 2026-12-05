@@ -339,6 +339,9 @@ def remote_publish(
 
     api = HfApi()
     api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True)
+    # create_repo leaves an existing repo's visibility alone.
+    if private and not api.repo_info(repo_id, repo_type="model").private:
+        raise RuntimeError(f"{repo_id} is already public; pass --public to publish there")
 
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
