@@ -1,0 +1,149 @@
+"""Experiment stages reuse completed calls and preserve matched scoring settings."""
+
+import importlib.util
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+
+def load_runner():
+    modal = types.ModuleType("modal")
+    application = Mock()
+    application.function.side_effect = lambda **kwargs: lambda function: function
+    application.local_entrypoint.side_effect = lambda **kwargs: lambda function: function
+    modal.App = Mock(return_value=application)
+    modal.Secret = Mock()
+    modal.FunctionCall = Mock()
+    package = types.ModuleType("posttrain.modal")
+    package.halo_app = Mock()
+    package.release_app = Mock()
+    path = Path(__file__).resolve().parents[1] / "modal" / "experiment_app.py"
+    spec = importlib.util.spec_from_file_location("experiment_runner_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"modal": modal, "posttrain.modal": package}), patch(
+        "posttrain.layout.load_track", return_value=Mock(name="mistral")
+    ):
+        spec.loader.exec_module(module)
+    return module
+
+
+class ExperimentRunnerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.runner = load_runner()
+
+    def test_completed_stage_does_not_launch_or_fetch_again(self):
+        function = Mock()
+        result = {"run_id": "saved-run"}
+        state = {"results": {"train": result}}
+        with patch.object(self.runner, "_save") as save:
+            self.assertEqual(self.runner._call(Path("unused"), state, "train", function), result)
+        function.spawn.assert_not_called()
+        save.assert_not_called()
+
+    def test_pending_call_is_persisted_before_waiting(self):
+        function = Mock()
+        call = function.spawn.return_value
+        call.object_id = "fc-existing"
+        state = {"results": {}}
+        snapshots = []
+
+        def save(root, current):
+            snapshots.append(dict(current.get("pending", {})))
+
+        def get():
+            self.assertEqual(snapshots, [{"key": "train", "call_id": "fc-existing"}])
+            return {"run_id": "trained"}
+
+        call.get.side_effect = get
+        with patch.object(self.runner, "_save", side_effect=save):
+            self.runner._call(Path("unused"), state, "train", function, method="sft")
+        function.spawn.assert_called_once_with(method="sft")
+        self.assertNotIn("pending", state)
+        self.assertEqual(state["results"]["train"], {"run_id": "trained"})
+
+    def test_resume_retrieves_existing_call_without_duplicate_training(self):
+        function = Mock()
+        state = {"results": {}, "pending": {"key": "train", "call_id": "fc-existing"}}
+        call = Mock()
+        call.get.return_value = {"run_id": "trained"}
+        with patch.object(self.runner.modal.FunctionCall, "from_id", return_value=call) as restore, patch.object(
+            self.runner, "_save"
+        ):
+            self.runner._call(Path("unused"), state, "train", function)
+        restore.assert_called_once_with("fc-existing")
+        function.spawn.assert_not_called()
+
+    def test_pending_other_stage_refuses_out_of_order_resume(self):
+        state = {"results": {}, "pending": {"key": "baseline-1", "call_id": "fc-existing"}}
+        function = Mock()
+        with self.assertRaisesRegex(ValueError, "baseline-1"):
+            self.runner._call(Path("unused"), state, "train", function)
+        function.spawn.assert_not_called()
+
+    def test_retry_refuses_pending_and_successful_calls(self):
+        for status in ("PENDING", "SUCCESS"):
+            state = {"results": {}, "pending": {"key": "train", "call_id": "fc-existing"}}
+            call = Mock()
+            call.get_call_graph.return_value = [types.SimpleNamespace(status=types.SimpleNamespace(name=status))]
+            with self.subTest(status=status), patch.object(
+                self.runner.modal.FunctionCall, "from_id", return_value=call
+            ), patch.object(self.runner, "_save") as save, self.assertRaisesRegex(ValueError, "confirmed failed"):
+                self.runner._retry_pending(Path("unused"), state)
+            self.assertEqual(state["pending"]["call_id"], "fc-existing")
+            self.assertNotIn("failed_calls", state)
+            save.assert_not_called()
+
+    def test_retry_archives_failed_call_before_clearing_pending(self):
+        history = {"key": "baseline-1", "call_id": "fc-older", "status": "TIMEOUT"}
+        state = {
+            "results": {}, "failed_calls": [history],
+            "pending": {"key": "train", "call_id": "fc-existing"},
+        }
+        call = Mock()
+        call.get_call_graph.return_value = [types.SimpleNamespace(status=types.SimpleNamespace(name="FAILURE"))]
+        root = Path("unused")
+        with patch.object(self.runner.modal.FunctionCall, "from_id", return_value=call), patch.object(
+            self.runner, "_save"
+        ) as save:
+            self.runner._retry_pending(root, state)
+        self.assertNotIn("pending", state)
+        self.assertEqual(state["failed_calls"], [
+            history, {"key": "train", "call_id": "fc-existing", "status": "FAILURE"},
+        ])
+        save.assert_called_once_with(root, state)
+
+    def test_baseline_and_checkpoint_use_identical_spec_and_pinned_tokenizer(self):
+        state = {
+            "experiment_id": "experiment",
+            "training_config": "model_name_or_path: org/model\nmodel_revision: pinned-sha\n",
+            "eval_spec": {
+                "seeds": [13, 17], "tasks": ["gsm8k", "ifeval"], "limit": 50,
+                "num_fewshot": 0, "batch_size": "auto", "apply_chat_template": True,
+            },
+            "results": {"train": {"run_id": "trained-run"}},
+        }
+        calls = []
+
+        def capture(root, state, key, function, **kwargs):
+            calls.append((key, kwargs))
+            return {"seed": kwargs["seed"]}
+
+        with patch.object(self.runner, "_call", side_effect=capture):
+            self.runner._score(Path("unused"), state, "baseline")
+            self.runner._score(Path("unused"), state, "trained")
+        for before, after in zip(calls[:2], calls[2:], strict=True):
+            self.assertEqual(before[1]["model"], "org/model")
+            self.assertEqual(after[1]["run_id"], "trained-run")
+            for key in (
+                "tasks", "seed", "limit", "num_fewshot", "batch_size", "apply_chat_template",
+                "base_model", "model_revision", "tokenizer", "tokenizer_revision",
+            ):
+                self.assertEqual(before[1][key], after[1][key], key)
+            self.assertEqual(before[1]["tokenizer_revision"], "pinned-sha")
+
+
+if __name__ == "__main__":
+    unittest.main()

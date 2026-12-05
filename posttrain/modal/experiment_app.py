@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import modal
@@ -49,7 +49,7 @@ def _source_digest() -> str:
 
 @app.function(image=release_app.image, secrets=[modal.Secret.from_name("huggingface")])
 def resolve_model_revision(model: str, revision: str) -> str:
-    from huggingface_hub import HfApi
+    from huggingface_hub import HfApi  # noqa: PLC0415 — dependency is supplied by the remote image
 
     sha = HfApi().model_info(model, revision=revision or "main").sha
     if not sha:
@@ -65,7 +65,9 @@ def save_experiment(state: dict) -> None:
     release_app.runs_vol.reload()
     root = Path("/runs/experiments") / experiment_id
     root.mkdir(parents=True, exist_ok=True)
-    (root / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+    temporary = root / "state.tmp"
+    temporary.write_text(json.dumps(state, indent=2) + "\n")
+    temporary.replace(root / "state.json")
     (root / "training-config.yaml").write_text(state["training_config"])
     (root / "evaluation-spec.yaml").write_text(_dump_yaml(state["eval_spec"]))
     if state.get("comparison"):
@@ -125,6 +127,19 @@ def _score(root: Path, state: dict, subject: str) -> list[dict]:
     return results
 
 
+def _retry_pending(root: Path, state: dict) -> None:
+    pending = state.get("pending")
+    if not pending:
+        raise ValueError("no pending call to retry")
+    call = modal.FunctionCall.from_id(pending["call_id"])
+    graph = call.get_call_graph()
+    if len(graph) != 1 or graph[0].status.name not in {"FAILURE", "INIT_FAILURE", "TERMINATED", "TIMEOUT"}:
+        raise ValueError("retry requires a confirmed failed, terminated or timed-out call")
+    state.setdefault("failed_calls", []).append({**pending, "status": graph[0].status.name})
+    state.pop("pending")
+    _save(root, state)
+
+
 @app.local_entrypoint()
 def run(
     config: str,
@@ -133,12 +148,15 @@ def run(
     method: str = "sft",
     stage: str = "all",
     resume: str = "",
+    retry_failed: bool = False,
 ) -> None:
     """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id."""
     if stage not in {"all", "baseline", "train", "evaluate", "compare"}:
         raise ValueError("stage must be all, baseline, train, evaluate or compare")
     if max_steps < 0:
         raise ValueError("max_steps must be nonnegative; 0 uses the recipe budget")
+    if retry_failed and not resume:
+        raise ValueError("retry_failed requires --resume")
     config_path = TRACK.config_path(config)
     spec_path = Path(eval_spec)
     if not spec_path.is_file():
@@ -152,12 +170,14 @@ def run(
     }
     if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
         raise ValueError("resume must be an experiment id")
-    experiment_id = resume or f"{TRACK.name}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    experiment_id = resume or f"{TRACK.name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     root = POSTTRAIN_DIR / "runs" / "experiments" / experiment_id
     if resume:
         state = json.loads((root / "state.json").read_text())
         if state["request"] != request:
             raise ValueError("experiment inputs or workshop code changed; start a new experiment")
+        if retry_failed:
+            _retry_pending(root, state)
     else:
         if stage not in {"all", "baseline"}:
             raise ValueError("start with baseline or all; later stages require --resume")
@@ -171,7 +191,7 @@ def run(
         if max_steps:
             training["max_steps"] = max_steps
         frozen = _dump_yaml(training)
-        print(halo_app.remote_parse_config.remote(method, request["config"], False, frozen))
+        sys.stdout.write(halo_app.remote_parse_config.remote(method, request["config"], False, frozen) + "\n")
         state = {
             "schema": "halo-experiment/v1", "experiment_id": experiment_id,
             "request": request, "eval_spec": spec, "training_config": frozen,
@@ -181,7 +201,8 @@ def run(
             "dataset_revision_policy": "Dataset references are preserved from the recipe; unpinned references remain unpinned.",
         }
         _save(root, state)
-    print(f"experiment: {experiment_id}\nlocal artifacts: {root}", flush=True)
+    sys.stdout.write(f"experiment: {experiment_id}\nlocal artifacts: {root}\n")
+    sys.stdout.flush()
     if stage in {"all", "baseline"}:
         _score(root, state, "baseline")
     if stage in {"all", "train"}:
@@ -196,10 +217,13 @@ def run(
             raise ValueError("complete training before checkpoint evaluation")
         _score(root, state, "trained")
     if stage in {"all", "compare"}:
+        if any(f"{subject}-{seed}" not in state["results"]
+               for subject in ("baseline", "trained") for seed in spec["seeds"]):
+            raise ValueError("complete all baseline and trained evaluations before comparing")
         before = [state["results"][f"baseline-{seed}"] for seed in spec["seeds"]]
         after = [state["results"][f"trained-{seed}"] for seed in spec["seeds"]]
         comparison = compare_evaluations(before, after)
         comparison.update({"experiment_id": experiment_id, "run_id": state["results"]["train"]["run_id"]})
         state["comparison"] = comparison
         _save(root, state)
-        print(json.dumps(comparison, indent=2))
+        sys.stdout.write(json.dumps(comparison, indent=2) + "\n")

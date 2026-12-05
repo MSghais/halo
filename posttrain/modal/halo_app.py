@@ -222,7 +222,7 @@ def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
         prov = stage / "halo"
         prov.mkdir()
         (prov / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        cfg = run_config_path(meta)
+        cfg = Path(meta["config_snapshot"]) if meta.get("config_snapshot") else run_config_path(meta)
         if cfg.is_file():
             shutil.copy2(cfg, prov / "config.yaml")
         api.upload_folder(
@@ -436,6 +436,7 @@ def remote_launch(
         "track_id": TRACK.track_id,
         "method": method,
         "config": config_rel,
+        "config_snapshot": str(snapshot),
         "launched_config": launched_config,
         "trackio": tracking,
         "halo_image": TRACK.halo_image,

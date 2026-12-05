@@ -203,7 +203,9 @@ def build(args: argparse.Namespace) -> str:
     run_dir = Path(args.run_dir)
     meta = json.loads((run_dir / "meta.json").read_text())
     track = load_track(meta.get("track"))
-    cfg_path = run_config_path(meta)
+    cfg_path = run_dir / "training-config.yaml"
+    if not cfg_path.is_file():
+        cfg_path = run_config_path(meta)
     cfg = yaml.safe_load(cfg_path.read_text()) if cfg_path.is_file() else {}
     if not cfg:
         print(f"warn: config {cfg_path} not found; hyperparameters omitted", file=sys.stderr)
@@ -274,8 +276,10 @@ def build(args: argparse.Namespace) -> str:
                 dataset_config=spec.get("config"),
                 dataset_split=spec.get("split"),
                 metric_type=metric_name,
-                metric_name=f"{metric_name} ({filt}, {row.get('num_fewshot')}-shot)"
-                if filt and filt != "none" else metric_name,
+                metric_name=(
+                    f"{metric_name} ({filt}, {row.get('num_fewshot')}-shot)"
+                    if filt and filt != "none" else metric_name
+                ) + (f" (mean over {comparison['repeats']} seeds)" if comparison else ""),
                 metric_value=round(float(val["value"]), 4),
                 source_name="Self-reported (lm-eval)",
                 source_url=f"https://huggingface.co/{args.repo_id}/tree/main/eval",

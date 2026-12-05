@@ -375,7 +375,7 @@ def remote_publish(
         prov = stage / "halo"
         prov.mkdir()
         (prov / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-        cfg = run_config_path(meta)
+        cfg = Path(meta["config_snapshot"]) if meta.get("config_snapshot") else run_config_path(meta)
         if cfg.is_file():
             shutil.copy2(cfg, prov / "config.yaml")
         for res in (run_dir / "eval").glob("*/results.json"):

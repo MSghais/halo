@@ -28,6 +28,72 @@ modal run …::launch ──────►  Halo ECR image (track.yaml halo_ima
 
 ---
 
+## Matched before/after experiments
+
+`experiment_app.py` runs a baseline evaluation, trains through the existing Halo launcher,
+evaluates the checkpoint, then compares every matched seed. It never uploads a model to
+Hugging Face. Run from `posttrain/` after the one-time setup below:
+
+```bash
+POSTTRAIN_TRACK=mistral uv run modal run --detach modal/experiment_app.py::run \
+  --config sft_math_ministral3_8b_instruct.yaml \
+  --eval-spec tracks/mistral/evals/math-smoke.yaml \
+  --max-steps 10
+```
+
+This example scores 50 GSM8K examples before and after ten training steps. It checks the
+pipeline; it is not a competition result. Ten steps do not limit model downloads or dataset
+preparation. Keep development examples separate from the final test when tuning recipes.
+
+The evaluation YAML declares `name`, `tasks`, `seeds`, `limit`, `num_fewshot`,
+`apply_chat_template` and `batch_size`. Tasks are executable lm-eval names, not catalog domain
+names; MATH-500 is not wired in this workshop. For a full evaluation, use `limit: 0` and
+three distinct seeds. That alone does not establish submission readiness.
+
+Each experiment prints its ID and saves `state.json`, `training-config.yaml`,
+`evaluation-spec.yaml` and, on completion, `comparison.json` under
+`runs/experiments/<id>/`. The same files are backed up to `halo-competition-runs` at
+`/experiments/<id>/`; checkpoints and per-example outputs remain under their training and
+evaluation paths on that Volume. The state includes the source commit, dirty flag, workshop
+source digest, image tag and pinned base-model revision. Dataset references are preserved
+as supplied; the runner does not freeze unpinned dataset revisions automatically.
+
+Use the same arguments with `--resume <id>` after an interruption. Completed stages are reused
+and pending Modal call IDs are retrieved instead of launching duplicate training. Input or
+workshop-source changes require a new experiment. Modal call outputs have finite retention;
+resume promptly. To restore local state on another machine with identical source files:
+
+```bash
+modal volume get halo-competition-runs /experiments/<id> runs/experiments/<id>
+```
+
+`--stage baseline` stops after baseline scoring. Subsequent invocations with `--resume <id>`
+can use `--stage train`, `--stage evaluate`, or `--stage compare`. The default `all` continues
+through every unfinished stage. A failed stage remains recorded; add `--retry-failed` to
+retry only after Modal confirms the call failed, timed out or terminated. Failed call IDs
+remain in the experiment history. This retries a training job from the beginning, not its
+optimizer state.
+
+Both evaluations use the pinned base tokenizer and model revision. The comparison rejects
+mismatched seeds, tasks, harness versions, settings, counts and example/prompt fingerprints.
+It preserves every metric and per-seed score, including negative deltas, and reports means.
+It does not prove that the training data are free of benchmark contamination.
+
+Pass the comparison to the existing model-card builder after downloading the training run's
+metadata and evaluation files as described in [the Hub guide](../hub/README.md),
+plus the saved training config:
+
+```bash
+modal volume get halo-competition-runs /<training-run-id>/training-config.yaml runs/<training-run-id>/training-config.yaml
+uv run --group hub python scripts/build_model_card.py \
+  --run-dir runs/<training-run-id> --repo-id <owner>/<model> --status candidate \
+  --comparison runs/experiments/<id>/comparison.json
+```
+
+The card then reports matched repeat means instead of choosing the newest evaluation.
+The workflow still needs a portable, account-independent scorer and the completed competition
+manifest before final submission.
+
 ## 1. One-time setup
 
 From any machine with the Modal CLI (usually the laptop):

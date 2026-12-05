@@ -63,7 +63,7 @@ class ComparisonTests(unittest.TestCase):
     def test_fingerprints_match_within_seed_not_across_seeds(self):
         before = [evaluation(seed, 0.4) for seed in (1, 2)]
         after = [evaluation(seed, 0.5, "run") for seed in (1, 2)]
-        for pair in zip(before, after):
+        for pair in zip(before, after, strict=True):
             for row in pair:
                 row["sample_fingerprints"] = {"gsm8k": f"prompt-hash-seed-{row['seed']}"}
         self.assertEqual(compare_evaluations(before, after)["repeats"], 2)
