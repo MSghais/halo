@@ -149,7 +149,7 @@ def encode(tok, messages, marker: str, end_marker: str, max_length: int):
     if tok.chat_template is None:
         sys.exit(
             "tokenizer.chat_template is not set. For Ministral-3-Base set chat_template in the "
-            "YAML (e.g. /configs/templates/ministral3-ultrachat.jinja)."
+            "YAML (e.g. posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja)."
         )
     text = tok.apply_chat_template(messages, tokenize=False)
     spans, pos = [], 0

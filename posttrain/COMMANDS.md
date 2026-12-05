@@ -12,12 +12,12 @@ Run from the **repo root**. Halo training is `halo launch` inside White Circle�
 | Modal `::parse_config` (CPU) | Yes — HaloArgumentParser; `parse_fail_bad_key.yaml` must FAIL |
 | Modal + Halo path smoke (Gemma 4 E2B) | Yes — plumbing, not a Mistral claim |
 | Ministral SFT / distill path checks | Configs yes; run after TRACK pins + credits |
-| Multi-student × multi-domain compose | Yes — `scripts/compose_config.py` + `models.yaml` |
+| Multi-student × multi-domain compose | Yes — `scripts/compose_config.py` + `tracks/mistral/models.yaml` |
 | Prune / recipe smoke / 2 bpw baseline | Not yet (Dec 1+ gates) |
 
 More: [README.md](README.md) · [datasets/README.md](datasets/README.md) ·
 [**modal/README.md**](modal/README.md) (full Modal CLI for post-training) ·
-[POSTTRAINING.md](POSTTRAINING.md).
+[tracks/mistral/POSTTRAINING.md](tracks/mistral/POSTTRAINING.md).
 
 ---
 
@@ -36,8 +36,8 @@ catalog domain mixes).
 | **language** | europe | 0 | 1 (FrenchBench suite) | Eval-only |
 | **physics** / **engineering** / **biology** | science | 2 each | 2–3 (SuperGPQA per field, `hub/tasks/science`) | No — filter + convert first |
 | **science** (umbrella) | science | 6 | 6 | No — MoT science needs licence check + num_tokens filter |
-| **fr_regulated** | europe | 5 (insurance-weighted) | 5 domain + FR guard | Yes — `/configs/data/fr_regulated/pilot_mix_train.jsonl` |
-| **insurance** / **banking** / **health_docs** / **admin** / **utilities** | regulated FR | 1 each | 1 + FR guard | Yes — per-domain JSONL under `/configs/data/fr_regulated/` |
+| **fr_regulated** | europe | 5 (insurance-weighted) | 5 domain + FR guard | Yes — `datasets/out/fr_regulated/pilot_mix_train.jsonl` |
+| **insurance** / **banking** / **health_docs** / **admin** / **utilities** | regulated FR | 1 each | 1 + FR guard | Yes — per-domain JSONL under `datasets/out/fr_regulated/` |
 
 ---
 
@@ -73,7 +73,7 @@ chat-template / dataset / LoRA issues on a 4–8 GB card before you spend credit
 **Local LoRA ≠ Halo acceptance.** Optional `uv sync --group halo` installs `whitehalo`
 for mount-aware `--dry-run` only (no `doctor`/`setup` on SM86).
 
-1. Catalog → paste `halo_dataset` into a YAML under `configs/` (never paste `mix_weight_intent` as `dataset_ratio`).
+1. Catalog → paste `halo_dataset` into a YAML under `tracks/mistral/configs/` (never paste `mix_weight_intent` as `dataset_ratio`).
 2. `datasets/validate.py` (CPU) + optional `convert.py` for alpaca/MetaMath/GSM8K-train.
 3. `launch_halo.py … --dry-run` (argv only) and/or `whitehalo launch … --dry-run` (mount warnings).
 4. Local stand-in: `--template-only`, then optional `--load-4bit` on MiniCPM.
@@ -87,11 +87,11 @@ python datasets/list_catalog.py --show-halo-dataset general
 # 2) data / config checks (CPU)
 uv sync --group local
 uv run --group local python datasets/validate.py --domain general --method sft -n 200
-uv run --group local python datasets/validate.py --config configs/sft_path_check.yaml --skip-overlap
+uv run --group local python datasets/validate.py --config tracks/mistral/configs/sft_path_check.yaml --skip-overlap
 
 # optional whitehalo mount preview (no GPU)
 uv sync --group halo
-uv run --group halo whitehalo launch sft configs/path_smoke_gemma4_lora.yaml --dry-run
+uv run --group halo whitehalo launch sft tracks/mistral/configs/path_smoke_gemma4_lora.yaml --dry-run
 
 # 3) argv preview (no Halo install)
 python scripts/launch_halo.py \
@@ -128,7 +128,7 @@ modal run modal/halo_app.py::launch \
   --method teacher-distill --config distill_path_check.yaml --max-steps 20
 ```
 
-Ministral-3-**Base** needs `chat_template: /configs/templates/ministral3-ultrachat.jinja`
+Ministral-3-**Base** needs `chat_template: posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja`
 and `assistant_message_template: "[/INST]"` (already in the path-check YAMLs). Do not
 point at Halo’s `mistral4` jinja (`[MODEL_SETTINGS]`).
 
@@ -137,7 +137,7 @@ point at Halo’s `mistral4` jinja (`[MODEL_SETTINGS]`).
 ## 2b. Use a domain (multi-dataset) in a Halo YAML
 
 1. Inspect the mix: `--show-domain <name>` / `--show-halo-dataset <name>`.
-2. Paste the domain `halo_dataset` **list** into `configs/<your>.yaml`.
+2. Paste the domain `halo_dataset` **list** into `tracks/mistral/configs/<your>.yaml`.
 3. Keep every `eval_benchmarks` ref **out** of `dataset:` (`train_policy: never`).
 4. Follow §2 preflight ladder.
 
@@ -163,7 +163,7 @@ Path configs today:
 To point a **new** recipe at math (OpenR1) once you add a YAML:
 
 ```yaml
-# e.g. configs/sft_math_openr1.yaml — not shipped yet
+# e.g. tracks/mistral/configs/sft_math_openr1.yaml — not shipped yet
 dataset: open-r1/OpenR1-Math-220k
 conversation_field: messages
 ```
@@ -208,8 +208,8 @@ cp -a configs /path/to/hackathon-repo/configs
 ## 4. Switch domain / student / teacher (compose CLI)
 
 Domains stay in [`datasets/catalog.yaml`](datasets/catalog.yaml). Students and teachers live in
-[`models.yaml`](models.yaml). Compose writes a Halo
-YAML under `configs/generated/` (gitignored) plus a `.meta.json` sidecar. No Modal launch from
+[`tracks/mistral/models.yaml`](tracks/mistral/models.yaml). Compose writes a Halo
+YAML under `tracks/mistral/configs/generated/` (gitignored) plus a `.meta.json` sidecar. No Modal launch from
 `matrix` — print argv only.
 
 ```bash

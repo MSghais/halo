@@ -96,7 +96,7 @@ Atomic Hub rows stay in `entries[]` (one train and/or one eval role). Domains co
 | language | 0 | 1 (FrenchBench suite) | eval-only |
 | physics / engineering / biology | 2 each (filter + convert) | 2–3 (SuperGPQA field + MMLU-Pro + guards) | no (convert first) |
 | science (umbrella) | 6 | 6 (incl. sub-domains, WMDP-bio monitor, TB-Science stretch) | no (MoT science: licence + length filter) |
-| insurance / banking / health_docs / admin / utilities | 1 each (local JSONL) | 1 domain + FR guard | yes (`mistral-ft/configs/data/fr_regulated/…`) |
+| insurance / banking / health_docs / admin / utilities | 1 each (local JSONL) | 1 domain + FR guard | yes (`posttrain/datasets/out/fr_regulated/…`) |
 | fr_regulated | 5 (insurance-weighted pilot mix) | 5 domain + FR guard | yes (`pilot_mix_train.jsonl`) |
 
 French regulated packs live under [`fr_regulated/`](fr_regulated/README.md). Rebuild with `python datasets/fr_regulated/build_examples.py`.
@@ -190,6 +190,6 @@ python scripts/compose_config.py compose \
   --method sft --domain math --student ministral3-3b-base
 ```
 
-Registry: [`../models.yaml`](../models.yaml).
+Registry: [`../tracks/mistral/models.yaml`](../tracks/mistral/models.yaml).
 Operator card: [`../COMMANDS.md`](../COMMANDS.md) §4. Domains that are not `halo_ready` are
 refused until train sources convert to messages.

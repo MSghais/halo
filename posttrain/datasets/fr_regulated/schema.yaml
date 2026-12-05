@@ -60,5 +60,5 @@ messages_layout: |
 
 storage:
   canonical: datasets/fr_regulated/data/<domain>/{train,eval}.jsonl
-  halo_export: configs/data/fr_regulated/  # messages-only copies for Modal mount
+  halo_export: datasets/out/fr_regulated/  # messages-only copies the catalog names
   eval_export: hub/tasks/fr_regulated/data/  # same slim rows for lm-eval

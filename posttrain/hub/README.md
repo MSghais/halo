@@ -2,7 +2,7 @@
 
 Turns a finished `halo_app.py::launch` run into a Hugging Face model repo with a card,
 `model-index` scores, and provenance. Nothing here is a claim until
-[`../POSTTRAINING.md`](../POSTTRAINING.md)'s freeze table is filled.
+[`../tracks/mistral/POSTTRAINING.md`](../tracks/mistral/POSTTRAINING.md)'s freeze table is filled.
 
 | File | Role |
 | --- | --- |

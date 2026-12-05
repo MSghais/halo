@@ -1,7 +1,7 @@
 # Ministral-3 SFT path check (10 steps via CLI). Not a claim.
 # Prefer Ministral-3-*-Instruct for track work (Hub chat template). This Base path check
-# keeps a workshop jinja for UltraChat. Paths are checkout-relative from the Halo repo root;
-# Modal rewrites posttrain/tracks/mistral/configs/ → /configs/ (see modal/halo_app.py).
+# keeps a workshop jinja for UltraChat. Paths are checkout-relative from the Halo repo root,
+# which is /workspace in a local Halo container and on Modal (see modal/halo_app.py).
 # Launch (checkout):
 #   whitehalo shell -- halo launch sft posttrain/tracks/mistral/configs/sft_path_check.yaml -n 1 -- \
 #     --max_steps=10 --report_to=none

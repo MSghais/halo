@@ -43,7 +43,7 @@ except ImportError:
 APP_NAME = "halo-small-train"
 HF_CACHE_PATH = "/root/.cache/huggingface"
 RUNS_PATH = "/runs"
-REMOTE_ROOT = "/workspace/halo"
+REMOTE_ROOT = "/workspace/posttrain"
 
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parent
@@ -86,7 +86,11 @@ image = (
     .add_local_dir(
         str(_ROOT / "hub"), remote_path=f"{REMOTE_ROOT}/hub", ignore=["**/__pycache__", "*.pyc"]
     )
-    .add_local_dir(str(_ROOT / "configs" / "templates"), remote_path=f"{REMOTE_ROOT}/configs/templates")
+    .add_local_dir(
+        str(_ROOT / "tracks"),
+        remote_path=f"{REMOTE_ROOT}/tracks",
+        ignore=["**/generated", "**/__pycache__", "*.pyc"],
+    )
     .add_local_dir(
         str(_HERE),
         remote_path=f"{REMOTE_ROOT}/small_train",

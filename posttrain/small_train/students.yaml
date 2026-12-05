@@ -3,8 +3,8 @@
 # to justify an H100 Halo run on Ministral. Rank datasets here, then confirm the winner
 # on ministral3-3b-base before the big run.
 #
-# chat_template: null → use the tokenizer's own. A path under /configs/ resolves to
-#   ../configs/ (same string Halo YAMLs use).
+# chat_template: null → use the tokenizer's own. A checkout-relative path
+#   (posttrain/tracks/<track>/configs/templates/...) is the same string Halo YAMLs use.
 # lora_target_modules: "all-linear" lets PEFT pick every linear layer except the head.
 version: 1
 default: qwen2.5-0.5b
@@ -39,7 +39,7 @@ students:
 
   ministral3-3b-base:
     model_name_or_path: mistralai/Ministral-3-3B-Base-2512
-    chat_template: /configs/templates/ministral3-ultrachat.jinja
+    chat_template: posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja
     lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
     notes: >
       Track model, for a last check of the winning mix only. Untested in this

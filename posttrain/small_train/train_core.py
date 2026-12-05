@@ -35,7 +35,6 @@ import data as catalog_data
 
 HERE = Path(__file__).resolve().parent
 STUDENTS_PATH = HERE / "students.yaml"
-MODAL_CONFIGS_PREFIX = "/configs/"
 
 DEFAULT_LR = {"lora": 2e-4, "qlora": 2e-4, "full": 2e-5}
 MODES = tuple(DEFAULT_LR)
@@ -66,8 +65,8 @@ def load_tokenizer(spec: dict):
     raw = spec.get("chat_template")
     if raw:
         path = Path(raw)
-        if raw.startswith(MODAL_CONFIGS_PREFIX):
-            path = catalog_data.CONFIGS_DIR / raw[len(MODAL_CONFIGS_PREFIX) :]
+        if not path.is_absolute():
+            path = catalog_data.CHECKOUT_ROOT / path
         tok.chat_template = path.read_text(encoding="utf-8")
     if tok.chat_template is None:
         raise SystemExit(f"{spec['model_name_or_path']} has no chat template; set chat_template")

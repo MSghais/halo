@@ -9,7 +9,7 @@ Halo stays inside White Circle’s ECR image; [`halo_app.py`](halo_app.py) only 
 | **This file** | Modal command line for post-training |
 | [`../COMMANDS.md`](../COMMANDS.md) | Catalog + **preflight ladder** (local option 2 → Modal) |
 | [`../scripts/local_sft.py`](../scripts/local_sft.py) | Laptop template + train/test dataset check / 4-bit LoRA (**not** Halo) |
-| [`../POSTTRAINING.md`](../POSTTRAINING.md) | Estimand, freeze, path vs recipe |
+| [`../tracks/mistral/POSTTRAINING.md`](../tracks/mistral/POSTTRAINING.md) | Estimand, freeze, path vs recipe |
 | [`../datasets/README.md`](../datasets/README.md) | Domain train/eval mixes |
 
 Does **not** import `labs/runners/modal` or `slm-tune`. A Modal run here is not H0 evidence.
@@ -48,7 +48,7 @@ Check the secret exists:
 modal secret list
 ```
 
-**Image pin** (provisional until Track Rules — [`../resources/TRACK.md`](../resources/TRACK.md)):
+**Image pin** (provisional until Track Rules — [`../tracks/mistral/TRACK.md`](../tracks/mistral/TRACK.md)):
 
 `public.ecr.aws/whitecircle/halo:hopper-1.3.0`
 
@@ -153,7 +153,7 @@ modal run modal/halo_app.py::launch \
 
 ### 5.2 Ministral SFT path check
 
-After [`TRACK.md`](../resources/TRACK.md) pins / derivative answer and credits exist:
+After [`TRACK.md`](../tracks/mistral/TRACK.md) pins / derivative answer and credits exist:
 
 ```bash
 modal run modal/halo_app.py::launch \
@@ -223,7 +223,7 @@ modal run modal/halo_app.py::launch \
 | `sft_path_check.yaml` | `sft` | Ministral-3-3B-Base load + short SFT |
 | `distill_path_check.yaml` | `teacher-distill` | 3B←8B distill path check |
 
-Configs live in [`../configs/`](../configs/) and are
+Configs live in [`../tracks/mistral/configs/`](../tracks/mistral/configs/) and are
 mounted at `/configs` in the container. Add new YAMLs there; rebuild is automatic on the next
 `modal run` (local dir mount).
 
@@ -295,7 +295,7 @@ Default GPU on `::launch` is `H100`.
 | --- | --- |
 | Secret / 401 on Hub download | `modal secret create huggingface HF_TOKEN=...` with a token that can read the model |
 | Config not found | File must live under `configs/`; pass basename only (`sft_path_check.yaml`) |
-| `tokenizer.chat_template is not set` | Ministral-3-**Base** has no shipped template. Path-check YAMLs set `chat_template: /configs/templates/ministral3-ultrachat.jinja` and `assistant_message_template: "[/INST]"`. Confirm the jinja is under `configs/templates/` (mounted at `/configs`). Do not point at Halo's `mistral4` jinja (adds `[MODEL_SETTINGS]`). |
+| `tokenizer.chat_template is not set` | Ministral-3-**Base** has no shipped template. Path-check YAMLs set `chat_template: posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja` and `assistant_message_template: "[/INST]"`. Confirm the jinja is under `configs/templates/` (mounted at `/configs`). Do not point at Halo's `mistral4` jinja (adds `[MODEL_SETTINGS]`). |
 | Banner then exit | Rare; if seen, set `.entrypoint([])` on the image in `halo_app.py` (Halo #223) |
 | OOM on distill path check | Expected risk on stock 3B←8B; record as path result — do not replace pruned-student estimates |
 | Want argv only | Prefer local `launch_halo.py --dry-run` or Modal `::dry_run` before `::launch` |

@@ -34,13 +34,13 @@ from typing import Any, Callable
 
 import yaml
 
-# Repo layout is identical locally and inside the Modal image (/workspace/halo/...).
+# Layout is identical locally and inside the Modal image (/workspace/posttrain/...).
 ROOT = Path(__file__).resolve().parent.parent
+CHECKOUT_ROOT = ROOT.parent
 DATASETS_DIR = ROOT / "datasets"
 CATALOG_PATH = DATASETS_DIR / "catalog.yaml"
 INVENTORY_DIR = DATASETS_DIR / "candidates"
 BENCHMARKS_PATH = ROOT / "hub" / "benchmarks.yaml"
-CONFIGS_DIR = ROOT / "configs"
 
 # (prompt column, response column) pairs tried in order for format: prompt rows.
 PROMPT_PAIRS = (

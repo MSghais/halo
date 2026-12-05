@@ -33,14 +33,14 @@ uv run --group local --group local-gpu python scripts/local_sft.py \
 TRACKIO_DIR=runs/trackio uv run --group local trackio show --project halo-competition-local
 ```
 
-`local_sft.py` rewrites Modal `chat_template: /configs/templates/...` to this tree’s
+`local_sft.py` rewrites Modal `chat_template: posttrain/tracks/mistral/configs/templates/...` to this tree’s
 `configs/templates/` so Ministral Base jinja can be checked on the laptop. A green
 local LoRA run does **not** prove Halo accepts the YAML — still `modal …::parse_config`,
 `::dry_run`, then a short `::launch`.
 
 Do not add the prune script until both of these are false:
 
-1. Track Rules still unknown or exclude derivatives ([`../resources/TRACK.md`](../resources/TRACK.md)).
+1. Track Rules still unknown or exclude derivatives ([`../tracks/mistral/TRACK.md`](../tracks/mistral/TRACK.md)).
 2. Path check failed on the VLM wrapper **and** on an extracted text-tower causal LM.
 
 When written: block-importance metric, seeded, perplexity before/after on a held-out shard,
