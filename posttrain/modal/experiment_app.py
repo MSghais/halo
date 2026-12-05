@@ -15,7 +15,9 @@ from pathlib import Path
 import modal
 from ruamel.yaml import YAML
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Locally the repo root; in the container (this file at /root) "/", harmless: there
+# posttrain/ is importable from the image's PYTHONPATH=/workspace.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.experiments import compare_evaluations, load_eval_spec  # noqa: E402
 from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative, load_track  # noqa: E402
@@ -57,33 +59,39 @@ def resolve_model_revision(model: str, revision: str) -> str:
     return sha
 
 
+def _write_artifacts(root: Path, state: dict) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    temporary = root / "state.tmp"
+    temporary.write_text(json.dumps(state, indent=2) + "\n")
+    temporary.replace(root / "state.json")
+    (root / "training-config.yaml").write_text(state["training_config"])
+    (root / "evaluation-spec.yaml").write_text(_dump_yaml(state["eval_spec"]))
+    provenance = {key: state[key] for key in (
+        "experiment_id", "request", "source_commit", "source_dirty", "dataset_revision_policy"
+    )}
+    (root / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    for key, result in state["results"].items():
+        subject, separator, seed = key.partition("-")
+        if subject in {"baseline", "trained"} and separator:
+            folder = root / subject
+            folder.mkdir(exist_ok=True)
+            (folder / f"seed-{seed}.json").write_text(json.dumps(result, indent=2) + "\n")
+    if state.get("comparison"):
+        (root / "comparison.json").write_text(json.dumps(state["comparison"], indent=2) + "\n")
+
+
 @app.function(image=release_app.image, volumes={"/runs": release_app.runs_vol})
 def save_experiment(state: dict) -> None:
     experiment_id = state["experiment_id"]
     if not re.fullmatch(r"[a-zA-Z0-9._-]+", experiment_id):
         raise ValueError("invalid experiment id")
     release_app.runs_vol.reload()
-    root = Path("/runs/experiments") / experiment_id
-    root.mkdir(parents=True, exist_ok=True)
-    temporary = root / "state.tmp"
-    temporary.write_text(json.dumps(state, indent=2) + "\n")
-    temporary.replace(root / "state.json")
-    (root / "training-config.yaml").write_text(state["training_config"])
-    (root / "evaluation-spec.yaml").write_text(_dump_yaml(state["eval_spec"]))
-    if state.get("comparison"):
-        (root / "comparison.json").write_text(json.dumps(state["comparison"], indent=2) + "\n")
+    _write_artifacts(Path("/runs/experiments") / experiment_id, state)
     release_app.runs_vol.commit()
 
 
 def _save(root: Path, state: dict) -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    temporary = root / "state.tmp"
-    temporary.write_text(json.dumps(state, indent=2) + "\n")
-    temporary.replace(root / "state.json")
-    (root / "training-config.yaml").write_text(state["training_config"])
-    (root / "evaluation-spec.yaml").write_text(_dump_yaml(state["eval_spec"]))
-    if state.get("comparison"):
-        (root / "comparison.json").write_text(json.dumps(state["comparison"], indent=2) + "\n")
+    _write_artifacts(root, state)
     save_experiment.remote(state)
 
 
@@ -149,14 +157,24 @@ def run(
     stage: str = "all",
     resume: str = "",
     retry_failed: bool = False,
+    report_to_none: bool = False,
+    trackio: bool = True,
 ) -> None:
-    """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id."""
+    """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id.
+
+    The training stage logs to a per-run Trackio SQLite. ``--no-trackio`` leaves the
+    recipe's ``report_to`` (``none`` once frozen). ``--report-to-none`` does the same
+    and wins. The frozen config stays ``report_to: none``; the launcher writes the
+    Trackio copy.
+    """
     if stage not in {"all", "baseline", "train", "evaluate", "compare"}:
         raise ValueError("stage must be all, baseline, train, evaluate or compare")
     if max_steps < 0:
         raise ValueError("max_steps must be nonnegative; 0 uses the recipe budget")
     if retry_failed and not resume:
         raise ValueError("retry_failed requires --resume")
+    trackio = trackio and not report_to_none
+    report_to_none = not trackio
     config_path = TRACK.config_path(config)
     spec_path = Path(eval_spec)
     if not spec_path.is_file():
@@ -167,6 +185,7 @@ def run(
         "config": checkout_relative(config_path), "config_text": original,
         "eval_spec": spec, "max_steps": max_steps, "method": method,
         "track": TRACK.name, "image": TRACK.halo_image, "source_digest": _source_digest(),
+        "trackio": trackio,
     }
     if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
         raise ValueError("resume must be an experiment id")
@@ -191,7 +210,9 @@ def run(
         if max_steps:
             training["max_steps"] = max_steps
         frozen = _dump_yaml(training)
-        sys.stdout.write(halo_app.remote_parse_config.remote(method, request["config"], False, frozen) + "\n")
+        sys.stdout.write(
+            halo_app.remote_parse_config.remote(method, request["config"], trackio, frozen) + "\n"
+        )
         state = {
             "schema": "halo-experiment/v1", "experiment_id": experiment_id,
             "request": request, "eval_spec": spec, "training_config": frozen,
@@ -202,6 +223,10 @@ def run(
         }
         _save(root, state)
     sys.stdout.write(f"experiment: {experiment_id}\nlocal artifacts: {root}\n")
+    if trackio:
+        sys.stdout.write(f"trackio: project={TRACK.track_id} under /runs/<run id>/trackio\n")
+    else:
+        sys.stdout.write("trackio: off\n")
     sys.stdout.flush()
     if stage in {"all", "baseline"}:
         _score(root, state, "baseline")
@@ -210,7 +235,7 @@ def run(
             raise ValueError("complete the baseline stage before training")
         _call(root, state, "train", halo_app.remote_launch,
               method=method, config=request["config"], arm=experiment_id,
-              config_text=state["training_config"], report_to_none=True, trackio=False,
+              config_text=state["training_config"], report_to_none=report_to_none, trackio=trackio,
               push_settings={"push": False}, max_steps=0)
     if stage in {"all", "evaluate"}:
         if "train" not in state["results"]:

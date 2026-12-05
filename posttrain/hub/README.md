@@ -89,6 +89,7 @@ No Halo run exists, so these are untested on a real checkpoint:
 - Halo's output layout (`output/` root vs `checkpoint-N/`). `_find_model_dir` handles both.
 - Whether Halo saves the tokenizer + trained chat template beside the adapter.
   If not, eval uses the base tokenizer. Pass the template explicitly before trusting chat-format scores.
-- lm-eval `hf` backend on the Ministral-3 `mistral3` VLM wrapper. The training path-check
-  stop in POSTTRAINING applies here as well.
+- A `mistral3` config is scored with `Mistral3ForConditionalGeneration` in `remote_evaluate`.
+  Text tasks pass no images, so the forward runs the text tower. A finished Halo checkpoint
+  has not been scored on this path yet.
 - That `pip install lm-eval` leaves the Halo image's torch / transformers versions unchanged.

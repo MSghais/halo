@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from posttrain.experiments import compare_evaluations, load_eval_spec
+from posttrain.experiments import compare_evaluations, lm_eval_model_name, load_eval_spec
 
 
 def evaluation(seed, score, subject="baseline"):
@@ -19,6 +19,14 @@ def evaluation(seed, score, subject="baseline"):
             "metrics": {"exact_match,strict-match": {"value": score, "stderr": None}},
         }},
     }
+
+
+class BackendTests(unittest.TestCase):
+    def test_mistral3_composite_is_not_scored_as_a_causal_lm(self):
+        self.assertEqual(lm_eval_model_name("mistral3"), "mistral3")
+        for model_type in ("ministral3", "gemma3", "llama", None):
+            with self.subTest(model_type=model_type):
+                self.assertEqual(lm_eval_model_name(model_type), "hf")
 
 
 class ComparisonTests(unittest.TestCase):
@@ -50,6 +58,18 @@ class ComparisonTests(unittest.TestCase):
         after["tasks"]["gsm8k"]["n"] = 99
         with self.assertRaises(ValueError):
             compare_evaluations([evaluation(1, 0.4)], [after])
+
+    def test_accepts_float_subclass_scores(self):
+        class Score(float):
+            pass
+
+        result = compare_evaluations(
+            [evaluation(1, Score(0.4))],
+            [evaluation(1, Score(0.5), "run")],
+        )
+        metric = result["tasks"]["gsm8k"]["metrics"]["exact_match,strict-match"]
+        self.assertEqual(metric["per_seed"][0]["baseline"], 0.4)
+        self.assertAlmostEqual(metric["delta_mean"], 0.1)
 
     def test_rejects_nonfinite_and_missing_metrics(self):
         for value in (float("nan"), float("inf"), None, True):

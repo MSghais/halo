@@ -40,6 +40,7 @@ import modal
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from posttrain.experiments import lm_eval_model_name  # noqa: E402
 from posttrain.launch import RUNS_REMOTE  # noqa: E402
 from posttrain.layout import (  # noqa: E402
     CONTAINER_MOUNT_IGNORE,
@@ -140,6 +141,27 @@ def _model_args(model_dir: Path | None, hub_model: str | None, base_override: st
     if (model_dir / "tokenizer_config.json").is_file():
         args["tokenizer"] = str(model_dir)
     return args
+
+
+_MISTRAL3_LM_READY = False
+
+
+def _ensure_mistral3_lm() -> None:
+    """Register the lm-eval backend that loads a mistral3 composite. Idempotent."""
+    global _MISTRAL3_LM_READY
+    if _MISTRAL3_LM_READY:
+        return
+    import transformers  # noqa: PLC0415 — lm-eval and transformers ship in the eval image
+    from lm_eval.api.registry import register_model  # noqa: PLC0415
+    from lm_eval.models.huggingface import HFLM  # noqa: PLC0415
+
+    @register_model("mistral3")
+    class Mistral3HFLM(HFLM):
+        """Text tasks on Mistral3ForConditionalGeneration, with no images."""
+
+        AUTO_MODEL_CLASS = transformers.Mistral3ForConditionalGeneration
+
+    _MISTRAL3_LM_READY = True
 
 
 def _slug(s: str) -> str:
@@ -272,10 +294,22 @@ def remote_evaluate(
 
     task_manager = TaskManager(include_path=str(HUB_DIR / "tasks"))
 
+    from transformers import AutoConfig  # noqa: PLC0415 — supplied by the eval image
+
+    config = AutoConfig.from_pretrained(
+        model_args["pretrained"],
+        revision=model_args.get("revision") or "main",
+        trust_remote_code=False,
+    )
+    model_name = lm_eval_model_name(getattr(config, "model_type", None))
+    if model_name == "mistral3":
+        _ensure_mistral3_lm()
+        model_args["backend"] = "causal"
+
     started = datetime.now(timezone.utc)
     t0 = time.time()
     res = lm_eval.simple_evaluate(
-        model="hf",
+        model=model_name,
         model_args=model_args,
         tasks=task_list,
         task_manager=task_manager,

@@ -45,13 +45,27 @@ This example scores 50 GSM8K examples before and after ten training steps. It ch
 pipeline; it is not a competition result. Ten steps do not limit model downloads or dataset
 preparation. Keep development examples separate from the final test when tuning recipes.
 
+The training stage logs to Trackio. Its SQLite is `/runs/<run id>/trackio` on
+`halo-competition-runs`. The project is the track id, `ft-mistral` for this example, and
+the run name is the training run id stored at `results.train.run_id` in the experiment
+state. `--no-trackio` leaves logging off. `--report-to-none` also leaves it off, and
+that flag wins when both are set. The saved `training-config.yaml` keeps
+`report_to: none`. The job launches `config.trackio.yaml`. Section 7 shows how to open
+the database.
+
+Ministral 3 Hub configs are `mistral3` composites. `AutoModelForCausalLM` rejects that class.
+Evaluation loads `Mistral3ForConditionalGeneration` and runs text tasks with no images, which
+uses the text tower. A change to this loader changes the experiment source digest, so resume
+of an experiment started on the previous code is refused.
+
 The evaluation YAML declares `name`, `tasks`, `seeds`, `limit`, `num_fewshot`,
 `apply_chat_template` and `batch_size`. Tasks are executable lm-eval names, not catalog domain
 names; MATH-500 is not wired in this workshop. For a full evaluation, use `limit: 0` and
 three distinct seeds. That alone does not establish submission readiness.
 
 Each experiment prints its ID and saves `state.json`, `training-config.yaml`,
-`evaluation-spec.yaml` and, on completion, `comparison.json` under
+`evaluation-spec.yaml`, `provenance.json`, per-seed summaries in `baseline/` and `trained/`,
+and, on completion, `comparison.json` under
 `runs/experiments/<id>/`. The same files are backed up to `halo-competition-runs` at
 `/experiments/<id>/`; checkpoints and per-example outputs remain under their training and
 evaluation paths on that Volume. The state includes the source commit, dirty flag, workshop

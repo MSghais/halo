@@ -1,9 +1,11 @@
 """Experiment stages reuse completed calls and preserve matched scoring settings."""
 
 import importlib.util
+import io
 import sys
 import types
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -143,6 +145,61 @@ class ExperimentRunnerTests(unittest.TestCase):
             ):
                 self.assertEqual(before[1][key], after[1][key], key)
             self.assertEqual(before[1]["tokenizer_revision"], "pinned-sha")
+
+    def test_training_logs_to_trackio_unless_disabled(self):
+        from posttrain.layout import load_track
+
+        track = load_track("mistral")
+        cases = (
+            ({}, True, False),
+            ({"trackio": False}, False, True),
+            ({"report_to_none": True}, False, True),
+        )
+        for extra, expect_trackio, expect_none in cases:
+            with self.subTest(extra or "default"):
+                self._assert_train_logging(track, extra, expect_trackio, expect_none)
+
+    def _assert_train_logging(self, track, extra, expect_trackio, expect_none):
+        revision = Mock()
+        revision.remote.return_value = "a" * 40
+        parser = Mock()
+        parser.remote.return_value = "PASS\n"
+        call = Mock()
+        call.object_id = "fc-train"
+        call.get.return_value = {"run_id": "trained-run"}
+        snapshots = []
+
+        def save(root, state):
+            snapshots.append({
+                "trackio": state["request"]["trackio"],
+                "training_config": state["training_config"],
+            })
+
+        def score(root, state, subject):
+            for seed in state["eval_spec"]["seeds"]:
+                state["results"][f"{subject}-{seed}"] = {"seed": seed}
+
+        with patch.object(self.runner, "TRACK", track), patch.object(
+            self.runner, "resolve_model_revision", revision
+        ), patch.object(self.runner.halo_app, "remote_parse_config", parser), patch.object(
+            self.runner.halo_app.remote_launch, "spawn", return_value=call
+        ) as spawn, patch.object(self.runner, "_save", side_effect=save), patch.object(
+            self.runner, "_score", side_effect=score
+        ), patch.object(self.runner, "compare_evaluations", return_value={"delta": 0}):
+            with redirect_stdout(io.StringIO()):
+                self.runner.run(
+                    "sft_math_ministral3_8b_instruct.yaml",
+                    "posttrain/tracks/mistral/evals/math-smoke.yaml",
+                    max_steps=1,
+                    **extra,
+                )
+        self.assertEqual(spawn.call_args.kwargs["trackio"], expect_trackio)
+        self.assertEqual(spawn.call_args.kwargs["report_to_none"], expect_none)
+        self.assertFalse(spawn.call_args.kwargs["push_settings"]["push"])
+        self.assertEqual(parser.remote.call_args.args[2], expect_trackio)
+        self.assertEqual(snapshots[0]["trackio"], expect_trackio)
+        loaded = self.runner.YAML(typ="safe").load(snapshots[0]["training_config"])
+        self.assertEqual(loaded["report_to"], "none")
 
 
 if __name__ == "__main__":

@@ -17,6 +17,17 @@ _TASK_SETTINGS = ("n", "n_original", "num_fewshot", "version", "parent", "subtas
 _OPTIONAL_SETTINGS = ("model_revision", "tokenizer", "tokenizer_revision")
 
 
+def lm_eval_model_name(model_type: str | None) -> str:
+    """lm-eval registry name for a transformers ``model_type``.
+
+    ``mistral3`` is the Ministral composite. ``AutoModelForCausalLM`` rejects
+    that config; the ``mistral3`` backend loads ``Mistral3ForConditionalGeneration``.
+    """
+    if model_type == "mistral3":
+        return "mistral3"
+    return "hf"
+
+
 def load_eval_spec(path: str | Path) -> dict:
     """Read a specification, normalize defaults and reject unknown or invalid fields."""
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
@@ -77,7 +88,11 @@ def _index_results(results: Sequence[dict], subject: str) -> dict[int, dict]:
 
 def _finite_score(metric: Mapping, task: str, name: str) -> float:
     value = metric.get("value")
-    if type(value) not in (int, float) or not math.isfinite(value):
+    # lm-eval's mean is a numpy float. It is a float subclass, and type() is not float.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{task}/{name} requires a finite numeric score")
+    value = float(value)
+    if not math.isfinite(value):
         raise ValueError(f"{task}/{name} requires a finite numeric score")
     return value
 
