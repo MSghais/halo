@@ -1,9 +1,11 @@
-# Halo Competition — Mistral post-training
+# Halo Competition — post-training workshop
 
-Submission tree for the White Circle [Halo Competition](https://whitecircle.com/halo/competition),
-**Mistral post-training** track: use Halo to post-train a Mistral model on a task of your choice.
+Shared tree for the White Circle [Halo Competition](https://whitecircle.com/halo/competition)
+**post-training** (`ft-*`) tracks: one dataset catalog, eval tasks, compose / launch scripts and
+Modal apps, with each track's models, Halo YAMLs and freeze notes under `tracks/<track>/`.
+Active track: **Mistral** ([`tracks/mistral/`](tracks/mistral/)).
 
-Design direction (~1 GB prune → distill → quantize, then stock 8B→3B distill):
+Mistral design direction (~1 GB prune → distill → quantize, then stock 8B→3B distill):
 see [`tracks/mistral/POSTTRAINING.md`](tracks/mistral/POSTTRAINING.md) and the dated notes under [`docs/`](docs/).
 Model discovery across all six vendor families and selected Hugging Face alternatives:
 [December 2 model survey and size-band benchmark tables](docs/2026-12-02-model-tracks-size-benchmark-survey.md).
@@ -14,8 +16,8 @@ the evaluated checkpoint from parent-model proxies for quantized files.
 
 ## Status
 
-Workshop inside the Halo Competition checkout (`ft-mistral`). Own `pyproject.toml` +
-`uv.lock` for helpers only — Halo training uses the Halo image / this checkout’s `halo/`.
+Workshop inside the Halo Competition checkout. Own `pyproject.toml` + `uv.lock` for helpers
+only — Halo training uses the Halo image / this checkout's `halo/`.
 
 | Gate | State |
 | --- | --- |
@@ -23,7 +25,7 @@ Workshop inside the Halo Competition checkout (`ft-mistral`). Own `pyproject.tom
 | Pins | [`tracks/mistral/TRACK.md`](tracks/mistral/TRACK.md) — primary student 8B Instruct BF16 |
 | CPU data preflight | [`datasets/README.md`](datasets/README.md) — `general` + `math` fixtures PASS |
 | Committed recipes | `tracks/mistral/configs/sft_general_ministral3_8b_instruct.yaml`, `tracks/mistral/configs/sft_math_ministral3_8b_instruct.yaml` |
-| Modal launcher | [`modal/halo_app.py`](modal/halo_app.py) — rewrites `posttrain/tracks/mistral/configs/` → `/configs/`; `HALO_HF_PUSH` defaults off |
+| Modal launcher | [`modal/halo_app.py`](modal/halo_app.py) — mounts `posttrain/` at `/workspace/posttrain`, image + GPU from `track.yaml`; `HALO_HF_PUSH` defaults off |
 | Task / sizing freeze | [`tracks/mistral/POSTTRAINING.md`](tracks/mistral/POSTTRAINING.md) — still blanks |
 | Measured before/after | not started |
 
@@ -31,24 +33,43 @@ Agent map: [`AGENTS.md`](AGENTS.md).
 
 ## Why here
 
-This folder is the domain workshop for the Mistral post-training track. Separable files are
-Apache-2.0 (competition terms §6.2). Do not vendor a second Halo copy; launch with
-`halo launch` / `whitehalo` from the repo root, or Modal’s stock image + mounted `tracks/mistral/configs/`.
+Separable files are Apache-2.0 (competition terms §6.2). Do not vendor a second Halo copy;
+launch with `halo launch` / `whitehalo` from the repo root, or with the Modal apps, which mount
+`posttrain/` beside the Halo in White Circle's image.
+
+## One path scheme, local and Modal
+
+Halo YAMLs name files checkout-relative (`posttrain/tracks/mistral/configs/templates/…`,
+`posttrain/datasets/out/…`), resolved from the repo root:
+
+| Where | Repo root | How `posttrain/` gets there |
+| --- | --- | --- |
+| Local Halo container (`whitehalo shell`, or `docker run -v $(pwd):/workspace -w /workspace`) | `/workspace` | the whole checkout is mounted |
+| Modal (`modal/halo_app.py`, `modal/release_app.py`) | `/workspace` | `posttrain/` mounted at `/workspace/posttrain` |
+
+The track comes from `--track`, else `$POSTTRAIN_TRACK`, else the only directory under `tracks/`.
+Its `track.yaml` names the manifest track id, the Halo image and the Modal GPU.
 
 ## Layout
 
 ```text
-posttrain/                 # lives inside halo-private (Halo competition fork)
+posttrain/                  # lives inside halo-private (Halo competition fork)
 ├── AGENTS.md / CLAUDE.md
-├── README.md  COMMANDS.md  tracks/mistral/POSTTRAINING.md
-├── tracks/mistral/models.yaml             # student / teacher registry (8B Instruct first)
-├── resources/              # TRACK pins, surveys
-├── datasets/               # catalog.yaml, candidates/, validate/convert, fixtures
-├── tracks/mistral/configs/                # Halo YAMLs + templates/ + generated/ (gitignored)
-├── scripts/                # compose_config, launch_halo, …
+├── README.md  COMMANDS.md
+├── layout.py               # paths + track resolution (one home)
+├── launch.py               # `halo launch` argv (local preview and Modal)
+├── tracks/
+│   └── mistral/
+│       ├── track.yaml      # track_id, halo_image, gpu
+│       ├── models.yaml     # student / teacher registry (8B Instruct first)
+│       ├── configs/        # Halo YAMLs + templates/ + generated/ (gitignored)
+│       └── TRACK.md  POSTTRAINING.md
+├── datasets/               # catalog.yaml, candidates/, validate/convert, fixtures, out/ (gitignored)
+├── scripts/                # compose_config, launch_halo, local_sft, build_model_card
 ├── modal/                  # halo_app.py (train), release_app.py (eval/publish)
 ├── hub/                    # benchmarks.yaml, card template, tasks/<domain>/
 ├── small_train/            # small-model tests (not the Halo submission)
+├── resources/              # surveys
 ├── docs/                   # dated notes
 └── runs/                   # gitignored logs — not a claim
 ```
@@ -91,18 +112,23 @@ metrics to a local Trackio SQLite database (`report_to: trackio`,
 project `halo-competition-local`, including held-out test loss before and after
 the steps.
 
-## Halo launch (local image or checkout)
+## Halo launch (local Docker image)
 
-Install Halo beside this repo (pin in [`tracks/mistral/TRACK.md`](tracks/mistral/TRACK.md) once known).
-`halo launch` runs from the Halo checkout; a relative `output_dir` lands there. Use an absolute
-`output_dir` under this workshop (or under a credits volume) and confirm with
-`halo launch --dry_run` before the first real step.
+Run Halo from the repo root in White Circle's image, on a GPU host (H100/H200 → `:hopper`,
+B200/B300 → `:blackwell`; the image tag for Modal is in `tracks/<track>/track.yaml`). Point the
+caches and `--output_dir` at a large scratch volume, never the repo tree.
 
 ```bash
-# argv preview (no Halo install required):
-python scripts/launch_halo.py \
-  --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10 --dry-run
+# from the Halo repo root; compose first if the config is generated/
+python posttrain/scripts/launch_halo.py --method sft \
+  --config sft_general_ministral3_8b_instruct.yaml --dry-run          # argv preview, no GPU
+whitehalo shell --scratch <large-disk-dir> -- \
+  halo launch sft posttrain/tracks/mistral/configs/sft_general_ministral3_8b_instruct.yaml -n 1 -- \
+    --max_steps=10 --report_to=none --output_dir=<large-disk-dir>/runs/sft-general
 ```
+
+Without `whitehalo`, the standard Halo launch (repo-root `CLAUDE.md`) mounts the checkout at
+`/workspace` with `-w /workspace`; the same checkout-relative config path works there.
 
 ## Modal (cloud GPU)
 
@@ -128,13 +154,14 @@ modal run modal/halo_app.py::launch \
   --method teacher-distill --config distill_path_check.yaml --max-steps 20
 ```
 
-Configs live under `tracks/mistral/configs/` and are mounted at `/configs` in the container.
+Configs live under `tracks/<track>/configs/`; the apps mount `posttrain/` at `/workspace/posttrain`
+and run from `/workspace`. Pick the track with `POSTTRAIN_TRACK=<track>` once there is more than one.
 Outputs go to Modal volume `halo-competition-runs` under `/runs/<run_id>/` (`meta.json` + log).
 Do not import `labs/runners/modal` or route through `slm-tune`.
 
 ## Non-goals
 
 - JEPA / H0 / any new hypothesis doc
-- Mistral optimization track, and every non-Mistral track
+- Optimization (`opt-*`) tracks
 - uv package or vendored Halo
 - Local RTX 3050 (4 GB) as a training device — scaffold and file-size checks only

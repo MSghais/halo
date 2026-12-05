@@ -1,7 +1,7 @@
 # Mistral post-training track
 
 Judged track: post-train a Mistral model with Halo on a task of your choice. Design notes and
-freeze checklist live in this file and under [`docs/`](docs/). Do not invent a size table
+freeze checklist live in this file and under [`docs/`](../../docs/). Do not invent a size table
 outside the freeze worksheet below.
 
 **Status:** scaffold + Modal configs. No recipe run. No claim.
@@ -62,7 +62,7 @@ included) before treating that bar as true — the brainstorm’s 0.88 GB leaves
 ## Configs
 
 Field sets follow Halo `examples/` (see [`configs/README.md`](configs/README.md)).
-Pick train / eval from [`datasets/catalog.yaml`](datasets/catalog.yaml); do **not** train on
+Pick train / eval from [`datasets/catalog.yaml`](../../datasets/catalog.yaml); do **not** train on
 rows with `eval.train_policy: never` (or GSM8K/MATH test splits under `train_split_only`).
 
 | File | Method | Role |
@@ -83,7 +83,7 @@ Always dry-run first (`scripts/launch_halo.py --dry-run` or Modal `::dry_run`).
 ## Modal path checks
 
 Cloud GPU CLI (setup, flags, SFT/distill, domain mixes, volumes):
-[`modal/README.md`](modal/README.md). From repo root:
+[`modal/README.md`](../../modal/README.md). From `posttrain/`:
 
 ```bash
 # 1) Prove the image on Gemma 4 E2B (plumbing — not a track claim)
@@ -103,7 +103,7 @@ modal run modal/halo_app.py::launch \
 
 | Script | Role |
 | --- | --- |
-| [`scripts/launch_halo.py`](scripts/launch_halo.py) | Print Modal/Halo argv locally (no GPU). |
+| [`scripts/launch_halo.py`](../../scripts/launch_halo.py) | Print Modal/Halo argv locally (no GPU). |
 | prune (not yet) | After path check passes only. |
 
 Do **not** write the prune script until the path check passes (both load failures → stop).
@@ -127,7 +127,7 @@ estimate once.
 
 ## Dec 1+ checklist
 
-Blocked on: acceptance, [`resources/TRACK.md`](resources/TRACK.md) filled, credits present,
+Blocked on: acceptance, [`TRACK.md`](TRACK.md) filled, credits present,
 and (for any claimed number) the freeze table above.
 
 1. Copy SFT YAML → `--dry_run` → 10 SFT steps. If `mistral3` VLM refused, extract text tower once
@@ -152,7 +152,7 @@ than in a new file (CLAUDE.md §2).
 
 | ID | Idea | Fits rules? | Main risk |
 | --- | --- | --- | --- |
-| A | Depth-prune Ministral-3 text tower → distill from same-family Base teacher → mxfp4 to ≤ 1.0 GB | **Unknown** — organiser question in `resources/TRACK.md` | Most engineering for a 10-day window; may not count as “a Mistral model” |
+| A | Depth-prune Ministral-3 text tower → distill from same-family Base teacher → mxfp4 to ≤ 1.0 GB | **Unknown** — organiser question in `TRACK.md` | Most engineering for a 10-day window; may not count as “a Mistral model” |
 | B | Plain LoRA SFT of a Ministral on one verifiable task (e.g. GSM8K-style math) | Yes | Low novelty; `math-lora` trains on ~21% of GSM8K train (see memory note on the GSM8K dependency) |
 | C | `teacher-distill` 8B-Base → 3B on a narrow task, no pruning | Yes (stock Halo path) | Gain may be below the paired noise floor |
 | D | JEPA / latent-objective auxiliary loss during post-training | Probably | Research bet, not a 10-day recipe; H0 history shows noise-floor problems |

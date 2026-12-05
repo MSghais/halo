@@ -21,7 +21,7 @@ See [`../COMMANDS.md`](../COMMANDS.md) § Preflight ladder. After local checks: 
 python scripts/launch_halo.py \
   --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10 --dry-run
 
-# local stand-in (from the repo root)
+# local stand-in (from posttrain/)
 uv sync --group local
 uv run --group local python scripts/local_sft.py \
   --config sft_path_check_minicpm.yaml --template-only
@@ -33,8 +33,8 @@ uv run --group local --group local-gpu python scripts/local_sft.py \
 TRACKIO_DIR=runs/trackio uv run --group local trackio show --project halo-competition-local
 ```
 
-`local_sft.py` rewrites Modal `chat_template: posttrain/tracks/mistral/configs/templates/...` to this tree’s
-`configs/templates/` so Ministral Base jinja can be checked on the laptop. A green
+`local_sft.py` reads the checkout-relative `chat_template: posttrain/tracks/mistral/configs/templates/...`
+from this checkout, so Ministral Base jinja can be checked on the laptop. A green
 local LoRA run does **not** prove Halo accepts the YAML — still `modal …::parse_config`,
 `::dry_run`, then a short `::launch`.
 

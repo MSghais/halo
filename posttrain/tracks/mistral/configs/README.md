@@ -1,15 +1,16 @@
 # Configs
 
-YAML recipes for `halo launch`. Modal mounts this directory at `/configs` inside the Halo
-image ([`../modal/README.md`](../modal/README.md)). Prefer absolute `--output_dir` via
+Mistral track YAML recipes for `halo launch`. Paths inside them are checkout-relative and
+resolve from the repo root (`/workspace` in a local Halo container and on Modal, which mounts
+`posttrain/` at `/workspace/posttrain`: [`modal/README.md`](../../../modal/README.md)). Prefer absolute `--output_dir` via
 `halo_app.py` (relative dirs land under `/workspace` in the image).
 
 Do not invent Halo keys. Start from Halo `examples/` field sets (comments kept where useful).
-Train sides map to [`../datasets/catalog.yaml`](../datasets/catalog.yaml):
+Train sides map to [`datasets/catalog.yaml`](../../../datasets/catalog.yaml):
 `path_smoke` / `sft_path_check` → `chat_ultrachat`; `distill_path_check` → `instruct_tulu3`.
 
 Ministral-3-**Base** has no shipped `chat_template`. Path-check YAMLs set
-`chat_template: /configs/templates/ministral3-ultrachat.jinja` and
+`chat_template: posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja` and
 `assistant_message_template: "[/INST]"` ([`templates/`](templates/)).
 
 | File | Method | Role |
@@ -22,7 +23,7 @@ Ministral-3-**Base** has no shipped `chat_template`. Path-check YAMLs set
 | [`templates/ministral3-ultrachat.jinja`](templates/ministral3-ultrachat.jinja) | — | Chat template for Base + UltraChat/Tulu messages. |
 | [`templates/sft_base.yaml`](templates/sft_base.yaml) | `sft` | Method skeleton for `compose_config.py` (no model/dataset). |
 | [`templates/distill_base.yaml`](templates/distill_base.yaml) | `teacher-distill` | Method skeleton for compose (no model/teacher/dataset). |
-| `generated/*.yaml` | varies | **Gitignored.** Written by [`../scripts/compose_config.py`](../scripts/compose_config.py) from catalog domain + [`../models.yaml`](../models.yaml). |
+| `generated/*.yaml` | varies | **Gitignored.** Written by [`scripts/compose_config.py`](../../../scripts/compose_config.py) from catalog domain + [`../models.yaml`](../models.yaml). |
 
 Switch domain / student / teacher:
 

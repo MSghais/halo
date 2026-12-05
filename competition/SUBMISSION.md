@@ -15,9 +15,9 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Domain post-training workshop under `mistral-ft/`: catalog-driven Halo SFT configs for
-Ministral 3, with paste-ready mixes for `general` and `math`, plus French regulated-document
-packs. Training runs through Halo (`halo launch` / `torchrun`), not a separate trainer.
+Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Mistral
+files under `posttrain/tracks/mistral/`): catalog-driven Halo SFT configs for Ministral 3, with
+paste-ready mixes for `general` and `math`, plus French regulated-document packs. Training runs through Halo (`halo launch` / `torchrun`), not a separate trainer.
 Measured results are not filled yet.
 
 ## Result

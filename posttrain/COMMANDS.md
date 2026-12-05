@@ -1,7 +1,10 @@
 # Halo competition — operator commands
 
-Run from the **repo root**. Halo training is `halo launch` inside White Circle’s image
-(via Modal). This workshop holds YAMLs, the dataset catalog, and local helpers only.
+Run workshop commands from **`posttrain/`** (the uv project; the scripts find their files from
+their own location, so `python posttrain/scripts/…` from the repo root works too). Halo training is
+`halo launch` inside White Circle’s image, on Modal or in a local Halo container, run from the
+**repo root**. Track files (models, YAMLs) live under `tracks/<track>/`; `--track` /
+`POSTTRAIN_TRACK` pick one when there is more than one.
 
 | Piece | Ready now? |
 | --- | --- |
@@ -91,7 +94,8 @@ uv run --group local python datasets/validate.py --config tracks/mistral/configs
 
 # optional whitehalo mount preview (no GPU)
 uv sync --group halo
-uv run --group halo whitehalo launch sft tracks/mistral/configs/path_smoke_gemma4_lora.yaml --dry-run
+(cd .. && uv run --project posttrain --group halo \
+  whitehalo launch sft posttrain/tracks/mistral/configs/path_smoke_gemma4_lora.yaml --dry-run)
 
 # 3) argv preview (no Halo install)
 python scripts/launch_halo.py \
@@ -199,8 +203,8 @@ uv run modal run small_train/modal_app.py::report --tag dec02-a
 
 ```bash
 cp -a datasets /path/to/hackathon-repo/datasets
-# optional: also copy configs that paste halo_dataset snippets
-cp -a configs /path/to/hackathon-repo/configs
+# optional: also copy a track's configs that paste halo_dataset snippets
+cp -a tracks/mistral/configs /path/to/hackathon-repo/configs
 ```
 
 ---

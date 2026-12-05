@@ -17,11 +17,11 @@ Run local `local_sft.py --template-only` (and optional `--load-4bit` on MiniCPM)
 `::launch` when iterating YAMLs — see [`../COMMANDS.md`](../COMMANDS.md) § Preflight ladder.
 
 ```text
-Laptop                         Modal (H100)                    Volume
-------                         ------------                    ------
-modal run …::launch ──────►  Halo ECR image
-                              halo launch <method> <yaml>
-                              /configs/*.yaml  ◄── mounted configs/
+Laptop                         Modal (track.yaml gpu)          Volume
+------                         ----------------------          ------
+modal run …::launch ──────►  Halo ECR image (track.yaml halo_image), cwd /workspace
+                              halo launch <method> posttrain/tracks/<track>/configs/<yaml>
+                              /workspace/posttrain/  ◄── mounted posttrain/
                               /runs/<id>/      ──────────────►  halo-competition-runs
                               HF cache         ──────────────►  hf-cache
 ```
@@ -33,7 +33,7 @@ modal run …::launch ──────►  Halo ECR image
 From any machine with the Modal CLI (usually the laptop):
 
 ```bash
-cd /path/to/ensemble_deeplearning
+cd /path/to/halo-private/posttrain
 
 pip install modal
 modal setup                          # browser auth
@@ -48,9 +48,10 @@ Check the secret exists:
 modal secret list
 ```
 
-**Image pin** (provisional until Track Rules — [`../tracks/mistral/TRACK.md`](../tracks/mistral/TRACK.md)):
-
-`public.ecr.aws/whitecircle/halo:hopper-1.3.0`
+**Image and GPU** come from the track's `track.yaml` (Mistral:
+[`../tracks/mistral/track.yaml`](../tracks/mistral/track.yaml), `halo:hopper-1.3.0` on `H100`;
+pins in [`../tracks/mistral/TRACK.md`](../tracks/mistral/TRACK.md)). Use a `blackwell-*` tag with a
+B200/B300 GPU. The track is `POSTTRAIN_TRACK`, else the only one under `tracks/`.
 
 Prefer Modal Image Builder ≥ `2025.06` (`MODAL_IMAGE_BUILDER_VERSION=2025.06`), or pin
 `typing_extensions>=4.14` and `aiohttp>=3.12` on a legacy builder (Halo `human-docs/modal.md`).
@@ -61,7 +62,7 @@ Volumes are created on first use: `hf-cache`, `halo-competition-runs`.
 
 ## 2. Entry points (`halo_app.py`)
 
-All commands from **repo root**. App path:
+All commands from **`posttrain/`** (or prefix `posttrain/` from the repo root). App path:
 
 `modal/halo_app.py`
 
@@ -70,14 +71,14 @@ All commands from **repo root**. App path:
 | `::list_methods` | no | `halo launch --list` inside the image |
 | `::parse_config` | no | `HaloArgumentParser` on the YAML (unknown keys / YAML 1.1 booleans) |
 | `::dry_run` | no | Print the exact `halo launch` argv (**does not** parse the training YAML) |
-| `::launch` | **H100** | Real post-training; writes `/runs/<run_id>/meta.json` + `run.log` |
+| `::launch` | **yes** (`track.yaml` `gpu`) | Real post-training; writes `/runs/<run_id>/meta.json` + `run.log` |
 
 Shared flags on `dry_run` / `launch`:
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--method` | `sft` | Halo method: `sft`, `teacher-distill`, … |
-| `--config` | `path_smoke_gemma4_lora.yaml` | Filename under `configs/` |
+| `--config` | `path_smoke_gemma4_lora.yaml` | Path under the track's `configs/` (`generated/<stem>.yaml` too), or checkout-relative |
 | `--nproc` | `1` | Processes; keep `1` until multi-GPU is verified on Modal |
 | `--overrides` | `""` | Extra Halo field overrides (space-separated) |
 
@@ -179,14 +180,14 @@ modal run modal/halo_app.py::launch \
 ### 5.4 Domain mix (multi-dataset) post-training
 
 1. Get the Halo `dataset:` list from the catalog.
-2. Put it in a config under `configs/` (copy an existing YAML, keep comments).
+2. Put it in a config under `tracks/<track>/configs/` (copy an existing YAML, keep comments).
 3. Dry-run, then launch.
 
 ```bash
 python datasets/list_catalog.py --show-halo-dataset general
 # → dataset list: UltraChat + Tulu-3
 
-# After you add e.g. configs/sft_general_mix.yaml with that dataset: list:
+# After you add e.g. tracks/mistral/configs/sft_general_mix.yaml with that dataset: list:
 modal run modal/halo_app.py::dry_run \
   --method sft --config sft_general_mix.yaml
 
@@ -223,9 +224,10 @@ modal run modal/halo_app.py::launch \
 | `sft_path_check.yaml` | `sft` | Ministral-3-3B-Base load + short SFT |
 | `distill_path_check.yaml` | `teacher-distill` | 3B←8B distill path check |
 
-Configs live in [`../tracks/mistral/configs/`](../tracks/mistral/configs/) and are
-mounted at `/configs` in the container. Add new YAMLs there; rebuild is automatic on the next
-`modal run` (local dir mount).
+Configs live in [`../tracks/mistral/configs/`](../tracks/mistral/configs/). The apps mount
+`posttrain/` at `/workspace/posttrain` and run `halo launch` from `/workspace`, so a config's
+checkout-relative paths resolve as in a local Halo container. Add new YAMLs there; the next
+`modal run` picks them up (local dir mount).
 
 ---
 
@@ -233,7 +235,7 @@ mounted at `/configs` in the container. Add new YAMLs there; rebuild is automati
 
 | Path in container | Volume / source |
 | --- | --- |
-| `/configs/<name>.yaml` | Local `configs/` |
+| `/workspace/posttrain/` | Local `posttrain/` (no `.venv`, `runs/`, `docs/`, `small_train/`) |
 | `/runs/<run_id>/meta.json` | `halo-competition-runs` |
 | `/runs/<run_id>/run.log` | `halo-competition-runs` |
 | `/runs/<run_id>/output/` | Checkpoint dir (`--output_dir`) |
@@ -280,12 +282,12 @@ model card are still done with `release_app.py`.
 
 | Shape | Status |
 | --- | --- |
-| 1× H100, LoRA / path check | Supported ([Halo #223](https://github.com/whitecircle/halo/issues/223)) |
+| 1× GPU (`track.yaml`), LoRA / path check | Supported ([Halo #223](https://github.com/whitecircle/halo/issues/223)) |
 | `nproc` > 1 | Untested here — keep `--nproc 1` |
 | Online GRPO / vLLM second container | Out of scope for this app |
 | Multi-student × multi-domain compose | Built — `compose_config.py` / [`../COMMANDS.md`](../COMMANDS.md) §4; Modal still one cell per `::launch` |
 
-Default GPU on `::launch` is `H100`.
+The GPU on `::launch` and `::evaluate` is the track's `gpu`.
 
 ---
 
@@ -294,8 +296,8 @@ Default GPU on `::launch` is `H100`.
 | Symptom | What to try |
 | --- | --- |
 | Secret / 401 on Hub download | `modal secret create huggingface HF_TOKEN=...` with a token that can read the model |
-| Config not found | File must live under `configs/`; pass basename only (`sft_path_check.yaml`) |
-| `tokenizer.chat_template is not set` | Ministral-3-**Base** has no shipped template. Path-check YAMLs set `chat_template: posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja` and `assistant_message_template: "[/INST]"`. Confirm the jinja is under `configs/templates/` (mounted at `/configs`). Do not point at Halo's `mistral4` jinja (adds `[MODEL_SETTINGS]`). |
+| Config not found | File must live under `tracks/<track>/configs/`; pass its path there (`sft_path_check.yaml`, `generated/<stem>.yaml`) |
+| `tokenizer.chat_template is not set` | Ministral-3-**Base** has no shipped template. Path-check YAMLs set `chat_template: posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja` and `assistant_message_template: "[/INST]"`. Confirm the jinja is under `tracks/mistral/configs/templates/`. Do not point at Halo's `mistral4` jinja (adds `[MODEL_SETTINGS]`). |
 | Banner then exit | Rare; if seen, set `.entrypoint([])` on the image in `halo_app.py` (Halo #223) |
 | OOM on distill path check | Expected risk on stock 3B←8B; record as path result — do not replace pruned-student estimates |
 | Want argv only | Prefer local `launch_halo.py --dry-run` or Modal `::dry_run` before `::launch` |
