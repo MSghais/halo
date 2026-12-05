@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -38,7 +39,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from posttrain.layout import HUB_DIR, POSTTRAIN_DIR, run_config_path  # noqa: E402
+from posttrain.layout import HUB_DIR, POSTTRAIN_DIR, load_track, run_config_path  # noqa: E402
 
 HALO_URL = "https://whitecircle.com/halo/competition"
 
@@ -152,6 +153,7 @@ def _task_to_bench(benchmarks: dict) -> dict[str, tuple[str, dict]]:
 def build(args: argparse.Namespace) -> str:
     run_dir = Path(args.run_dir)
     meta = json.loads((run_dir / "meta.json").read_text())
+    track = load_track(meta.get("track"))
     cfg_path = run_config_path(meta)
     cfg = yaml.safe_load(cfg_path.read_text()) if cfg_path.is_file() else {}
     if not cfg:
@@ -223,7 +225,7 @@ def build(args: argparse.Namespace) -> str:
             ))
 
     license_ = args.license or _base_license(base_model, args.offline) or "other"
-    tags = ["halo", "halo-competition", "mistral", method]
+    tags = ["halo", "halo-competition", track.track_id, track.name, method]
     if is_adapter:
         tags.append("lora")
     if teacher_model:
@@ -266,10 +268,16 @@ def build(args: argparse.Namespace) -> str:
         f"--domain {meta.get('domain')} --student {meta.get('student_id')}"
         + (f" --teacher {meta['teacher_id']}" if meta.get("teacher_id") else "")
     )
+    launch = (
+        f"POSTTRAIN_TRACK={track.name} modal run modal/halo_app.py::launch "
+        f"--method {method} --config {meta['config']}"
+        + (f" --max-steps {meta['max_steps']}" if meta.get("max_steps") else " --max-steps 0")
+        + (f" --overrides {shlex.quote(meta['overrides'])}" if meta.get("overrides") else "")
+        + (f" --variant {meta['variant']}" if meta.get("variant") else "")
+    )
     repro = "\n".join([
         compose,
-        f"modal run modal/halo_app.py::launch --method {method} --config {meta['config']}"
-        + (f" --max-steps {meta['max_steps']}" if meta.get("max_steps") else " --max-steps 0"),
+        launch,
         "modal run modal/release_app.py::evaluate --run-id <run_id>",
     ])
 
@@ -308,6 +316,8 @@ def build(args: argparse.Namespace) -> str:
         halo_url=HALO_URL,
         halo_image=meta.get("halo_image", "—"),
         run_id=meta.get("run_id", run_dir.name),
+        arm=meta.get("arm") or "—",
+        track_id=track.track_id,
         usage_snippet=usage,
         datasets=datasets,
         hparams=hparams,
