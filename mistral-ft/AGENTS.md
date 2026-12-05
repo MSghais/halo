@@ -28,10 +28,14 @@ Run from the repo root. Full card: [`COMMANDS.md`](COMMANDS.md). Modal detail: [
 python datasets/list_catalog.py --domains
 python datasets/list_catalog.py --show-halo-dataset general
 uv run --group local python datasets/validate.py --domain general --method sft -n 200
-uv run python scripts/compose_config.py compose --method sft --domain math --student ministral3-3b-base
-python scripts/launch_halo.py --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10 --dry-run
-modal run modal/halo_app.py::parse_config --method sft --config sft_path_check.yaml
-modal run modal/halo_app.py::launch --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
+python scripts/compose_config.py compose --method sft --domain general --student ministral3-8b-instruct
+python scripts/compose_config.py compose --method sft --domain math --student ministral3-8b-instruct
+python scripts/launch_halo.py --method sft --config sft_general_ministral3_8b_instruct.yaml --max-steps 10 --dry-run
+HALO_HF_PUSH=0 modal run modal/halo_app.py::parse_config --method sft --config sft_general_ministral3_8b_instruct.yaml
+# From Halo repo root (preferred GPU path):
+#   whitehalo shell --scratch <large-disk> -- \
+#     halo launch sft mistral-ft/configs/sft_general_ministral3_8b_instruct.yaml -n 1 -- \
+#       --max_steps=10 --report_to=none
 ```
 
 ## Rules

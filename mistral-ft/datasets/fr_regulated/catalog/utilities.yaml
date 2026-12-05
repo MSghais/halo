@@ -47,7 +47,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - /configs/data/fr_regulated/utilities_train.jsonl
+    - mistral-ft/configs/data/fr_regulated/utilities_train.jsonl
   eval: null
   notes: HydraVal fictional procedures. Only utilities source in the Halo mix.
 
@@ -132,5 +132,5 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - /configs/data/fr_regulated/utilities_train.jsonl
+    - mistral-ft/configs/data/fr_regulated/utilities_train.jsonl
     notes: Public French procedure text is thin. Grow this domain with French synthetic rows.

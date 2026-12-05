@@ -104,9 +104,9 @@ def parse_sections(text: str) -> list[dict[str, str]]:
         start = m.end()
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         body = text[start:end].strip()
-        # First non-empty paragraph as default support span.
+        # First non-empty paragraph as default support span. Keep original
+        # whitespace so support_span remains a literal substring of the excerpt.
         para = next((p.strip() for p in body.split("\n\n") if p.strip()), body)
-        para = re.sub(r"\s+", " ", para).strip()
         sections.append(
             {
                 "citation_id": m.group("cid").strip(),

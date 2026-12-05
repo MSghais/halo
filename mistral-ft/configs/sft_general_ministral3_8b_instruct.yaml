@@ -1,0 +1,44 @@
+# Track path: Ministral 3 8B Instruct SFT on the general domain mix.
+# Composed from catalog domain `general` + student `ministral3-8b-instruct`.
+# Not a measured claim — path / iteration recipe. report_to stays none.
+# Rebuild: python mistral-ft/scripts/compose_config.py compose \
+#   --method sft --domain general --student ministral3-8b-instruct
+# Launch (checkout, image):
+#   whitehalo shell --scratch <large-disk> -- \
+#     halo launch sft mistral-ft/configs/sft_general_ministral3_8b_instruct.yaml -n 1 -- \
+#       --max_steps=10 --report_to=none
+
+use_liger_kernel: false
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 2
+max_length: 2048
+packing: false
+test_size: 0.01
+conversation_field: messages
+eval_strategy: "no"
+save_total_limit: 1
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: none
+enable_efficiency_metrics: true
+dataloader_num_workers: 2
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+dataset:
+- HuggingFaceH4/ultrachat_200k@train_sft
+- allenai/tulu-3-sft-mixture
+output_dir: checkpoints/sft-general-ministral3-8b-instruct
+run_name: sft-general-ministral3-8b-instruct
+assistant_message_template: "[/INST]"

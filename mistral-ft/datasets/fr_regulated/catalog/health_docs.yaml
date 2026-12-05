@@ -49,7 +49,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - /configs/data/fr_regulated/health_docs_train.jsonl
+    - mistral-ft/configs/data/fr_regulated/health_docs_train.jsonl
   eval: null
   notes: Local terminology and indexing pack. Only health source in the Halo mix.
 
@@ -166,5 +166,5 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - /configs/data/fr_regulated/health_docs_train.jsonl
+    - mistral-ft/configs/data/fr_regulated/health_docs_train.jsonl
     notes: Hub rows stay out of Halo until parts are filtered and verify.py passes.
