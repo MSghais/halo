@@ -3,8 +3,8 @@
 
 Reads only local files, so it runs on the laptop (no GPU, no Modal):
 
-  runs/<run_id>/meta.json             written by modal/halo_app.py::launch
-  runs/<run_id>/eval/*/results.json   written by modal/release_app.py::evaluate
+  runs/<run_id>/meta.json             written by posttrain/modal/halo_app.py::launch
+  runs/<run_id>/eval/*/results.json   written by posttrain/modal/release_app.py::evaluate
   configs/<meta.config>               the Halo YAML the run used
   hub/benchmarks.yaml                 display names / dataset ids / headline metric
   hub/card_template.md.j2             the card body
@@ -36,9 +36,9 @@ import yaml
 from huggingface_hub import EvalResult, ModelCardData
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-_WS = Path(__file__).resolve().parent.parent
-_HUB = _WS / "hub"
-_CONFIGS = _WS / "configs"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from posttrain.layout import HUB_DIR, POSTTRAIN_DIR, run_config_path  # noqa: E402
 
 HALO_URL = "https://whitecircle.com/halo/competition"
 
@@ -77,11 +77,11 @@ HPARAM_KEYS = (
 def _git_commit() -> str:
     try:
         sha = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=_WS, check=True,
+            ["git", "rev-parse", "--short", "HEAD"], cwd=POSTTRAIN_DIR, check=True,
             capture_output=True, text=True,
         ).stdout.strip()
         dirty = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=_WS, check=True,
+            ["git", "status", "--porcelain"], cwd=POSTTRAIN_DIR, check=True,
             capture_output=True, text=True,
         ).stdout.strip()
         return sha + ("-dirty" if dirty else "")
@@ -152,7 +152,7 @@ def _task_to_bench(benchmarks: dict) -> dict[str, tuple[str, dict]]:
 def build(args: argparse.Namespace) -> str:
     run_dir = Path(args.run_dir)
     meta = json.loads((run_dir / "meta.json").read_text())
-    cfg_path = _CONFIGS / meta["config"]
+    cfg_path = run_config_path(meta)
     cfg = yaml.safe_load(cfg_path.read_text()) if cfg_path.is_file() else {}
     if not cfg:
         print(f"warn: config {cfg_path} not found; hyperparameters omitted", file=sys.stderr)
@@ -171,7 +171,7 @@ def build(args: argparse.Namespace) -> str:
         did, _, split = str(d).partition("@")
         datasets.append({"id": did, "split": split or None})
 
-    benchmarks = yaml.safe_load((_HUB / "benchmarks.yaml").read_text()).get("benchmarks", {})
+    benchmarks = yaml.safe_load((HUB_DIR / "benchmarks.yaml").read_text()).get("benchmarks", {})
     by_task = _task_to_bench(benchmarks)
 
     runs = _load_evals(sorted(run_dir.glob("eval/*/results.json")))
@@ -288,7 +288,7 @@ def build(args: argparse.Namespace) -> str:
     ) + (" (LoRA)" if is_adapter else " (full fine-tune)")
 
     env = Environment(
-        loader=FileSystemLoader(str(_HUB)), undefined=StrictUndefined,
+        loader=FileSystemLoader(str(HUB_DIR)), undefined=StrictUndefined,
         trim_blocks=False, keep_trailing_newline=True,
     )
     body = env.get_template("card_template.md.j2").render(

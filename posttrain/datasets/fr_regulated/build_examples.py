@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parent
 DOCS = ROOT / "documents"
 DATA = ROOT / "data"
 HUB_DATA = ROOT.parent.parent / "hub" / "tasks" / "fr_regulated" / "data"
-# Mounted on Modal with the configs/ tree (see modal/halo_app.py).
-CONFIGS_DATA = ROOT.parent.parent / "configs" / "data" / "fr_regulated"
+# Halo-ready JSONL the catalog names as posttrain/datasets/out/fr_regulated/*.jsonl.
+HALO_DATA = ROOT.parent / "out" / "fr_regulated"
 
 SECTION_RE = re.compile(
     r"^##\s+(?P<cid>[A-Z0-9.-]+(?:-§\d+)?)\s*[—–-]\s*(?P<title>.+)$",
@@ -465,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
     domains = args.domain or list(PERSONAS)
     summary: list[str] = []
     all_train_messages: list[dict[str, Any]] = []
-    CONFIGS_DATA.mkdir(parents=True, exist_ok=True)
+    HALO_DATA.mkdir(parents=True, exist_ok=True)
     HUB_DATA.mkdir(parents=True, exist_ok=True)
 
     for domain in domains:
@@ -481,14 +481,14 @@ def main(argv: list[str] | None = None) -> int:
         write_jsonl(hub_eval, eval_rows)
         # 3) Halo export: messages only (no metadata duplication)
         msgs = messages_only(train_rows)
-        write_jsonl(CONFIGS_DATA / f"{domain}_train.jsonl", msgs)
+        write_jsonl(HALO_DATA / f"{domain}_train.jsonl", msgs)
         all_train_messages.extend(msgs)
         summary.append(
             f"{domain}: train={len(train_rows)} -> {train_path}; "
             f"eval={len(eval_rows)} -> {eval_path}"
         )
 
-    mix_path = CONFIGS_DATA / "pilot_mix_train.jsonl"
+    mix_path = HALO_DATA / "pilot_mix_train.jsonl"
     write_jsonl(mix_path, all_train_messages)
     summary.append(f"halo mix (messages-only): {len(all_train_messages)} -> {mix_path}")
     print("\n".join(summary))

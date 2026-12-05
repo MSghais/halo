@@ -1,11 +1,11 @@
 # Track path: Ministral 3 8B Instruct SFT on the general domain mix.
 # Composed from catalog domain `general` + student `ministral3-8b-instruct`.
 # Not a measured claim — path / iteration recipe. report_to stays none.
-# Rebuild: python mistral-ft/scripts/compose_config.py compose \
+# Rebuild: python posttrain/scripts/compose_config.py compose \
 #   --method sft --domain general --student ministral3-8b-instruct
 # Launch (checkout, image):
 #   whitehalo shell --scratch <large-disk> -- \
-#     halo launch sft mistral-ft/configs/sft_general_ministral3_8b_instruct.yaml -n 1 -- \
+#     halo launch sft posttrain/tracks/mistral/configs/sft_general_ministral3_8b_instruct.yaml -n 1 -- \
 #       --max_steps=10 --report_to=none
 
 use_liger_kernel: false

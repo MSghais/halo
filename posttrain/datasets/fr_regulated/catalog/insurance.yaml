@@ -49,7 +49,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - mistral-ft/configs/data/fr_regulated/insurance_train.jsonl
+    - posttrain/datasets/out/fr_regulated/insurance_train.jsonl
   eval: null
   notes: Aurora Mutuelle fictional pack. This is the only insurance source in the Halo mix.
 
@@ -138,5 +138,5 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - mistral-ft/configs/data/fr_regulated/insurance_train.jsonl
+    - posttrain/datasets/out/fr_regulated/insurance_train.jsonl
     notes: Promote code-assurances only after messages conversion and verify.py.

@@ -1,12 +1,12 @@
 # Ministral-3 SFT path check (10 steps via CLI). Not a claim.
 # Prefer Ministral-3-*-Instruct for track work (Hub chat template). This Base path check
 # keeps a workshop jinja for UltraChat. Paths are checkout-relative from the Halo repo root;
-# Modal rewrites mistral-ft/configs/ → /configs/ (see modal/halo_app.py).
+# Modal rewrites posttrain/tracks/mistral/configs/ → /configs/ (see modal/halo_app.py).
 # Launch (checkout):
-#   whitehalo shell -- halo launch sft mistral-ft/configs/sft_path_check.yaml -n 1 -- \
+#   whitehalo shell -- halo launch sft posttrain/tracks/mistral/configs/sft_path_check.yaml -n 1 -- \
 #     --max_steps=10 --report_to=none
 # Launch (Modal):
-#   HALO_HF_PUSH=0 modal run mistral-ft/modal/halo_app.py::launch \
+#   HALO_HF_PUSH=0 modal run posttrain/modal/halo_app.py::launch \
 #     --method sft --config sft_path_check.yaml --max-steps 10
 
 # --- Model ---
@@ -17,7 +17,7 @@ use_liger_kernel: false
 dataset:
 - HuggingFaceH4/ultrachat_200k@train_sft
 conversation_field: messages
-chat_template: mistral-ft/configs/templates/ministral3-ultrachat.jinja
+chat_template: posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja
 assistant_message_template: "[/INST]"
 test_size: 0.01
 

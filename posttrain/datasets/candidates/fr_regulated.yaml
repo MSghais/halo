@@ -32,7 +32,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - /configs/data/fr_regulated/insurance_train.jsonl
+    - posttrain/datasets/out/fr_regulated/insurance_train.jsonl
   eval: null
   notes: >
     Seed from Aurora Mutuelle fictional pack + Code des assurances Hub seed for
@@ -74,7 +74,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - /configs/data/fr_regulated/banking_train.jsonl
+    - posttrain/datasets/out/fr_regulated/banking_train.jsonl
   eval: null
   notes: >
     Banque Rivage fictional pack. Expand with code-monetaire-financier (Apache-2.0).
@@ -115,7 +115,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - /configs/data/fr_regulated/health_docs_train.jsonl
+    - posttrain/datasets/out/fr_regulated/health_docs_train.jsonl
   eval: null
   notes: >
     Terminology/document indexing only. PARCOMED HAS/BDPM/EMEA for expansion;
@@ -156,7 +156,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - /configs/data/fr_regulated/admin_train.jsonl
+    - posttrain/datasets/out/fr_regulated/admin_train.jsonl
   eval: null
   notes: >
     Clairval fictional admin pack. Expand with filtered AgentPublic/legi slice.
@@ -197,7 +197,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - /configs/data/fr_regulated/utilities_train.jsonl
+    - posttrain/datasets/out/fr_regulated/utilities_train.jsonl
   eval: null
   notes: HydraVal NIS2/procedures pack. nis2-directive-fr for expansion.
 
@@ -290,7 +290,7 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - /configs/data/fr_regulated/insurance_train.jsonl
+    - posttrain/datasets/out/fr_regulated/insurance_train.jsonl
 
   banking:
     sector: banking
@@ -306,7 +306,7 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - /configs/data/fr_regulated/banking_train.jsonl
+    - posttrain/datasets/out/fr_regulated/banking_train.jsonl
 
   health_docs:
     sector: healthcare
@@ -322,7 +322,7 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - /configs/data/fr_regulated/health_docs_train.jsonl
+    - posttrain/datasets/out/fr_regulated/health_docs_train.jsonl
 
   admin:
     sector: public_admin
@@ -338,7 +338,7 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - /configs/data/fr_regulated/admin_train.jsonl
+    - posttrain/datasets/out/fr_regulated/admin_train.jsonl
 
   utilities:
     sector: utilities
@@ -354,7 +354,7 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - /configs/data/fr_regulated/utilities_train.jsonl
+    - posttrain/datasets/out/fr_regulated/utilities_train.jsonl
 
   fr_regulated:
     sector: europe
@@ -392,6 +392,6 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - /configs/data/fr_regulated/pilot_mix_train.jsonl
+    - posttrain/datasets/out/fr_regulated/pilot_mix_train.jsonl
     notes: >
       Pilot on Ministral-3-3B-Base. Scale to 8B then 14B without changing evals.

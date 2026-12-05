@@ -6,7 +6,7 @@ Exit codes (whitehalo convention): 0 = all PASS, 1 = any FAIL, 2 = usage error.
     
     uv sync --group local
     uv run --group local python datasets/validate.py --domain general --method sft -n 500
-    uv run --group local python datasets/validate.py --config configs/sft_path_check.yaml
+    uv run --group local python datasets/validate.py --config sft_path_check.yaml
     uv run --group local python datasets/validate.py --entry chat_ultrachat --method sft --fixtures-only
 
 Not Halo training. Does not prove Modal accepts a YAML — still run Modal ::parse_config.
@@ -29,6 +29,9 @@ except ImportError:  # pragma: no cover
 DATASETS_DIR = Path(__file__).resolve().parent
 if str(DATASETS_DIR) not in sys.path:
     sys.path.insert(0, str(DATASETS_DIR))
+sys.path.insert(0, str(DATASETS_DIR.parents[1]))
+
+from posttrain.layout import checkout_file, load_track  # noqa: E402
 
 from catalog_lib import (  # noqa: E402
     CATALOG_PATH,
@@ -38,8 +41,6 @@ from catalog_lib import (  # noqa: E402
 )
 
 FIXTURES_DIR = DATASETS_DIR / "fixtures"
-CONFIGS_DIR = DATASETS_DIR.parent / "configs"
-MODAL_CONFIGS_PREFIX = "/configs/"
 
 ALLOWED_ROLES = frozenset({"system", "user", "assistant"})
 
@@ -71,21 +72,15 @@ def load_yaml_config(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def resolve_config_path(raw: str) -> Path:
+def resolve_config_path(raw: str, track: str | None) -> Path:
+    """A path that exists as given, else one under the track's configs/ (or checkout-relative)."""
     p = Path(raw)
     if p.is_file():
         return p.resolve()
-    # Allow nested generated/foo.yaml under configs/
-    candidate = CONFIGS_DIR / p
-    if candidate.is_file():
-        return candidate.resolve()
-    name = p.name
-    if not name.endswith((".yaml", ".yml")):
-        name += ".yaml"
-    candidate = CONFIGS_DIR / name
-    if candidate.is_file():
-        return candidate.resolve()
-    raise FileNotFoundError(f"config not found: {raw}")
+    try:
+        return load_track(track).config_path(raw)
+    except FileNotFoundError as e:
+        raise FileNotFoundError(f"config not found: {raw}") from e
 
 
 def as_list(val: object) -> list:
@@ -117,11 +112,7 @@ def resolve_chat_template_path(raw: str | None) -> Path | None:
     s = raw.strip()
     if not s.endswith((".jinja", ".jinja2", ".j2")):
         return None
-    if s.startswith(MODAL_CONFIGS_PREFIX):
-        local = CONFIGS_DIR / s[len(MODAL_CONFIGS_PREFIX) :]
-    else:
-        p = Path(s)
-        local = p if p.is_absolute() else CONFIGS_DIR / p
+    local = checkout_file(s)
     if not local.is_file():
         raise FileNotFoundError(f"chat_template not found: {raw} (resolved {local})")
     return local
@@ -634,7 +625,8 @@ def entry_ids_for_refs(catalog: dict, refs: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="Halo YAML under mistral-post-training/configs/ (or path)")
+    p.add_argument("--track", default=None, help="track under posttrain/tracks/")
+    p.add_argument("--config", help="Halo YAML under the track's configs/ (or a path)")
     p.add_argument("--domain", help="catalog domain id")
     p.add_argument("--entry", help="catalog entry id")
     p.add_argument("--method", default="sft", help="sft | teacher-distill | dpo | smpo")
@@ -655,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     domain = args.domain
 
     if args.config:
-        cfg_path = resolve_config_path(args.config)
+        cfg_path = resolve_config_path(args.config, args.track)
         cfg = load_yaml_config(cfg_path)
         dataset_refs = [str(x) for x in as_list(cfg.get("dataset"))]
         entry_ids = entry_ids_for_refs(catalog, dataset_refs)

@@ -1,8 +1,8 @@
 # Teacher-distill PATH CHECK — stock 3B-Base student <- 8B-Base teacher.
 # PATH RESULT ONLY. Not a claim.
-# Checkout-relative paths; Modal rewrites mistral-ft/configs/ → /configs/.
+# Checkout-relative paths; Modal rewrites posttrain/tracks/mistral/configs/ → /configs/.
 # Launch (Modal):
-#   HALO_HF_PUSH=0 modal run mistral-ft/modal/halo_app.py::launch \
+#   HALO_HF_PUSH=0 modal run posttrain/modal/halo_app.py::launch \
 #     --method teacher-distill --config distill_path_check.yaml --max-steps 20
 
 # --- Models (same tokenizer family; Base repos share tekken.json) ---
@@ -18,7 +18,7 @@ use_chunked_distillation_loss: true
 # --- Dataset ---
 dataset: allenai/tulu-3-sft-mixture
 conversation_field: messages
-chat_template: mistral-ft/configs/templates/ministral3-ultrachat.jinja
+chat_template: posttrain/tracks/mistral/configs/templates/ministral3-ultrachat.jinja
 assistant_message_template: "[/INST]"
 test_size: 0.02
 

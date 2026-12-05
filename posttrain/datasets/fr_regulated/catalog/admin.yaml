@@ -46,7 +46,7 @@ entries:
     conversation_field: messages
     train_policy: ok
     halo_dataset:
-    - mistral-ft/configs/data/fr_regulated/admin_train.jsonl
+    - posttrain/datasets/out/fr_regulated/admin_train.jsonl
   eval: null
   notes: Clairval fictional admin pack. Only admin source in the Halo mix.
 
@@ -161,5 +161,5 @@ domains:
       role: guard
     halo_ready: true
     halo_dataset:
-    - mistral-ft/configs/data/fr_regulated/admin_train.jsonl
+    - posttrain/datasets/out/fr_regulated/admin_train.jsonl
     notes: Neither Hub set is in the Halo mix.

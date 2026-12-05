@@ -50,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.launch import RUNS_REMOTE, build_halo_argv  # noqa: E402
 from posttrain.layout import (  # noqa: E402
+    CONTAINER_MOUNT_IGNORE,
     CONTAINER_REPO_ROOT,
     POSTTRAIN_DIR,
     REPO_ROOT,
@@ -64,17 +65,6 @@ TRACK = load_track()
 APP_NAME = "halo-competition"
 HF_CACHE_PATH = "/root/.cache/huggingface"
 RUNS_PATH = RUNS_REMOTE
-# Never shipped to the container: local envs, run logs, notes, caches.
-MOUNT_IGNORE = [
-    ".venv",
-    "runs",
-    "docs",
-    "resources",
-    ".cursor",
-    "small_train",
-    "**/__pycache__",
-    "*.pyc",
-]
 
 hf_cache_vol = modal.Volume.from_name("hf-cache", create_if_missing=True)
 runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=True)
@@ -98,7 +88,7 @@ image = (
     .add_local_dir(
         str(POSTTRAIN_DIR),
         remote_path=f"{CONTAINER_REPO_ROOT}/posttrain",
-        ignore=MOUNT_IGNORE,
+        ignore=CONTAINER_MOUNT_IGNORE,
     )
 )
 

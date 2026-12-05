@@ -1,6 +1,6 @@
 # Track path: Ministral 3 8B Instruct SFT on fr_regulated pilot mix.
-# Rebuild JSONL: python mistral-ft/datasets/fr_regulated/build_examples.py
-# Compose: python mistral-ft/scripts/compose_config.py compose \
+# Rebuild JSONL: python posttrain/datasets/fr_regulated/build_examples.py
+# Compose: python posttrain/scripts/compose_config.py compose \
 #   --method sft --domain fr_regulated --student ministral3-8b-instruct
 # JSONL is gitignored; rebuild before launch. Not a measured claim.
 
@@ -33,7 +33,7 @@ enable_efficiency_metrics: true
 dataloader_num_workers: 2
 model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
 dataset:
-- mistral-ft/configs/data/fr_regulated/pilot_mix_train.jsonl
+- posttrain/datasets/out/fr_regulated/pilot_mix_train.jsonl
 output_dir: checkpoints/sft-fr-regulated-ministral3-8b-instruct
 run_name: sft-fr-regulated-ministral3-8b-instruct
 assistant_message_template: "[/INST]"

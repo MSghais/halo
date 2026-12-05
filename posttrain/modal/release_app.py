@@ -5,17 +5,20 @@ Halo image (same torch / transformers that trained the checkpoint) plus lm-eval,
 the same volumes: checkpoints under /runs/<run_id>/output, eval JSON written to
 /runs/<run_id>/eval/<label>/.
 
-  # eval a finished run on its catalog benchmarks (from meta.json)
-  modal run modal/release_app.py::evaluate --run-id <run_id>
-  # eval a baseline Hub model on the same tasks, same settings
-  modal run modal/release_app.py::evaluate --model mistralai/Ministral-3-3B-Base-2512 \
-      --tasks gsm8k --label base
-  # build the card locally (scripts/build_model_card.py), then:
-  modal run modal/release_app.py::publish --run-id <run_id> --repo-id <user>/<name> \
-      --card runs/<run_id>/README.md            # prints the plan only
-  modal run modal/release_app.py::publish ... --yes   # uploads (private by default)
+From repo root; the track ($POSTTRAIN_TRACK, else the only one) picks image and GPU:
 
-Eval numbers are not a claim until POSTTRAINING.md's freeze table is filled.
+  # eval a finished run on its catalog benchmarks (from meta.json)
+  modal run posttrain/modal/release_app.py::evaluate --run-id <run_id>
+  # eval a baseline Hub model on the same tasks, same settings
+  modal run posttrain/modal/release_app.py::evaluate --model mistralai/Ministral-3-3B-Base-2512 \
+      --tasks gsm8k --label base
+  # build the card locally (posttrain/scripts/build_model_card.py), then:
+  modal run posttrain/modal/release_app.py::publish --run-id <run_id> --repo-id <user>/<name> \
+      --card posttrain/runs/<run_id>/README.md            # prints the plan only
+  modal run posttrain/modal/release_app.py::publish ... --yes   # uploads (private by default)
+
+posttrain/ is mounted at /workspace/posttrain as in halo_app.py. Eval numbers are not a
+claim until the track's POSTTRAINING.md freeze table is filled.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -31,22 +35,32 @@ from pathlib import Path
 
 import modal
 
-# Keep in step with halo_app.HALO_IMAGE (provisional pin, resources/TRACK.md).
-HALO_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+# Locally the repo root; in the container (this file at /root) "/", harmless: there
+# posttrain/ is importable from the image's PYTHONPATH=/workspace.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from posttrain.launch import RUNS_REMOTE  # noqa: E402
+from posttrain.layout import (  # noqa: E402
+    CONTAINER_MOUNT_IGNORE,
+    CONTAINER_REPO_ROOT,
+    HUB_DIR,
+    POSTTRAIN_DIR,
+    TRACK_ENV,
+    load_track,
+    run_config_path,
+)
+
+TRACK = load_track()
+
 APP_NAME = "halo-competition-release"
 HF_CACHE_PATH = "/root/.cache/huggingface"
-RUNS_PATH = "/runs"
-HUB_REMOTE = "/hub"
-
-_WORKSHOP_DIR = Path(__file__).resolve().parent.parent
-_HUB_LOCAL = _WORKSHOP_DIR / "hub"
-_CONFIGS_LOCAL = _WORKSHOP_DIR / "configs"
+RUNS_PATH = RUNS_REMOTE
 
 hf_cache_vol = modal.Volume.from_name("hf-cache", create_if_missing=True)
 runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=True)
 
 image = (
-    modal.Image.from_registry(HALO_IMAGE)
+    modal.Image.from_registry(TRACK.halo_image)
     # lm-eval extras: ifeval (langdetect, immutabledict). Do not let pip move torch.
     .pip_install("lm-eval[ifeval]>=0.4.9,<0.5", "pyyaml>=6")
     .env(
@@ -54,10 +68,14 @@ image = (
             "HF_HOME": HF_CACHE_PATH,
             "HUGGINGFACE_HUB_CACHE": f"{HF_CACHE_PATH}/hub",
             "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
+            TRACK_ENV: TRACK.name,
         }
     )
-    .add_local_dir(str(_HUB_LOCAL), remote_path=HUB_REMOTE)
-    .add_local_dir(str(_CONFIGS_LOCAL), remote_path="/configs")
+    .add_local_dir(
+        str(POSTTRAIN_DIR),
+        remote_path=f"{CONTAINER_REPO_ROOT}/posttrain",
+        ignore=CONTAINER_MOUNT_IGNORE,
+    )
 )
 
 app = modal.App(APP_NAME, image=image)
@@ -73,7 +91,7 @@ _SKIP_UPLOAD = ("optimizer.pt", "scheduler.pt", "rng_state", ".env", "run.log")
 def _load_benchmarks() -> dict:
     import yaml
 
-    data = yaml.safe_load((Path(HUB_REMOTE) / "benchmarks.yaml").read_text())
+    data = yaml.safe_load((HUB_DIR / "benchmarks.yaml").read_text())
     return data.get("benchmarks") or {}
 
 
@@ -188,7 +206,7 @@ def _summarize(res: dict) -> dict:
 
 
 @app.function(
-    gpu="H100",
+    gpu=TRACK.gpu,
     timeout=4 * 60 * 60,
     volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
     secrets=[_hf_secret],
@@ -241,7 +259,7 @@ def remote_evaluate(
     # Custom task YAMLs (hub/tasks/**) beside lm-eval's built-ins.
     from lm_eval.tasks import TaskManager
 
-    task_manager = TaskManager(include_path=str(Path(HUB_REMOTE) / "tasks"))
+    task_manager = TaskManager(include_path=str(HUB_DIR / "tasks"))
 
     started = datetime.now(timezone.utc)
     t0 = time.time()
@@ -280,7 +298,7 @@ def remote_evaluate(
         "model": margs,
         "harness": "lm-eval",
         "lm_eval_version": getattr(lm_eval, "__version__", None),
-        "halo_image": HALO_IMAGE,
+        "halo_image": TRACK.halo_image,
         "tasks_requested": task_list,
         "limit": limit or None,
         "apply_chat_template": apply_chat_template,
@@ -333,7 +351,7 @@ def remote_publish(
         prov = stage / "halo"
         prov.mkdir()
         (prov / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-        cfg = Path("/configs") / meta["config"]
+        cfg = run_config_path(meta)
         if cfg.is_file():
             shutil.copy2(cfg, prov / "config.yaml")
         for res in (run_dir / "eval").glob("*/results.json"):
@@ -367,7 +385,7 @@ def evaluate(
     base_model: str = "",
     seed: int = 1234,
 ) -> None:
-    """lm-eval on one H100. --limit > 0 is a smoke: the card never puts it in model-index."""
+    """lm-eval on one GPU of the track's type. --limit > 0 is a smoke: the card never puts it in model-index."""
     summary = remote_evaluate.remote(
         run_id=run_id,
         model=model,

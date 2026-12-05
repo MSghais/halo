@@ -19,6 +19,17 @@ TRACKS_DIR = POSTTRAIN_DIR / "tracks"
 DATASETS_DIR = POSTTRAIN_DIR / "datasets"
 HUB_DIR = POSTTRAIN_DIR / "hub"
 CONTAINER_REPO_ROOT = "/workspace"
+# What the Modal apps leave out of the posttrain/ mount: local envs, run logs, notes, caches.
+CONTAINER_MOUNT_IGNORE = (
+    ".venv",
+    "runs",
+    "docs",
+    "resources",
+    ".cursor",
+    "small_train",
+    "**/__pycache__",
+    "*.pyc",
+)
 TRACK_ENV = "POSTTRAIN_TRACK"
 
 

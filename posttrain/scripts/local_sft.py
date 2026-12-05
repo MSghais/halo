@@ -5,14 +5,14 @@ NOT Halo. A stand-in that reads the same Halo YAML (model_name_or_path, dataset,
 conversation_field, assistant_message_template, chat_template, lora_*, ...) so the
 model, chat template, loss masking, dataset train/test slices, and LoRA targets can
 be checked before spending Modal credits. Does not prove Halo accepts the YAML.
-No imports from the parent repo.
+No imports from Halo; reads track configs through posttrain/layout.py.
 
     
     uv sync --group local
     # CPU: template + tiny train/test dataset check
     uv run --group local python scripts/local_sft.py \
         --config sft_path_check_minicpm.yaml --template-only
-    # Ministral Base jinja (path rewrite /configs → local configs/)
+    # Ministral Base jinja (checkout-relative chat_template path)
     uv run --group local python scripts/local_sft.py \
         --config sft_path_check.yaml --template-only
     # Small GPU: 4-bit LoRA smoke (needs local-gpu group).
@@ -35,41 +35,32 @@ from pathlib import Path
 
 import yaml
 
-REPO_DIR = Path(__file__).resolve().parent.parent
-CONFIGS_DIR = REPO_DIR / "configs"  # workshop/configs
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from posttrain.layout import POSTTRAIN_DIR, checkout_file, load_track  # noqa: E402
+
 # Local SQLite for this smoke. Not the Modal project (halo-competition-modal).
-TRACKIO_LOCAL_DIR = REPO_DIR / "runs" / "trackio"
+TRACKIO_LOCAL_DIR = POSTTRAIN_DIR / "runs" / "trackio"
 TRACKIO_PROJECT = "halo-competition-local"
 END_MARKER_DEFAULT = "<|im_end|>"
-MODAL_CONFIGS_PREFIX = "/configs/"
 
 
-def load_cfg(config: str) -> tuple[dict, Path]:
-    """Load a YAML under configs/. Accepts flat names and generated/foo.yaml."""
-    raw = Path(config)
-    if raw.suffix not in {".yaml", ".yml"}:
-        raw = raw.with_suffix(".yaml")
-    if raw.is_absolute() and raw.is_file():
-        path = raw
-    else:
-        nested = CONFIGS_DIR / raw
-        path = nested if nested.is_file() else CONFIGS_DIR / raw.name
-    if not path.is_file():
-        sys.exit(f"missing config: {CONFIGS_DIR / raw}")
+def load_cfg(config: str, track: str | None) -> tuple[dict, Path]:
+    """Load a track YAML: flat names, generated/foo.yaml, or a checkout-relative path."""
+    try:
+        path = load_track(track).config_path(config)
+    except (FileNotFoundError, ValueError) as e:
+        sys.exit(str(e))
     return yaml.safe_load(path.read_text()), path
 
 
 def resolve_chat_template_path(raw: str | None) -> Path | None:
-    """Map Modal `/configs/...` (or relative) chat_template paths onto this configs tree."""
+    """Map a checkout-relative (or absolute) .jinja chat_template onto the local checkout."""
     if not raw:
         return None
     s = raw.strip()
     if s.endswith((".jinja", ".jinja2", ".j2")):
-        if s.startswith(MODAL_CONFIGS_PREFIX):
-            local = CONFIGS_DIR / s[len(MODAL_CONFIGS_PREFIX) :]
-        else:
-            p = Path(s)
-            local = p if p.is_absolute() else CONFIGS_DIR / p
+        local = checkout_file(s)
         if not local.is_file():
             sys.exit(f"chat_template file not found: {raw} (resolved {local})")
         return local
@@ -248,6 +239,7 @@ def check_split(tok, examples: list, name: str, marker: str, end_marker: str) ->
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--track", default=None, help="track under posttrain/tracks/")
     ap.add_argument("--config", default="sft_path_check_minicpm.yaml")
     ap.add_argument("--steps", type=int, default=10)
     ap.add_argument("--max-length", type=int, default=384)
@@ -269,7 +261,7 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    cfg, cfg_path = load_cfg(args.config)
+    cfg, cfg_path = load_cfg(args.config, args.track)
     marker = cfg.get("assistant_message_template")
     if not marker:
         sys.exit("config has no assistant_message_template; masking would be undefined")

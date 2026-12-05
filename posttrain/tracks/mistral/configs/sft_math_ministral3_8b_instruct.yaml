@@ -1,11 +1,11 @@
 # Track path: Ministral 3 8B Instruct SFT on the math domain (OpenR1 only).
 # Paste-ready from catalog; MetaMath / Hendrycks need convert.py before include_in_halo.
 # Not a measured claim. Rebuild:
-#   python mistral-ft/scripts/compose_config.py compose \
+#   python posttrain/scripts/compose_config.py compose \
 #     --method sft --domain math --student ministral3-8b-instruct
 # Launch:
 #   whitehalo shell --scratch <large-disk> -- \
-#     halo launch sft mistral-ft/configs/sft_math_ministral3_8b_instruct.yaml -n 1 -- \
+#     halo launch sft posttrain/tracks/mistral/configs/sft_math_ministral3_8b_instruct.yaml -n 1 -- \
 #       --max_steps=10 --report_to=none
 
 use_liger_kernel: false

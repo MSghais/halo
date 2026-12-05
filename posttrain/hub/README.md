@@ -49,7 +49,7 @@ The repo gets: checkpoint files (no optimizer / RNG / `run.log`), `README.md`,
 ## Custom eval tasks (`tasks/`)
 
 lm-eval has no task for some catalog benchmarks, so their YAMLs live in `tasks/<domain>/`.
-`::evaluate` loads them with `TaskManager(include_path=/hub/tasks)`, so they run like
+`::evaluate` loads them with `TaskManager(include_path=/workspace/posttrain/hub/tasks)`, so they run like
 built-ins: `--tasks cti_mcq,cti_rcm`.
 
 | Task | Dataset | n | Type |
