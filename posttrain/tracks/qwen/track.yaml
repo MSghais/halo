@@ -1,0 +1,7 @@
+# Track settings read by posttrain/layout.py (scripts, Modal apps).
+# track_id is the manifest's `track` (competition/submission.yaml): Qwen has no partner track, so ft-hf.
+track_id: ft-hf
+# Halo image for Modal: hopper-* for H100/H200, blackwell-* for B200/B300.
+halo_image: public.ecr.aws/whitecircle/halo:hopper-1.3.0
+# Modal GPU type for training and eval.
+gpu: H100

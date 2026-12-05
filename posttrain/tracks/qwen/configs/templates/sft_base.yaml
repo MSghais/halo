@@ -1,0 +1,47 @@
+# SFT method skeleton for compose_config.py — no model / dataset (filled at compose time).
+# Field set follows Halo examples/sft/qwen3/qwen3-4b-ultrachat-lora.yaml, with the Mistral track's
+# batch, length and packing so the tracks compare on one data shape.
+
+# --- Model knobs ---
+use_liger_kernel: false
+
+# --- LoRA (text decoder only) ---
+# `.layers.N.` matches the text tower of a Qwen3.5 composite (model.language_model.layers) and a plain
+# Qwen3 (model.layers); the vision tower's blocks never match. Qwen3.5 linear-attention layers take
+# in_proj_qkv / in_proj_z / out_proj; the per-head in_proj_a / in_proj_b stay frozen.
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: '.*\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|linear_attn\.(in_proj_qkv|in_proj_z|out_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 2
+
+# --- Sequence Length & Packing ---
+max_length: 2048
+packing: false
+test_size: 0.01
+conversation_field: messages
+
+# --- Output ---
+eval_strategy: "no"
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 2

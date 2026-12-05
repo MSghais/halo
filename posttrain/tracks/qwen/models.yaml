@@ -1,0 +1,33 @@
+# Student / teacher registry for compose_config.py (Qwen, HuggingFace track ft-hf).
+# Distill requires matching tokenizer_family (Halo refuses mismatched tokenizers).
+# Qwen3.5 checkpoints are Qwen3_5ForConditionalGeneration composites (vision tower + text tower);
+# text rows never reach the tower. Hub chat templates are used (chat_template: null).
+version: 1
+
+students:
+  # Primary track student: dense hybrid (GatedDeltaNet + full attention), vocab 248,320, untied.
+  qwen3.5-9b:
+    model_name_or_path: Qwen/Qwen3.5-9B
+    tokenizer_family: qwen3.5
+    role: track
+    chat_template: null
+    assistant_message_template: "<|im_start|>assistant\n"
+  # Distill student for qwen3.5-9b; tied embeddings.
+  qwen3.5-4b:
+    model_name_or_path: Qwen/Qwen3.5-4B
+    tokenizer_family: qwen3.5
+    role: track
+    chat_template: null
+    assistant_message_template: "<|im_start|>assistant\n"
+  # Plain-text fallback (Qwen3ForCausalLM, non-thinking); Halo's examples/sft/qwen3 recipes use it.
+  qwen3-4b-instruct-2507:
+    model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+    tokenizer_family: qwen3
+    role: track
+    chat_template: null
+    assistant_message_template: "<|im_start|>assistant\n"
+
+teachers:
+  qwen3.5-9b:
+    model_name_or_path: Qwen/Qwen3.5-9B
+    tokenizer_family: qwen3.5
