@@ -14,40 +14,41 @@ the evaluated checkpoint from parent-model proxies for quantized files.
 
 ## Status
 
-**Scaffold + Modal launcher.** Own `pyproject.toml` + `uv.lock`. Halo is an **external** CLI
-(ECR image via Modal, or a local checkout). Submissions close December 10.
+Workshop inside the Halo Competition checkout (`ft-mistral`). Own `pyproject.toml` +
+`uv.lock` for helpers only — Halo training uses the Halo image / this checkout’s `halo/`.
 
 | Gate | State |
 | --- | --- |
-| Track Rules in [`resources/TRACK.md`](resources/TRACK.md) | stub — provisional `hopper-1.3.0` |
-| CPU data preflight (`validate` / `convert` / fixtures) | present — [`datasets/README.md`](datasets/README.md) |
-| Modal launcher [`modal/halo_app.py`](modal/halo_app.py) | present — `::parse_config` CPU + `::launch` H100; no GPU run recorded yet |
-| Hub release path [`modal/release_app.py`](modal/release_app.py) | present — evaluate / publish |
-| Task / sizing frozen in [`POSTTRAINING.md`](POSTTRAINING.md) | blanks — owner fills SE worksheet |
-| Path check / prune / recipe smoke / baseline file size | not started — needs credits + TRACK pins |
+| Manifest track | `ft-mistral` — [`../competition/submission.yaml`](../competition/submission.yaml) |
+| Pins | [`resources/TRACK.md`](resources/TRACK.md) — primary student 8B Instruct BF16 |
+| CPU data preflight | [`datasets/README.md`](datasets/README.md) — `general` + `math` fixtures PASS |
+| Committed recipes | `configs/sft_general_ministral3_8b_instruct.yaml`, `configs/sft_math_ministral3_8b_instruct.yaml` |
+| Modal launcher | [`modal/halo_app.py`](modal/halo_app.py) — rewrites `mistral-ft/configs/` → `/configs/`; `HALO_HF_PUSH` defaults off |
+| Task / sizing freeze | [`POSTTRAINING.md`](POSTTRAINING.md) — still blanks |
+| Measured before/after | not started |
 
-Agent map (pipeline, where things live, invariants): [`AGENTS.md`](AGENTS.md).
+Agent map: [`AGENTS.md`](AGENTS.md).
 
 ## Why here
 
-Orthogonal competition surface. A result here is **not** H0 / JEPA evidence. Do not import
-hypothesis code into this tree. Separable files are Apache-2.0 (competition terms §6.2). Do not
-vendor Halo; do not route runs through `slm-tune` or the `tune` dependency group.
+This folder is the domain workshop for the Mistral post-training track. Separable files are
+Apache-2.0 (competition terms §6.2). Do not vendor a second Halo copy; launch with
+`halo launch` / `whitehalo` from the repo root, or Modal’s stock image + mounted `configs/`.
 
 ## Layout
 
 ```text
-halo-competition/
-├── AGENTS.md / CLAUDE.md   # agent map (symlink)
+mistral-ft/                 # lives inside halo-private (Halo competition fork)
+├── AGENTS.md / CLAUDE.md
 ├── README.md  COMMANDS.md  POSTTRAINING.md
-├── models.yaml             # student / teacher registry
-├── resources/              # COMPETITION, TERMS, TRACK, surveys
+├── models.yaml             # student / teacher registry (8B Instruct first)
+├── resources/              # TRACK pins, surveys
 ├── datasets/               # catalog.yaml, candidates/, validate/convert, fixtures
-├── configs/                # Halo YAMLs + templates/ + generated/
-├── scripts/                # compose_config, launch_halo, local_sft, build_model_card
+├── configs/                # Halo YAMLs + templates/ + generated/ (gitignored)
+├── scripts/                # compose_config, launch_halo, …
 ├── modal/                  # halo_app.py (train), release_app.py (eval/publish)
 ├── hub/                    # benchmarks.yaml, card template, tasks/<domain>/
-├── small_train/            # small-model dataset tests on Modal (not Halo)
+├── small_train/            # small-model tests (not the Halo submission)
 ├── docs/                   # dated notes
 └── runs/                   # gitignored logs — not a claim
 ```
