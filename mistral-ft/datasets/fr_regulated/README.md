@@ -22,7 +22,7 @@ Eval rows come from **held-out documents** only. Teacher expansion can grow trai
 | `documents/<domain>/{train,holdout}/` | Source manuals (edit these) |
 | `data/<domain>/{train,eval}.jsonl` | Generated slim JSONL (**gitignored**) |
 | `templates/questions.yaml` | Teacher / builder prompts |
-| `../../configs/data/fr_regulated/` | Generated Halo exports (**gitignored**) |
+| `../../configs/data/fr_regulated/` | Generated Halo exports (**gitignored**); catalog paths are `mistral-ft/configs/data/fr_regulated/*.jsonl` |
 | `../../hub/tasks/fr_regulated/` | lm-eval tasks + generated eval JSONL (**gitignored**) |
 
 Generated JSONL is not committed. Always run the builder before train/eval.
@@ -70,7 +70,7 @@ python datasets/fr_regulated/verify.py \
 
 python datasets/list_catalog.py --show-domain fr_regulated
 python scripts/compose_config.py compose \
-  --method sft --domain fr_regulated --student ministral3-3b-base
+  --method sft --domain fr_regulated --student ministral3-8b-instruct
 ```
 
 ## Exclusions

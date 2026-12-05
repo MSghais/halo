@@ -1061,7 +1061,7 @@ entries:
       conversation_field: messages
       train_policy: ok
       halo_dataset:
-        - /configs/data/fr_regulated/insurance_train.jsonl
+        - mistral-ft/configs/data/fr_regulated/insurance_train.jsonl
     eval: null
     notes: >
       Aurora Mutuelle fictional pack. Expand later with louisbrulenaudet/code-assurances
@@ -1104,7 +1104,7 @@ entries:
       conversation_field: messages
       train_policy: ok
       halo_dataset:
-        - /configs/data/fr_regulated/banking_train.jsonl
+        - mistral-ft/configs/data/fr_regulated/banking_train.jsonl
     eval: null
     notes: Banque Rivage pack (KYC/AML/DORA). NIS2 stays in utilities.
 
@@ -1145,7 +1145,7 @@ entries:
       conversation_field: messages
       train_policy: ok
       halo_dataset:
-        - /configs/data/fr_regulated/health_docs_train.jsonl
+        - mistral-ft/configs/data/fr_regulated/health_docs_train.jsonl
     eval: null
     notes: Documents/terminology only. No diagnosis or prescription labels.
 
@@ -1186,7 +1186,7 @@ entries:
       conversation_field: messages
       train_policy: ok
       halo_dataset:
-        - /configs/data/fr_regulated/admin_train.jsonl
+        - mistral-ft/configs/data/fr_regulated/admin_train.jsonl
     eval: null
     notes: Clairval admin pack. Expand with filtered AgentPublic/legi.
 
@@ -1227,7 +1227,7 @@ entries:
       conversation_field: messages
       train_policy: ok
       halo_dataset:
-        - /configs/data/fr_regulated/utilities_train.jsonl
+        - mistral-ft/configs/data/fr_regulated/utilities_train.jsonl
     eval: null
     notes: HydraVal NIS2/procedures pack.
 
@@ -1535,7 +1535,7 @@ domains:
         role: guard
     halo_ready: true
     halo_dataset:
-      - /configs/data/fr_regulated/insurance_train.jsonl
+      - mistral-ft/configs/data/fr_regulated/insurance_train.jsonl
     notes: Seed volume; scale via teacher + code-assurances after verify.py.
 
   banking:
@@ -1553,7 +1553,7 @@ domains:
         role: guard
     halo_ready: true
     halo_dataset:
-      - /configs/data/fr_regulated/banking_train.jsonl
+      - mistral-ft/configs/data/fr_regulated/banking_train.jsonl
 
   health_docs:
     sector: healthcare
@@ -1570,7 +1570,7 @@ domains:
         role: guard
     halo_ready: true
     halo_dataset:
-      - /configs/data/fr_regulated/health_docs_train.jsonl
+      - mistral-ft/configs/data/fr_regulated/health_docs_train.jsonl
 
   admin:
     sector: public_admin
@@ -1587,7 +1587,7 @@ domains:
         role: guard
     halo_ready: true
     halo_dataset:
-      - /configs/data/fr_regulated/admin_train.jsonl
+      - mistral-ft/configs/data/fr_regulated/admin_train.jsonl
 
   utilities:
     sector: utilities
@@ -1604,7 +1604,7 @@ domains:
         role: guard
     halo_ready: true
     halo_dataset:
-      - /configs/data/fr_regulated/utilities_train.jsonl
+      - mistral-ft/configs/data/fr_regulated/utilities_train.jsonl
 
   fr_regulated:
     sector: europe
@@ -1643,6 +1643,6 @@ domains:
         role: guard
     halo_ready: true
     halo_dataset:
-      - /configs/data/fr_regulated/pilot_mix_train.jsonl
+      - mistral-ft/configs/data/fr_regulated/pilot_mix_train.jsonl
     notes: >
       Pilot SFT on Ministral-3-3B-Base. Do not change evals when scaling students.

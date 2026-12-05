@@ -1,57 +1,39 @@
-# Mistral post-training — Track Rules stub
+# Mistral post-training — track pins
 
-**Status (rechecked 2026-12-01):** `/halo/competition/rules` still **404**. Public competition
-page still says track-specific requirements appear once accepted. Owner has **not** recorded
-acceptance in this file.
+**Status (2026-12-05):** This checkout is the Halo Competition private copy
+(`MSghais/halo-private`, branch `work`). Track id in the manifest: `ft-mistral`.
+Primary student for first launches: `mistralai/Ministral-3-8B-Instruct-2512-BF16`
+(Halo `examples/sft/ministral3/*`).
 
-| Gate | State 2026-12-01 |
+| Gate | State |
 | --- | --- |
-| Acceptance confirmed by owner | **unconfirmed** — fill before treating any Ministral GPU run as track work |
-| Track Rules copied here | **blocked** — page unpublished |
-| CPU data / config preflight | **allowed** — costs no credits (this plan) |
-| Modal H100 path checks / recipe | **blocked** until acceptance + pins below are filled (or written organiser answer) |
+| Competition checkout | yes — keep work under `mistral-ft/` inside this fork |
+| Manifest track | `ft-mistral` (results / `final_review` still empty) |
+| CPU data / config preflight | allowed |
+| GPU path check | allowed when credits / GPUs are available; not a claim |
+| Measured before/after | blocked until a task + eval are frozen in `POSTTRAINING.md` |
 
-If not accepted: delete this workshop or fold it into the brainstorm (workshop README). Do not leave
-a stale scaffold.
-
-## Pins (fill from Track Rules)
+## Pins
 
 | Field | Value | Source / date |
 | --- | --- | --- |
-| Halo version (image / git SHA) | **Provisional Modal pin:** `public.ecr.aws/whitecircle/halo:hopper-1.3.0` — replace when Track Rules publish | Halo 1.3.0 release notes / docs 2026-12-01; **not** official Track pin |
-| Pinned Mistral model(s) | _TBD_ | |
-| Does a pruned / distilled derivative count as “a Mistral model”? | _TBD — ask organisers_ | |
-| Primary metric | _TBD_ | |
-| Hardware for official rerun | _TBD_ | |
-| Submission format | _TBD_ | |
-| Validity / limits | _TBD_ | |
-| Hidden-data / eval rules | _TBD_ | |
-| Rerun budget | _TBD_ | |
+| Halo image (Modal) | `public.ecr.aws/whitecircle/halo:hopper-1.3.0` | Halo 1.3.0 |
+| Primary model | `mistralai/Ministral-3-8B-Instruct-2512-BF16` | Halo Ministral 3 recipes |
+| LoRA targets | language-model regex from `examples/sft/ministral3/*` | agent-docs/models/ministral3.md |
+| Logging for judged / path runs | `report_to: none` | competition rerun rules |
+| Pruned / distilled derivative | ask organisers before treating as track work | Discord / halo@whitecircle.ai |
 
-## Organiser question
-
-> For Best Mistral post-training: does a depth-pruned (and optionally width-pruned) Ministral-3
-> text-tower derivative, distilled from a same-family Ministral-3 Base teacher and quantized in
-> Halo, count as “a Mistral model”? If the track pins a specific checkpoint (e.g. Mistral Small 4),
-> which one?
-
-Ask on Discord after acceptance, or email hello@whitecircle.com / halo@whitecircle.ai.
-
-## Local / Modal Halo install
+## Local / Modal Halo
 
 ```text
-# Modal (workshop): see ../modal/README.md — HALO_IMAGE in ../modal/halo_app.py
-# Prefer Modal Image Builder ≥ 2025.06 (Halo human-docs/modal.md), or pin
-# typing_extensions>=4.14 and aiohttp>=3.12 on a legacy builder.
-#
-# Optional laptop launcher (no GPU needed for --dry-run):
-#   uv sync --group halo
-#   uv run --group halo whitehalo launch sft <cfg> --dry-run
-# whitehalo doctor / setup need a Hopper or Blackwell GPU — skip on RTX 3050 (SM86).
-#
-# Local docker (verify against Track Rules when published):
-#   docker pull public.ecr.aws/whitecircle/halo:hopper-1.3.0
+# Checkout (preferred for path checks that must match the submission tree):
+#   whitehalo shell --scratch <large-disk-dir> -- \
+#     halo launch sft mistral-ft/configs/generated/<stem>.yaml -n 1 -- \
+#       --max_steps=10 --report_to=none
+
+# Modal (stock image + mounted mistral-ft/configs; set HALO_HF_PUSH=0 for path checks):
+#   HALO_HF_PUSH=0 modal run mistral-ft/modal/halo_app.py::parse_config \
+#     --method sft --config generated/<stem>.yaml
 ```
 
-Record the exact command and version string used for every run under
-`../runs/` (local) or Modal volume `halo-competition-runs` (`/runs/<run_id>/meta.json`).
+Record exact commands under `runs/` (gitignored) or the Modal volume `halo-competition-runs`.

@@ -14,10 +14,13 @@ From repo root:
 
 A successful ::launch pushes the model to a PRIVATE Hugging Face repo. Local env vars:
 
-    HALO_HF_PUSH=0                 do not push (default 1)
+    HALO_HF_PUSH=1                 push after launch (default 0 — path checks stay local)
     HALO_HF_NAMESPACE=<org>        owner of the repo (default: the token's user)
     HALO_HF_REPO=<owner>/<name>    exact repo (default: <namespace>/halo-<run id>)
     HALO_HF_PUBLIC=1               create the repo public (default 0)
+
+Checkout-relative paths (`mistral-ft/configs/...`) are rewritten to `/configs/...`
+inside the container before Halo reads the YAML.
 
 Does not import labs/runners/modal or slm-tune. Logs / meta.json under /runs are not claims.
 """
@@ -90,6 +93,51 @@ def _resolve_config_name(config: str) -> str:
 
 def _config_remote_path(config: str) -> str:
     return f"{CONFIGS_REMOTE}/{_resolve_config_name(config)}"
+
+
+_CHECKOUT_CONFIGS_PREFIX = "mistral-ft/configs/"
+
+
+def _rewrite_checkout_path(value: str) -> str:
+    """Map Halo-repo-root paths onto the Modal /configs mount."""
+    if value.startswith(_CHECKOUT_CONFIGS_PREFIX):
+        return f"{CONFIGS_REMOTE}/{value[len(_CHECKOUT_CONFIGS_PREFIX) :]}"
+    return value
+
+
+def _rewrite_config_values(node):
+    """Rewrite checkout-relative strings in a loaded YAML tree."""
+    if isinstance(node, dict):
+        return {k: _rewrite_config_values(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_rewrite_config_values(v) for v in node]
+    if isinstance(node, str):
+        return _rewrite_checkout_path(node)
+    return node
+
+
+def _materialize_config_for_modal(config_remote: str) -> str:
+    """Write a rewritten YAML next to the mounted file when checkout paths appear.
+
+    Returns the path Halo should read (original or rewritten).
+    """
+    import yaml
+
+    src = Path(config_remote)
+    text = src.read_text(encoding="utf-8")
+    if _CHECKOUT_CONFIGS_PREFIX not in text:
+        return config_remote
+    data = yaml.safe_load(text)
+    if not isinstance(data, dict):
+        raise ValueError(f"YAML root must be a mapping: {config_remote}")
+    rewritten = _rewrite_config_values(data)
+    out = src.with_name(f"{src.stem}.modal{src.suffix}")
+    out.write_text(
+        "# Rewritten for Modal /configs mount — do not edit by hand.\n"
+        + yaml.safe_dump(rewritten, sort_keys=False, default_flow_style=False),
+        encoding="utf-8",
+    )
+    return str(out)
 
 
 def _sidecar_meta(config_name: str) -> dict:
@@ -178,7 +226,7 @@ def _env_flag(name: str, default: bool) -> bool:
 def _push_settings() -> dict:
     """Read HALO_HF_* on the local side; the container does not inherit local env."""
     return {
-        "push": _env_flag("HALO_HF_PUSH", True),
+        "push": _env_flag("HALO_HF_PUSH", False),
         "repo": os.environ.get("HALO_HF_REPO", "").strip(),
         "namespace": os.environ.get("HALO_HF_NAMESPACE", "").strip(),
         "public": _env_flag("HALO_HF_PUBLIC", False),
@@ -285,6 +333,7 @@ def remote_dry_run(
             f"Config not mounted at {config_remote}. "
             f"Expected a file under configs/."
         )
+    config_remote = _materialize_config_for_modal(config_remote)
     run_dir = f"{RUNS_PATH}/dry_run_{Path(config_remote).stem}"
     cmd = _build_halo_argv(
         method,
@@ -355,6 +404,7 @@ def remote_parse_config(method: str, config: str) -> str:
             f"Config not mounted at {config_remote}. "
             f"Expected a file under configs/."
         )
+    config_remote = _materialize_config_for_modal(config_remote)
     dataclasses = _halo_parser_dataclasses(method)
     parser = HaloArgumentParser(dataclasses)
     # Modal CPU workers have no GPU; TrainingArguments.__post_init__ refuses bf16
@@ -408,6 +458,7 @@ def remote_launch(
             f"Config not mounted at {config_remote}. "
             f"Expected a file under configs/."
         )
+    config_remote = _materialize_config_for_modal(config_remote)
 
     rid = _run_id(method, config_name)
     run_dir = Path(RUNS_PATH) / rid

@@ -122,24 +122,24 @@ def resolve_checkout_path(raw: str | None) -> str | None:
 
 
 def rewrite_dataset_paths(dataset: list | str) -> list | str:
-    """Rewrite local JSONL dataset entries to checkout-relative paths."""
+    """Rewrite local JSONL /configs paths to checkout-relative paths; leave Hub ids."""
 
     def _one(item: str) -> str:
-        if item.startswith(("/", "mistral-ft/", "configs/")) or item.endswith(".jsonl"):
-            if item.startswith(("http://", "https://")):
-                return item
-            # Hub ids look like org/name or org/name@split — leave them alone.
-            if "/" in item and not item.endswith(".jsonl") and not item.startswith(
-                ("/", "mistral-ft/", "configs/", "./")
-            ):
-                return item
-            resolved = resolve_checkout_path(item)
-            return resolved if resolved is not None else item
-        return item
+        text = str(item)
+        local = (
+            text.endswith(".jsonl")
+            or text.startswith("/configs/")
+            or text.startswith("mistral-ft/configs/")
+            or text.startswith("configs/")
+        )
+        if not local:
+            return text
+        resolved = resolve_checkout_path(text)
+        return resolved if resolved is not None else text
 
     if isinstance(dataset, list):
-        return [_one(str(x)) for x in dataset]
-    return _one(str(dataset))
+        return [_one(x) for x in dataset]
+    return _one(dataset)
 
 
 def _require_student(models: dict, student_id: str) -> dict:
