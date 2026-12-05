@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Print the `halo launch` argv the Modal app would run (no GPU, no Halo required).
 
-Usage (from repo root):
+Usage (from repo root; --track defaults to $POSTTRAIN_TRACK, else the only track):
 
-    python scripts/launch_halo.py \\
+    python posttrain/scripts/launch_halo.py \\
       --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10 --dry-run
 
-    python scripts/launch_halo.py \\
+    python posttrain/scripts/launch_halo.py --track mistral \\
       --method teacher-distill --config distill_path_check.yaml --max-steps 20
 
-    python scripts/launch_halo.py \\
+    python posttrain/scripts/launch_halo.py \\
       --method sft --config generated/ministral3-3b-base__math__sft.yaml --dry-run
+
+The printed command runs from the repo root, in a local Halo container
+(`-v $(pwd):/workspace -w /workspace`) or on Modal, where posttrain/ is mounted at
+/workspace/posttrain.
 """
 
 from __future__ import annotations
@@ -20,77 +24,20 @@ import shlex
 import sys
 from pathlib import Path
 
-CONFIGS_DIR = Path(__file__).resolve().parent.parent / "configs"  # workshop/configs
-# Paths as seen inside the Halo/Modal container (see modal/halo_app.py).
-CONFIGS_REMOTE = "/configs"
-RUNS_REMOTE = "/runs"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-
-def resolve_config_rel(config: str) -> str:
-    """Return path relative to configs/ (posix). Flat names stay basename-only."""
-    raw = Path(config)
-    if raw.suffix not in {".yaml", ".yml"}:
-        raw = raw.with_suffix(".yaml")
-    # Absolute or already under CONFIGS_DIR.
-    if raw.is_absolute():
-        try:
-            return raw.resolve().relative_to(CONFIGS_DIR.resolve()).as_posix()
-        except ValueError as e:
-            raise FileNotFoundError(f"config outside configs/: {raw}") from e
-    # Nested (e.g. generated/foo.yaml) or flat (foo.yaml).
-    candidate = (CONFIGS_DIR / raw).resolve()
-    if candidate.is_file():
-        return candidate.relative_to(CONFIGS_DIR.resolve()).as_posix()
-    # Basename-only fallback for flat configs.
-    flat = CONFIGS_DIR / raw.name
-    if flat.is_file():
-        return flat.name
-    raise FileNotFoundError(f"missing config: {CONFIGS_DIR / raw}")
-
-
-def build_argv(
-    method: str,
-    config: str,
-    *,
-    dry_run: bool,
-    nproc: int,
-    max_steps: int | None,
-    report_to_none: bool,
-    run_id: str,
-    overrides: list[str],
-) -> list[str]:
-    rel = resolve_config_rel(config)
-    local = CONFIGS_DIR / rel
-    if not local.is_file():
-        raise FileNotFoundError(f"missing config: {local}")
-
-    cmd: list[str] = ["halo", "launch"]
-    if dry_run:
-        cmd.append("--dry_run")
-    cmd.append(method)
-    cmd.append(f"{CONFIGS_REMOTE}/{rel}")
-    if nproc > 1:
-        cmd.extend(["-n", str(nproc)])
-    cmd.append(f"--output_dir={RUNS_REMOTE}/{run_id}/output")
-    if report_to_none:
-        cmd.append("--report_to=none")
-    if max_steps is not None and max_steps > 0:
-        cmd.append(f"--max_steps={max_steps}")
-    for item in overrides:
-        item = item.strip()
-        if not item:
-            continue
-        cmd.append(item if item.startswith("--") else f"--{item}")
-    return cmd
+from posttrain.launch import RUNS_REMOTE, build_halo_argv  # noqa: E402
+from posttrain.layout import checkout_relative, load_track  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--track", default=None, help="track under posttrain/tracks/")
     p.add_argument("--method", default="sft", help="halo launch method (sft, teacher-distill, …)")
     p.add_argument(
         "--config",
         default="path_smoke_gemma4_lora.yaml",
-        help="path under configs/ (flat or generated/...)",
+        help="path under the track's configs/ (flat or generated/...), or checkout-relative",
     )
     p.add_argument("--nproc", type=int, default=1)
     p.add_argument("--max-steps", type=int, default=10)
@@ -115,21 +62,21 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     try:
-        cmd = build_argv(
-            args.method,
-            args.config,
-            dry_run=args.dry_run,
-            nproc=args.nproc,
-            max_steps=args.max_steps,
-            report_to_none=args.report_to_none,
-            run_id=args.run_id,
-            overrides=list(args.overrides),
-        )
-    except FileNotFoundError as e:
+        config = checkout_relative(load_track(args.track).config_path(args.config))
+    except (FileNotFoundError, ValueError) as e:
         print(e, file=sys.stderr)
         return 2
-
-    print("# local preview of Modal/Halo argv — does not execute")
+    cmd = build_halo_argv(
+        args.method,
+        config,
+        dry_run=args.dry_run,
+        nproc=args.nproc,
+        output_dir=f"{RUNS_REMOTE}/{args.run_id}/output",
+        report_to_none=args.report_to_none,
+        max_steps=args.max_steps,
+        overrides=args.overrides,
+    )
+    print("# local preview of Modal/Halo argv (run from the repo root) — does not execute")
     print(" ".join(shlex.quote(c) for c in cmd))
     return 0
 

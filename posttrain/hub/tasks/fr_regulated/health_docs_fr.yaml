@@ -4,7 +4,7 @@ task: health_docs_fr
 dataset_path: json
 dataset_kwargs:
   data_files:
-    test: /hub/tasks/fr_regulated/data/health_docs_eval.jsonl
+    test: /workspace/posttrain/hub/tasks/fr_regulated/data/health_docs_eval.jsonl
 test_split: test
 output_type: generate_until
 doc_to_text: !function utils.doc_to_text

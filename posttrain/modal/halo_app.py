@@ -1,28 +1,31 @@
-"""Modal wrapper around the Halo ECR image for workshop Halo Competition runs.
+"""Modal wrapper around the Halo image for post-training track runs.
 
-Halo training is `halo launch <method> <config.yaml>` inside White Circle's image —
-not an in-repo Python SDK. This app mounts
-`configs/` at `/configs` and writes
-outputs under `/runs` on a Modal Volume.
+Halo training is `halo launch <method> <config.yaml>` inside White Circle's image. This
+app mounts `posttrain/` at `/workspace/posttrain` and runs from `/workspace`, so the
+checkout-relative paths in a YAML (`posttrain/tracks/<track>/configs/...`) resolve as in
+a local Halo container. The track ($POSTTRAIN_TRACK, else the only one under
+`tracks/`) picks the Halo image and GPU from its `track.yaml`. Outputs go under `/runs`
+on a Modal Volume.
 
 From repo root:
 
-    modal run modal/halo_app.py::list_methods
-    modal run modal/halo_app.py::parse_config --method sft --config path_smoke_gemma4_lora.yaml
-    modal run modal/halo_app.py::dry_run --method sft --config path_smoke_gemma4_lora.yaml
-    modal run modal/halo_app.py::launch --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
+    modal run posttrain/modal/halo_app.py::list_methods
+    modal run posttrain/modal/halo_app.py::parse_config --method sft --config path_smoke_gemma4_lora.yaml
+    modal run posttrain/modal/halo_app.py::dry_run --method sft --config path_smoke_gemma4_lora.yaml
+    POSTTRAIN_TRACK=mistral modal run posttrain/modal/halo_app.py::launch \
+        --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
 
-A successful ::launch pushes the model to a PRIVATE Hugging Face repo. Local env vars:
+`--config` is relative to the track's configs/ (e.g. generated/<stem>.yaml) or
+checkout-relative. A successful ::launch can push the model to a PRIVATE Hugging Face
+repo. Local env vars:
 
     HALO_HF_PUSH=1                 push after launch (default 0 — path checks stay local)
     HALO_HF_NAMESPACE=<org>        owner of the repo (default: the token's user)
     HALO_HF_REPO=<owner>/<name>    exact repo (default: <namespace>/halo-<run id>)
     HALO_HF_PUBLIC=1               create the repo public (default 0)
 
-Checkout-relative paths (`mistral-ft/configs/...`) are rewritten to `/configs/...`
-inside the container before Halo reads the YAML.
-
-Does not import labs/runners/modal or slm-tune. Logs / meta.json under /runs are not claims.
+Runs the Halo the image holds, not the checkout's halo/. Logs / meta.json under /runs
+are not claims.
 """
 
 from __future__ import annotations
@@ -33,26 +36,45 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Sequence
 
 import modal
 
-# Provisional pin until Track Rules publish (see resources/TRACK.md).
-# Halo 1.3.0 (2026-12-01); Modal Image Builder ≥ 2025.06 preferred (human-docs/modal.md).
-HALO_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+# Locally the repo root; in the container (this file at /root) "/", harmless: there
+# posttrain/ is importable from the image's PYTHONPATH=/workspace.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from posttrain.launch import RUNS_REMOTE, build_halo_argv  # noqa: E402
+from posttrain.layout import (  # noqa: E402
+    CONTAINER_REPO_ROOT,
+    POSTTRAIN_DIR,
+    REPO_ROOT,
+    TRACK_ENV,
+    checkout_relative,
+    load_track,
+    run_config_path,
+)
+
+TRACK = load_track()
 
 APP_NAME = "halo-competition"
 HF_CACHE_PATH = "/root/.cache/huggingface"
-RUNS_PATH = "/runs"
-CONFIGS_REMOTE = "/configs"
-
-_LOCAL_DIR = Path(__file__).resolve().parent
-_WORKSHOP_DIR = _LOCAL_DIR.parent
-_CONFIGS_LOCAL = _WORKSHOP_DIR / "configs"
+RUNS_PATH = RUNS_REMOTE
+# Never shipped to the container: local envs, run logs, notes, caches.
+MOUNT_IGNORE = [
+    ".venv",
+    "runs",
+    "docs",
+    "resources",
+    ".cursor",
+    "small_train",
+    "**/__pycache__",
+    "*.pyc",
+]
 
 hf_cache_vol = modal.Volume.from_name("hf-cache", create_if_missing=True)
 runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=True)
@@ -62,7 +84,7 @@ runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=Tru
 # Trackio is not in the Halo image; Transformers 5.24 TrackioCallback needs it.
 # SQLite lands under HF_HOME/trackio on the hf-cache volume (Trackio default).
 image = (
-    modal.Image.from_registry(HALO_IMAGE)
+    modal.Image.from_registry(TRACK.halo_image)
     .pip_install("trackio>=0.21.1,<1")
     .env(
         {
@@ -70,9 +92,14 @@ image = (
             "HUGGINGFACE_HUB_CACHE": f"{HF_CACHE_PATH}/hub",
             "TRANSFORMERS_CACHE": f"{HF_CACHE_PATH}/transformers",
             "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
+            TRACK_ENV: TRACK.name,
         }
     )
-    .add_local_dir(str(_CONFIGS_LOCAL), remote_path=CONFIGS_REMOTE)
+    .add_local_dir(
+        str(POSTTRAIN_DIR),
+        remote_path=f"{CONTAINER_REPO_ROOT}/posttrain",
+        ignore=MOUNT_IGNORE,
+    )
 )
 
 app = modal.App(APP_NAME, image=image)
@@ -80,113 +107,21 @@ app = modal.App(APP_NAME, image=image)
 _hf_secret = modal.Secret.from_name("huggingface")
 
 
-def _resolve_config_name(config: str) -> str:
-    """Return path relative to configs/ (posix). Supports generated/foo.yaml."""
-    raw = Path(config)
-    if raw.suffix not in {".yaml", ".yml"}:
-        raw = raw.with_suffix(".yaml")
-    # Nested under the mounted configs tree (e.g. generated/stem.yaml).
-    if len(raw.parts) > 1:
-        return raw.as_posix()
-    return raw.name
+def _require_config(config: str) -> str:
+    """Checkout-relative path of a track config; works locally and in the container."""
+    return checkout_relative(TRACK.config_path(config))
 
 
-def _config_remote_path(config: str) -> str:
-    return f"{CONFIGS_REMOTE}/{_resolve_config_name(config)}"
-
-
-_CHECKOUT_CONFIGS_PREFIX = "mistral-ft/configs/"
-
-
-def _rewrite_checkout_path(value: str) -> str:
-    """Map Halo-repo-root paths onto the Modal /configs mount."""
-    if value.startswith(_CHECKOUT_CONFIGS_PREFIX):
-        return f"{CONFIGS_REMOTE}/{value[len(_CHECKOUT_CONFIGS_PREFIX) :]}"
-    return value
-
-
-def _rewrite_config_values(node):
-    """Rewrite checkout-relative strings in a loaded YAML tree."""
-    if isinstance(node, dict):
-        return {k: _rewrite_config_values(v) for k, v in node.items()}
-    if isinstance(node, list):
-        return [_rewrite_config_values(v) for v in node]
-    if isinstance(node, str):
-        return _rewrite_checkout_path(node)
-    return node
-
-
-def _materialize_config_for_modal(config_remote: str) -> str:
-    """Write a rewritten YAML next to the mounted file when checkout paths appear.
-
-    Returns the path Halo should read (original or rewritten).
-    """
-    import yaml
-
-    src = Path(config_remote)
-    text = src.read_text(encoding="utf-8")
-    if _CHECKOUT_CONFIGS_PREFIX not in text:
-        return config_remote
-    data = yaml.safe_load(text)
-    if not isinstance(data, dict):
-        raise ValueError(f"YAML root must be a mapping: {config_remote}")
-    rewritten = _rewrite_config_values(data)
-    out = src.with_name(f"{src.stem}.modal{src.suffix}")
-    out.write_text(
-        "# Rewritten for Modal /configs mount — do not edit by hand.\n"
-        + yaml.safe_dump(rewritten, sort_keys=False, default_flow_style=False),
-        encoding="utf-8",
-    )
-    return str(out)
-
-
-def _sidecar_meta(config_name: str) -> dict:
-    """Load compose_config.py sidecar if present beside the YAML under /configs."""
-    rel = _resolve_config_name(config_name)
-    meta_path = Path(CONFIGS_REMOTE) / Path(rel).with_suffix(".meta.json")
+def _sidecar_meta(config: str) -> dict:
+    """Load the compose_config.py sidecar beside a checkout-relative YAML, if present."""
+    meta_path = (REPO_ROOT / config).with_suffix(".meta.json")
     if not meta_path.is_file():
-        # Local path when inspecting outside the container (unit / dry helpers).
-        local = _CONFIGS_LOCAL / Path(rel).with_suffix(".meta.json")
-        if not local.is_file():
-            return {}
-        meta_path = local
+        return {}
     try:
         data = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}
-
-
-def _build_halo_argv(
-    method: str,
-    config_remote: str,
-    *,
-    dry_run: bool = False,
-    nproc: int = 1,
-    output_dir: str | None = None,
-    report_to_none: bool = False,
-    max_steps: int | None = None,
-    extra_overrides: Sequence[str] = (),
-) -> list[str]:
-    cmd: list[str] = ["halo", "launch"]
-    if dry_run:
-        cmd.append("--dry_run")
-    cmd.append(method)
-    cmd.append(config_remote)
-    if nproc and nproc > 1:
-        cmd.extend(["-n", str(nproc)])
-    if output_dir:
-        cmd.append(f"--output_dir={output_dir}")
-    if report_to_none:
-        cmd.append("--report_to=none")
-    if max_steps is not None and max_steps > 0:
-        cmd.append(f"--max_steps={max_steps}")
-    for item in extra_overrides:
-        item = item.strip()
-        if not item:
-            continue
-        cmd.append(item if item.startswith("--") else f"--{item}")
-    return cmd
 
 
 def _run_id(method: str, config_name: str) -> str:
@@ -284,7 +219,7 @@ def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
         prov = stage / "halo"
         prov.mkdir()
         (prov / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        cfg = Path(meta["config_remote"])
+        cfg = run_config_path(meta)
         if cfg.is_file():
             shutil.copy2(cfg, prov / "config.yaml")
         api.upload_folder(
@@ -327,24 +262,18 @@ def remote_dry_run(
     nproc: int = 1,
     overrides: str = "",
 ) -> str:
-    config_remote = _config_remote_path(config)
-    if not Path(config_remote).is_file():
-        raise FileNotFoundError(
-            f"Config not mounted at {config_remote}. "
-            f"Expected a file under configs/."
-        )
-    config_remote = _materialize_config_for_modal(config_remote)
-    run_dir = f"{RUNS_PATH}/dry_run_{Path(config_remote).stem}"
-    cmd = _build_halo_argv(
+    config_rel = _require_config(config)
+    run_dir = f"{RUNS_PATH}/dry_run_{Path(config_rel).stem}"
+    cmd = build_halo_argv(
         method,
-        config_remote,
+        config_rel,
         dry_run=True,
         nproc=nproc,
         output_dir=run_dir,
         report_to_none=True,
-        extra_overrides=_parse_overrides(overrides),
+        overrides=_parse_overrides(overrides),
     )
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=REPO_ROOT)
     out = (proc.stdout or "") + (proc.stderr or "")
     header = f"$ {' '.join(shlex.quote(c) for c in cmd)}\n"
     if proc.returncode != 0:
@@ -398,13 +327,8 @@ def remote_parse_config(method: str, config: str) -> str:
     import yaml
     from halo.configs.parser import HaloArgumentParser
 
-    config_remote = _config_remote_path(config)
-    if not Path(config_remote).is_file():
-        raise FileNotFoundError(
-            f"Config not mounted at {config_remote}. "
-            f"Expected a file under configs/."
-        )
-    config_remote = _materialize_config_for_modal(config_remote)
+    config_remote = _require_config(config)
+    os.chdir(REPO_ROOT)
     dataclasses = _halo_parser_dataclasses(method)
     parser = HaloArgumentParser(dataclasses)
     # Modal CPU workers have no GPU; TrainingArguments.__post_init__ refuses bf16
@@ -434,7 +358,7 @@ def remote_parse_config(method: str, config: str) -> str:
 
 
 @app.function(
-    gpu="H100",
+    gpu=TRACK.gpu,
     timeout=6 * 60 * 60,
     volumes={
         HF_CACHE_PATH: hf_cache_vol,
@@ -451,38 +375,31 @@ def remote_launch(
     report_to_none: bool = False,
     push_settings: dict | None = None,
 ) -> dict:
-    config_name = _resolve_config_name(config)
-    config_remote = _config_remote_path(config_name)
-    if not Path(config_remote).is_file():
-        raise FileNotFoundError(
-            f"Config not mounted at {config_remote}. "
-            f"Expected a file under configs/."
-        )
-    config_remote = _materialize_config_for_modal(config_remote)
+    config_rel = _require_config(config)
 
-    rid = _run_id(method, config_name)
+    rid = _run_id(method, config_rel)
     run_dir = Path(RUNS_PATH) / rid
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "run.log"
 
-    cmd = _build_halo_argv(
+    cmd = build_halo_argv(
         method,
-        config_remote,
+        config_rel,
         dry_run=False,
         nproc=nproc,
         output_dir=str(run_dir / "output"),
         report_to_none=report_to_none,
         max_steps=max_steps if max_steps > 0 else None,
-        extra_overrides=_parse_overrides(overrides),
+        overrides=_parse_overrides(overrides),
     )
 
-    sidecar = _sidecar_meta(config_name)
+    sidecar = _sidecar_meta(config_rel)
     meta = {
         "run_id": rid,
+        "track": TRACK.name,
         "method": method,
-        "config": config_name,
-        "config_remote": config_remote,
-        "halo_image": HALO_IMAGE,
+        "config": config_rel,
+        "halo_image": TRACK.halo_image,
         "nproc": nproc,
         "max_steps": max_steps if max_steps > 0 else None,
         "cmd": cmd,
@@ -506,6 +423,7 @@ def remote_launch(
             stdout=log_f,
             stderr=subprocess.STDOUT,
             text=True,
+            cwd=REPO_ROOT,
             env={**os.environ},
         )
     elapsed = time.time() - t0
@@ -598,7 +516,7 @@ def launch(
     overrides: str = "",
     report_to_none: bool = False,
 ) -> None:
-    """Run `halo launch` on one H100. Default max_steps=10 for path checks.
+    """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
 
     Leaves YAML ``report_to`` alone unless ``--report-to-none`` is set (forces
     ``--report_to=none``). Composed / smoke configs use Trackio SQLite on hf-cache.

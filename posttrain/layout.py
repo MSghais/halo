@@ -94,3 +94,11 @@ def checkout_file(value: str) -> Path:
     """Local path of a checkout-relative or absolute path string."""
     path = Path(value)
     return path if path.is_absolute() else REPO_ROOT / path
+
+
+def run_config_path(meta: dict) -> Path:
+    """Config file a run's meta.json names: checkout-relative, or relative to its track's configs/."""
+    config = meta["config"]
+    if config.startswith("posttrain/"):
+        return REPO_ROOT / config
+    return load_track(meta.get("track")).configs_dir / config
