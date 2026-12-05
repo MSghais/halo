@@ -87,7 +87,11 @@ Shared flags on `dry_run` / `launch`:
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--max-steps` | `10` | Caps the run (`--max_steps=` on Halo). Use `0` to leave YAML epochs alone |
-| `--report-to-none` / `--no-report-to-none` | off | Opt-out: force `--report_to=none`. Default leaves YAML `report_to` (Trackio on smoke / composed configs) |
+| `--variant` | `""` | Arm suffix (`[a-z0-9.-]`). Required with `--overrides`: the arm becomes `<stem>__<variant>` |
+| `--trackio` / `--no-trackio` | on | Launch a copy of the YAML with `report_to: trackio`, `project: <track id>`, `run_name: <run id>`, `trackio_static_space_id: false`; SQLite under `/runs/<run id>/trackio` |
+| `--report-to-none` | off | Force `--report_to=none`; turns Trackio off. With `--no-trackio` alone the YAML's `report_to` stands (`none` in every committed YAML) |
+
+`::parse_config` checks that Trackio copy with the image's Halo parser (CPU); `--no-trackio` checks the YAML as committed.
 
 ---
 
@@ -240,26 +244,27 @@ checkout-relative paths resolve as in a local Halo container. Add new YAMLs ther
 | `/runs/<run_id>/run.log` | `halo-competition-runs` |
 | `/runs/<run_id>/output/` | Checkpoint dir (`--output_dir`) |
 | `/root/.cache/huggingface` | `hf-cache` |
-| `/root/.cache/huggingface/trackio/` | Trackio SQLite (`report_to: trackio`) on `hf-cache` |
+| `/runs/<run_id>/config.trackio.yaml` | The YAML a Trackio run launched |
+| `/runs/<run_id>/trackio/` | That run's Trackio SQLite (`TRACKIO_DIR`) |
 
-`meta.json` records method, config, image tag, cmd, exit code. Treat as **path result**, not a claim.
-Smoke / composed YAMLs use `report_to: trackio` and `project: halo-competition-modal`
-(local SQLite only — no Hugging Face Space). Path-check Ministral YAMLs stay `report_to: none`.
-Pass `--report-to-none` to force off for one launch.
+`<run_id>` is `<arm>@<UTC stamp>`. `meta.json` records arm, variant, overrides, method,
+config, image tag, cmd, exit code and the Trackio project/run. Treat it as a **path
+result**, not a claim. One database per run means parallel runs never commit over each
+other; merging them into one view is a separate step.
 
 Inspect volume (Modal CLI):
 
 ```bash
 modal volume ls halo-competition-runs
 modal volume get halo-competition-runs <run_id>/meta.json ./meta.json
-modal volume ls hf-cache trackio
-# copy Trackio DB locally, then: trackio show --project halo-competition-modal
+modal volume get halo-competition-runs '<run_id>/trackio' ./trackio
+TRACKIO_DIR=./trackio uv run --group local trackio show --project ft-mistral
 ```
 
 ### Auto-push to Hugging Face
 
-A successful `::launch` uploads the model, config and `meta.json` to a **private** repo,
-including short path checks. The `huggingface` secret needs a token with **write** access.
+By default a successful `::launch` uploads the model, config and `meta.json` to a
+**private** repo, including short path checks (`HALO_HF_PUSH=0` skips it). The `huggingface` secret needs a token with **write** access.
 Set these in the local shell:
 
 | Env var | Default | Effect |

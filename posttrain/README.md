@@ -25,7 +25,7 @@ only — Halo training uses the Halo image / this checkout's `halo/`.
 | Pins | [`tracks/mistral/TRACK.md`](tracks/mistral/TRACK.md) — primary student 8B Instruct BF16 |
 | CPU data preflight | [`datasets/README.md`](datasets/README.md) — `general` + `math` fixtures PASS |
 | Committed recipes | `tracks/mistral/configs/sft_general_ministral3_8b_instruct.yaml`, `tracks/mistral/configs/sft_math_ministral3_8b_instruct.yaml` |
-| Modal launcher | [`modal/halo_app.py`](modal/halo_app.py) — mounts `posttrain/` at `/workspace/posttrain`, image + GPU from `track.yaml`; `HALO_HF_PUSH` defaults off |
+| Modal launcher | [`modal/halo_app.py`](modal/halo_app.py) — mounts `posttrain/` at `/workspace/posttrain`, image + GPU from `track.yaml`; Trackio and a private Hub push on by default |
 | Task / sizing freeze | [`tracks/mistral/POSTTRAINING.md`](tracks/mistral/POSTTRAINING.md) — still blanks |
 | Measured before/after | not started |
 
@@ -103,11 +103,13 @@ python scripts/launch_halo.py \
   --method sft --config generated/ministral3-3b-base__math__sft.yaml --dry-run
 ```
 
-Composed student / teacher / domain runs and the Gemma path smoke log training
-metrics to a local Trackio SQLite database (`report_to: trackio`,
-`project: halo-competition-modal`) under `HF_HOME/trackio` on the Modal
-`hf-cache` volume. Ministral path-check YAMLs stay `report_to: none`.
-`--report-to-none` forces that off for one launch. The laptop smoke
+Each Modal run belongs to an **arm**: the config stem, plus `__<variant>` when
+`--overrides` change the recipe (`--variant` is then required). Its run id is
+`<arm>@<UTC stamp>`. Committed YAMLs keep `report_to: none`, as the competition's
+rerun needs. `::launch` logs each run to a Trackio SQLite under
+`/runs/<run id>/trackio` (project = the track id, e.g. `ft-mistral`; run = the run
+id), with no Hugging Face Space, and pushes the model to a private Hub repo
+(`--no-trackio`, `HALO_HF_PUSH=0` to skip). Details: [`modal/README.md`](modal/README.md). The laptop smoke
 (`scripts/local_sft.py`) writes a separate database at `runs/trackio`,
 project `halo-competition-local`, including held-out test loss before and after
 the steps.

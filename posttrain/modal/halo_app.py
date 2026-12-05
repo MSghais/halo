@@ -13,17 +13,18 @@ From repo root:
     modal run posttrain/modal/halo_app.py::parse_config --method sft --config path_smoke_gemma4_lora.yaml
     modal run posttrain/modal/halo_app.py::dry_run --method sft --config path_smoke_gemma4_lora.yaml
     POSTTRAIN_TRACK=mistral modal run posttrain/modal/halo_app.py::launch \
-        --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10 --trackio
+        --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
 
 A run's arm is its config stem, plus `__<variant>` when `--overrides` change the recipe
-(`--variant` is then required); its run id is `<arm>@<UTC stamp>`. `--trackio` logs to a
-Trackio SQLite under `/runs/<run id>/trackio`, project = the track id, run = the run id.
+(`--variant` is then required); its run id is `<arm>@<UTC stamp>`. Each run logs to a
+Trackio SQLite under `/runs/<run id>/trackio` (project = the track id, run = the run id)
+unless `--no-trackio` or `--report-to-none`.
 
 `--config` is relative to the track's configs/ (e.g. generated/<stem>.yaml) or
-checkout-relative. A successful ::launch can push the model to a PRIVATE Hugging Face
+checkout-relative. A successful ::launch pushes the model to a PRIVATE Hugging Face
 repo. Local env vars:
 
-    HALO_HF_PUSH=1                 push after launch (default 0 — path checks stay local)
+    HALO_HF_PUSH=0                 skip the push after launch (default 1)
     HALO_HF_NAMESPACE=<org>        owner of the repo (default: the token's user)
     HALO_HF_REPO=<owner>/<name>    exact repo (default: <namespace>/halo-<run id>)
     HALO_HF_PUBLIC=1               create the repo public (default 0)
@@ -163,7 +164,7 @@ def _env_flag(name: str, default: bool) -> bool:
 def _push_settings() -> dict:
     """Read HALO_HF_* on the local side; the container does not inherit local env."""
     return {
-        "push": _env_flag("HALO_HF_PUSH", False),
+        "push": _env_flag("HALO_HF_PUSH", True),
         "repo": os.environ.get("HALO_HF_REPO", "").strip(),
         "namespace": os.environ.get("HALO_HF_NAMESPACE", "").strip(),
         "public": _env_flag("HALO_HF_PUBLIC", False),
@@ -324,7 +325,7 @@ def _halo_parser_dataclasses(method: str):
         RUNS_PATH: runs_vol,
     },
 )
-def remote_parse_config(method: str, config: str, trackio: bool = False) -> str:
+def remote_parse_config(method: str, config: str, trackio: bool = True) -> str:
     """Call Halo's HaloArgumentParser on the YAML (its Trackio copy with ``trackio``). CPU only."""
     from halo.configs.parser import HaloArgumentParser
 
@@ -532,9 +533,9 @@ def dry_run(
 def parse_config(
     method: str = "sft",
     config: str = "path_smoke_gemma4_lora.yaml",
-    trackio: bool = False,
+    trackio: bool = True,
 ) -> None:
-    """CPU-only: call Halo's HaloArgumentParser on the mounted YAML, or its ``--trackio`` copy."""
+    """CPU-only: call Halo's HaloArgumentParser on the Trackio copy ::launch runs, or the YAML itself with ``--no-trackio``."""
     print(remote_parse_config.remote(method=method, config=config, trackio=trackio))
 
 
@@ -547,16 +548,15 @@ def launch(
     overrides: str = "",
     variant: str = "",
     report_to_none: bool = False,
-    trackio: bool = False,
+    trackio: bool = True,
 ) -> None:
     """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
 
-    Leaves YAML ``report_to`` alone unless ``--trackio`` (log to a per-run Trackio SQLite)
-    or ``--report-to-none`` (force ``--report_to=none``) is set. ``--variant`` names the arm
-    when ``--overrides`` change the recipe.
+    Logs to a per-run Trackio SQLite unless ``--no-trackio`` (YAML ``report_to`` stands) or
+    ``--report-to-none`` (forces ``--report_to=none``, and wins over Trackio). ``--variant``
+    names the arm when ``--overrides`` change the recipe.
     """
-    if trackio and report_to_none:
-        raise SystemExit("--trackio and --report-to-none contradict each other; pass one")
+    trackio = trackio and not report_to_none
     try:
         arm = _arm(_require_config(config), variant, overrides)
     except (FileNotFoundError, ValueError) as exc:

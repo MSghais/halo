@@ -272,7 +272,7 @@ def build(args: argparse.Namespace) -> str:
         f"POSTTRAIN_TRACK={track.name} modal run modal/halo_app.py::launch "
         f"--method {method} --config {meta['config']}"
         + (f" --max-steps {meta['max_steps']}" if meta.get("max_steps") else " --max-steps 0")
-        + (f" --overrides {shlex.quote(meta['overrides'])}" if meta.get("overrides") else "")
+        + (f" --overrides={shlex.quote(meta['overrides'])}" if meta.get("overrides") else "")
         + (f" --variant {meta['variant']}" if meta.get("variant") else "")
     )
     repro = "\n".join([

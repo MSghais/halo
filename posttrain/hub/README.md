@@ -72,6 +72,8 @@ the card table, never in `model-index`.
 
 ## Card rules
 
+- `publish` refuses a repo that is already public unless `--public` is passed.
+- The card names the run's track id and arm (from `meta.json`; `—` for runs before arms).
 - `model-index` holds only full eval rows. Rows that used `--limit` show in the table with
   a `(limit)` mark and stay out of the metadata.
 - Licence is read from the base model's Hub card unless `--license` is passed.
