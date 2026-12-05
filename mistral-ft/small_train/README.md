@@ -48,7 +48,7 @@ What the Trainer records, and where to see it:
 | --- | --- | --- |
 | `loss`, `learning_rate`, `grad_norm`, `epoch` | every `--logging-steps` (default ≈ 50 points per run) | `modal run` stdout, TensorBoard, Trackio, `trainer_log.jsonl` |
 | `eval_heldout_loss` + `eval_<source>_loss` for each source in a mix | step 0 (base model), every `total_steps / --eval-points`, end | same |
-| lm-eval tasks base → tuned | before / after training | `result.json`, `::report` |
+| lm-eval tasks base → tuned | before / after training | `result.json`, `::report`, Trackio `bench/<task>` (base at step 0, tuned after the last logged point) and `bench_delta/<task>` |
 
 ```bash
 # step table for one run (any unique substring of the run id)
@@ -118,6 +118,11 @@ QLoRA. Local defaults are batch 2 × accumulation 8, lm-eval limit 50, and full 
 with 8-bit AdamW (`--full-fp32` needs ~16 bytes/param). Out of memory: `--max-length 512`,
 `--batch-size 1`, `--eval-batch-size 4`. The first lm-eval of a student is slow
 (GSM8K is generation: ~4 min for 5 questions on the 3050); later runs reuse the cache.
+
+`minicpm5-1b` fits the 3050 only with QLoRA, `--max-length 384`, `--batch-size 1` and
+`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`: its 130k vocabulary keeps the
+embedding and head in bf16 (~0.8 GB) and makes each fp32 logits copy ~256 MiB at 512
+tokens, which ran out of memory in the backward.
 
 ## Modes
 

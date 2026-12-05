@@ -345,6 +345,25 @@ def baseline(student: str | None, tasks: list[str], *, limit: int, batch_size: i
     return scores
 
 
+def _log_benchmarks_to_trackio(cfg: dict, result: dict) -> None:
+    """Append lm-eval base → tuned to the Trainer's Trackio run (same project and name).
+
+    ``bench/<task>`` gets the base score at step 0 and the tuned score after the last
+    logged point (the Trainer logs with Trackio's own step counter, not global_step),
+    so each benchmark plots as one segment spanning the run.
+    """
+    import trackio
+
+    trackio.init(project=cfg.get("project", "halo-small-train"), name=cfg["run_id"],
+                 resume="allow")
+    tasks = result["lm_eval"]["tasks"]
+    trackio.log({f"bench/{t}": r["base"] for t, r in tasks.items() if r["base"] is not None},
+                step=0)
+    trackio.log({**{f"bench/{t}": r["tuned"] for t, r in tasks.items() if r["tuned"] is not None},
+                 **{f"bench_delta/{t}": r["delta"] for t, r in tasks.items() if "delta" in r}})
+    trackio.finish()
+
+
 def _cuda_gc() -> None:
     import torch
 
@@ -641,5 +660,7 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
         for row in result["lm_eval"]["tasks"].values():
             if row["base"] is not None and row["tuned"] is not None:
                 row["delta"] = round(row["tuned"] - row["base"], 4)
+        if "trackio" in report_to:
+            _log_benchmarks_to_trackio(cfg, result)
     del model
     _cuda_gc()
