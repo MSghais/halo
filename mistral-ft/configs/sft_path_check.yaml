@@ -1,39 +1,31 @@
 # Ministral-3 SFT path check (10 steps via CLI). Not a claim.
-# Uses Halo's generic AutoModelForCausalLM path. If the mistral3 VLM wrapper is refused,
-# extract the text tower once and retry — do not write a custom loader in this repo.
-# Stop if both loads fail (see POSTTRAINING.md).
-# Base ships no tokenizer.chat_template; UltraChat needs apply_chat_template.
-# Template + marker mirror Halo examples/sft/mistral4/* ([/INST] precedes assistant).
-# Do NOT use jinja-templates/mistral4/* here — those inject Mistral4 [MODEL_SETTINGS].
+# Prefer Ministral-3-*-Instruct for track work (Hub chat template). This Base path check
+# keeps a workshop jinja for UltraChat. Paths are checkout-relative from the Halo repo root;
+# Modal rewrites mistral-ft/configs/ → /configs/ (see modal/halo_app.py).
+# Launch (checkout):
+#   whitehalo shell -- halo launch sft mistral-ft/configs/sft_path_check.yaml -n 1 -- \
+#     --max_steps=10 --report_to=none
 # Launch (Modal):
-#   modal run modal/halo_app.py::launch \
+#   HALO_HF_PUSH=0 modal run mistral-ft/modal/halo_app.py::launch \
 #     --method sft --config sft_path_check.yaml --max-steps 10
-# Blocked on TRACK.md pins / organiser derivative answer before treating as track work.
 
 # --- Model ---
 model_name_or_path: mistralai/Ministral-3-3B-Base-2512
+use_liger_kernel: false
 
 # --- Dataset ---
 dataset:
 - HuggingFaceH4/ultrachat_200k@train_sft
 conversation_field: messages
-# Modal mounts this configs/ tree at /configs (see modal/halo_app.py).
-chat_template: /configs/templates/ministral3-ultrachat.jinja
+chat_template: mistral-ft/configs/templates/ministral3-ultrachat.jinja
 assistant_message_template: "[/INST]"
 test_size: 0.01
 
-# --- LoRA (path check; full FT is for pruned recipe smoke later) ---
+# --- LoRA (language model only) ---
 use_peft: true
 lora_r: 16
 lora_alpha: 32
-lora_target_modules:
-- q_proj
-- k_proj
-- v_proj
-- o_proj
-- gate_proj
-- up_proj
-- down_proj
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
 
 # --- Training ---
 per_device_train_batch_size: 1
@@ -41,13 +33,15 @@ per_device_eval_batch_size: 1
 num_train_epochs: 1.0
 gradient_accumulation_steps: 4
 gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
 learning_rate: 1.0e-04
 lr_scheduler_type: cosine
 warmup_steps: 2
 
 # --- Sequence Length & Packing ---
 max_length: 2048
-packing: true
+packing: false
 
 # --- Output ---
 output_dir: checkpoints/sft-path-check-ministral-3-3b

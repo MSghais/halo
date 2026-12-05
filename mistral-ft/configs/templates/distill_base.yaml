@@ -1,24 +1,19 @@
 # Teacher-distill method skeleton for compose_config.py — no model / teacher / dataset.
-# Knobs copied from distill_path_check.yaml. Path-check YAMLs stay frozen plumbing artifacts.
 # use_chunked_distillation_loss: required for large-vocab logits (e.g. Ministral 131k).
+
+# --- Model knobs ---
+use_liger_kernel: false
 
 # --- Distillation ---
 distill_loss: kl_divergence
 distill_alpha: 0.5
 use_chunked_distillation_loss: true
 
-# --- LoRA (path check memory path; recipe smoke uses full FT on pruned student) ---
+# --- LoRA (language model only) ---
 use_peft: true
 lora_r: 16
 lora_alpha: 16
-lora_target_modules:
-- q_proj
-- k_proj
-- v_proj
-- o_proj
-- gate_proj
-- up_proj
-- down_proj
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
 
 # --- Training ---
 per_device_train_batch_size: 1
@@ -29,7 +24,10 @@ learning_rate: 5.0e-05
 lr_scheduler_type: cosine
 warmup_steps: 2
 gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
 max_length: 2048
+packing: false
 test_size: 0.02
 conversation_field: messages
 
@@ -39,11 +37,9 @@ save_total_limit: 1
 save_only_model: true
 
 # --- Logging ---
-# Trackio SQLite under HF_HOME/trackio (Modal: hf-cache volume). Local-only — no Space.
 logging_steps: 1
 logging_first_step: true
-report_to: trackio
-project: halo-competition-modal
+report_to: none
 enable_efficiency_metrics: true
 dataloader_num_workers: 2
 remove_unused_columns: false

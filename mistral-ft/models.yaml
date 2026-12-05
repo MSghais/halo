@@ -1,27 +1,42 @@
 # Student / teacher registry for compose_config.py.
 # Distill requires matching tokenizer_family (Halo refuses mismatched tokenizers).
 # role: track = Mistral post-training submission path; plumbing = local/Modal path smoke only.
+# Instruct students use the Hub chat template (chat_template: null). Base students need the
+# workshop jinja under configs/templates/; compose emits a checkout-relative path.
 version: 1
 
 students:
+  # Primary track student — matches Halo examples/sft/ministral3/* Instruct BF16 recipes.
+  ministral3-8b-instruct:
+    model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+    tokenizer_family: ministral3-instruct-2512
+    role: track
+    chat_template: null
+    assistant_message_template: "[/INST]"
+  ministral3-14b-instruct:
+    model_name_or_path: mistralai/Ministral-3-14B-Instruct-2512-BF16
+    tokenizer_family: ministral3-instruct-2512
+    role: track
+    chat_template: null
+    assistant_message_template: "[/INST]"
+  # Later / Base path checks. Hub Base releases ship no chat_template.
   ministral3-3b-base:
     model_name_or_path: mistralai/Ministral-3-3B-Base-2512
     tokenizer_family: ministral3-base-2512
     role: track
-    chat_template: /configs/templates/ministral3-ultrachat.jinja
+    chat_template: templates/ministral3-ultrachat.jinja
     assistant_message_template: "[/INST]"
-  # Same fr_regulated mix / evals; scale only after the 3B pilot lifts domain metrics.
   ministral3-8b-base:
     model_name_or_path: mistralai/Ministral-3-8B-Base-2512
     tokenizer_family: ministral3-base-2512
     role: track
-    chat_template: /configs/templates/ministral3-ultrachat.jinja
+    chat_template: templates/ministral3-ultrachat.jinja
     assistant_message_template: "[/INST]"
   ministral3-14b-base:
     model_name_or_path: mistralai/Ministral-3-14B-Base-2512
     tokenizer_family: ministral3-base-2512
     role: track
-    chat_template: /configs/templates/ministral3-ultrachat.jinja
+    chat_template: templates/ministral3-ultrachat.jinja
     assistant_message_template: "[/INST]"
   minicpm5-1b:
     model_name_or_path: openbmb/MiniCPM5-1B

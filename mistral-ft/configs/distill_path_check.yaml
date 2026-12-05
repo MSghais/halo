@@ -1,17 +1,14 @@
 # Teacher-distill PATH CHECK — stock 3B-Base student <- 8B-Base teacher.
-# PATH RESULT ONLY. Do NOT write peak memory / tok/s over the brainstorm's 1.6–1.9B estimate
-# (~26–30 GB student). That estimate is for the pruned student (recipe smoke, later).
-# Keep LoRA: Halo's shipped teacher-distill recipe keeps both models on every rank.
-# use_chunked_distillation_loss: required for 131k-vocab logits.
-# Adapted from Halo examples/distillation/qwen3_5/distill-*.yaml field set.
+# PATH RESULT ONLY. Not a claim.
+# Checkout-relative paths; Modal rewrites mistral-ft/configs/ → /configs/.
 # Launch (Modal):
-#   modal run modal/halo_app.py::launch \
+#   HALO_HF_PUSH=0 modal run mistral-ft/modal/halo_app.py::launch \
 #     --method teacher-distill --config distill_path_check.yaml --max-steps 20
-# Probe after run: student params receive gradient; teacher params do not.
 
 # --- Models (same tokenizer family; Base repos share tekken.json) ---
 model_name_or_path: mistralai/Ministral-3-3B-Base-2512
 teacher_model: mistralai/Ministral-3-8B-Base-2512
+use_liger_kernel: false
 
 # --- Distillation ---
 distill_loss: kl_divergence
@@ -21,23 +18,15 @@ use_chunked_distillation_loss: true
 # --- Dataset ---
 dataset: allenai/tulu-3-sft-mixture
 conversation_field: messages
-# Base has no chat_template; same Ministral-3 [INST] layout as sft_path_check.yaml.
-chat_template: /configs/templates/ministral3-ultrachat.jinja
+chat_template: mistral-ft/configs/templates/ministral3-ultrachat.jinja
 assistant_message_template: "[/INST]"
 test_size: 0.02
 
-# --- LoRA (path check memory path; recipe smoke uses full FT on pruned student) ---
+# --- LoRA (language model only) ---
 use_peft: true
 lora_r: 16
 lora_alpha: 16
-lora_target_modules:
-- q_proj
-- k_proj
-- v_proj
-- o_proj
-- gate_proj
-- up_proj
-- down_proj
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
 
 # --- Training ---
 per_device_train_batch_size: 1
@@ -48,7 +37,10 @@ learning_rate: 5.0e-05
 lr_scheduler_type: cosine
 warmup_steps: 2
 gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
 max_length: 2048
+packing: false
 
 # --- Output ---
 output_dir: checkpoints/distill-path-check-ministral-3b-from-8b
