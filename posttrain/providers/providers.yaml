@@ -1,16 +1,19 @@
-# OpenAI-compatible chat endpoints for the LLM judge, chosen with JUDGE_PROVIDER.
-# model is the default JUDGE_MODEL for that provider; base_url the default JUDGE_BASE_URL.
-# Ids and URLs come from each provider's docs: confirm the id against its model list and
-# its price before a full run. openai has no default model: set JUDGE_MODEL.
+# OpenAI-compatible inference providers. base_url is the chat-completions root, model the
+# default served id (null: the caller must name one), api_key_env the variable that holds the key
+# (a gitignored .env; see .env.example). Ids and URLs come from each provider's docs: confirm the
+# id against its model list and its price before a full run.
 version: 1
 
 providers:
   openai:
     base_url: https://api.openai.com/v1
     model: null
+    api_key_env: OPENAI_API_KEY
   baseten:
     base_url: https://inference.baseten.co/v1
     model: deepseek-ai/DeepSeek-V4-Pro
+    api_key_env: BASETEN_API_KEY
   nebius:
     base_url: https://api.tokenfactory.nebius.com/v1
     model: deepseek-ai/DeepSeek-V3
+    api_key_env: NEBIUS_API_KEY
