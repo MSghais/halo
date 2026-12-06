@@ -349,16 +349,21 @@ benchmarks:
     config: checks
     split: train
     task: null
-    reason: "agentic file-output tasks graded by rubric + LLM judges (ArtificialAnalysis/Stirrup harness); ::evaluate skips"
-    metric: null
+    reason: "Stirrup agent + LLM-judged rubric: modal/agent_eval_app.py, not lm-eval"
+    harness: stirrup
+    metric: rubric_pass_rate,judge
+    also: [accuracy_pass_rate,judge, critical_insight_pass_rate,judge]
+    judge: true
     task_type: agent
   automationbench:
     display: AutomationBench
     aa_index: [v5]
     hf_dataset: null
     task: null
-    reason: "no official HF dataset; agent harness in zapier/AutomationBench (AA scores a private 657-task split); ::evaluate skips"
-    metric: null
+    reason: "public 600 tasks in zapier/AutomationBench (AA scores a private 657-task split): modal/agent_eval_app.py"
+    harness: automationbench
+    metric: pass_rate,automationbench
+    also: [avg_score,automationbench]
     task_type: agent
   gdp_pdf:
     display: GDP.pdf
@@ -371,11 +376,12 @@ benchmarks:
   terminal_bench:
     display: Terminal-Bench 4.1
     aa_index: [v5]
-    hf_dataset: harborframework/terminal-bench   # pin Hub tag v4.1.0 (66 tasks); main moves with each release
+    hf_dataset: harborframework/terminal-bench   # harbor registry terminal-bench/terminal-bench@v4.1.0 (66 tasks)
     split: test
     task: null
-    reason: "runs via harbor (mini-swe-agent), not lm-eval; ::evaluate skips"
-    metric: null
+    reason: "harbor + mini-swe-agent: modal/agent_eval_app.py, not lm-eval"
+    harness: harbor
+    metric: pass_at_1,harbor
     task_type: agent
   critpt:
     display: CritPt
@@ -552,11 +558,12 @@ benchmarks:
   terminal_bench_science:
     display: Terminal-Bench Science
     aa_index: [v5]   # AA v5.0.2 scores Terminal-Bench-Science 0.1
-    hf_dataset: harborframework/terminal-bench-science
+    hf_dataset: harborframework/terminal-bench-science   # harbor registry terminal-bench-science/terminal-bench-science@0.1.0
     split: test
     task: null
-    reason: "runs via harbor, not lm-eval; ::evaluate skips"
-    metric: null
+    reason: "harbor + mini-swe-agent: modal/agent_eval_app.py, not lm-eval"
+    harness: harbor
+    metric: pass_at_1,harbor
     task_type: agent
   supergpqa_science:
     display: SuperGPQA (science, no math)

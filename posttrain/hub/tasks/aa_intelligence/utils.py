@@ -71,8 +71,10 @@ def _record_usage(**counts: int) -> None:
             _usage[name] += count
 
 
-def _chat(settings: dict[str, str], prompt: str, response_format: dict | None) -> str:
-    body: dict[str, Any] = {"model": settings["model"], "messages": [{"role": "user", "content": prompt}]}
+def _chat(settings: dict[str, str], prompt: str | list[dict], response_format: dict | None) -> str:
+    """One judge reply; ``prompt`` is a single user turn or a full chat message list."""
+    messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
+    body: dict[str, Any] = {"model": settings["model"], "messages": messages}
     if settings["effort"]:
         body["reasoning_effort"] = settings["effort"]
     if response_format:
@@ -104,14 +106,26 @@ def _chat(settings: dict[str, str], prompt: str, response_format: dict | None) -
     raise RuntimeError(f"judge unreachable after {JUDGE_RETRIES} attempts")
 
 
+def _parallel(fn, items: list) -> list:
+    workers = int(os.environ.get("JUDGE_MAX_CONCURRENCY", JUDGE_DEFAULT_CONCURRENCY))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(fn, items))
+
+
 def _judge_all(resps: list[list[str]], docs: list[dict], grade) -> list[list[str]]:
     settings = _judge_settings()
     jobs = [(doc, r) for doc, rs in zip(docs, resps) for r in rs]
-    workers = int(os.environ.get("JUDGE_MAX_CONCURRENCY", JUDGE_DEFAULT_CONCURRENCY))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        verdicts = iter(list(pool.map(lambda job: grade(settings, *job), jobs)))
+    verdicts = iter(_parallel(lambda job: grade(settings, *job), jobs))
     logger.info("judge %s via %s: usage %s", settings["model"], settings["base_url"], judge_usage())
     return [[next(verdicts) for _ in rs] for rs in resps]
+
+
+def judge_messages(conversations: list[list[dict]], response_format: dict | None = None) -> list[str]:
+    """The configured judge's reply to each chat message list, in order, graded in parallel."""
+    settings = _judge_settings()
+    replies = _parallel(lambda messages: _chat(settings, messages, response_format), conversations)
+    logger.info("judge %s via %s: usage %s", settings["model"], settings["base_url"], judge_usage())
+    return replies
 
 
 # ---------------------------------------------------------------- HLE

@@ -1,0 +1,363 @@
+"""Agentic AA Intelligence Index evals on Modal: vLLM-served model + agent harnesses.
+
+One GPU function serves the model (a run's checkpoint, merged when it is an adapter, or a Hub
+model) with Halo's vLLM image behind an API-keyed tunnel; CPU functions drive the harnesses
+hub/benchmarks.yaml names under `harness:` and write halo-eval/v1 results beside lm-eval's.
+
+From the repo root:
+
+  modal run posttrain/modal/agent_eval_app.py::evaluate --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+      --benchmarks terminal_bench --n-tasks 2 --label smoke      # smoke: 2 tasks each
+  modal run posttrain/modal/agent_eval_app.py::evaluate --run-id <run_id>   # every harness benchmark
+
+Briefcase grading needs the `llm-judge` secret (as release_app.py); harbor creates Modal
+Sandboxes from inside its container.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+import modal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from posttrain.datasets.catalog_lib import load_benchmarks  # noqa: E402
+from posttrain.hub.agentic import automationbench, briefcase, terminal_bench  # noqa: E402
+from posttrain.layout import CONTAINER_MOUNT_IGNORE, CONTAINER_REPO_ROOT, POSTTRAIN_DIR, TRACK_ENV  # noqa: E402
+from posttrain.modal.release_app import (  # noqa: E402
+    HF_CACHE_PATH,
+    RUNS_PATH,
+    TRACK,
+    _find_model_dir,
+    _hf_secret,
+    _judge_secret,
+    _slug,
+    hf_cache_vol,
+    runs_vol,
+)
+from posttrain.modal.release_app import image as halo_eval_image  # noqa: E402
+
+APP_NAME = "halo-competition-agent-eval"
+VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0"
+SERVED_MODEL = "student"
+VLLM_PORT = 8000
+VLLM_STARTUP_SEC = 30 * 60
+MAX_OUTPUT_TOKENS = 16384
+AGENT_TIMEOUT_SEC = 24 * 60 * 60
+# What importing this app needs in every image (posttrain.layout, release_app, launch).
+_APP_IMPORT_DEPS = ("pyyaml>=6", "ruamel.yaml")
+
+_env = {
+    "HF_HOME": HF_CACHE_PATH,
+    "HUGGINGFACE_HUB_CACHE": f"{HF_CACHE_PATH}/hub",
+    "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
+    TRACK_ENV: TRACK.name,
+}
+
+
+def _with_posttrain(image: modal.Image) -> modal.Image:
+    return image.add_local_dir(
+        str(POSTTRAIN_DIR), remote_path=f"{CONTAINER_REPO_ROOT}/posttrain", ignore=CONTAINER_MOUNT_IGNORE
+    )
+
+
+serve_image = _with_posttrain(
+    modal.Image.from_registry(VLLM_IMAGE)
+    .entrypoint([])
+    .pip_install(*_APP_IMPORT_DEPS)
+    # The image's dev mode adds unauthenticated admin routes; the tunnel is public.
+    .env({**_env, "VLLM_SERVER_DEV_MODE": "0", "PYTHONPATH": f"/opt/vllm_patches:/opt/nccl_compat:{CONTAINER_REPO_ROOT}"})
+)
+harbor_image = _with_posttrain(
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install(f"harbor[modal]=={terminal_bench.HARBOR_VERSION}", *_APP_IMPORT_DEPS)
+    .env({**_env, "PYTHONPATH": CONTAINER_REPO_ROOT})
+)
+automationbench_image = _with_posttrain(
+    modal.Image.debian_slim(python_version="3.13")
+    .apt_install("git")
+    .pip_install("uv", *_APP_IMPORT_DEPS)
+    .run_commands(
+        f"git clone {automationbench.REPO_URL} /opt/automationbench",
+        f"cd /opt/automationbench && git checkout {automationbench.COMMIT} && uv sync --frozen",
+    )
+    .env({**_env, "PYTHONPATH": CONTAINER_REPO_ROOT})
+)
+# AA-Briefcase's documented sandbox stack; the agent driver, its sandboxes and the grader share it.
+briefcase_image = _with_posttrain(
+    modal.Image.debian_slim(python_version="3.13")
+    .apt_install(
+        "texlive-latex-base", "texlive-latex-recommended", "texlive-latex-extra", "texlive-pictures",
+        "texlive-fonts-recommended", "latexmk", "libreoffice-calc", "libreoffice-impress",
+        "libreoffice-writer", "pandoc", "tesseract-ocr", "ffmpeg", "imagemagick", "ghostscript",
+        "default-jre-headless", "chromium", "jq", "git", "fonts-dejavu", "sudo",
+    )
+    .pip_install(
+        f"stirrup=={briefcase.STIRRUP_VERSION}", "numpy", "pandas", "polars", "scipy", "matplotlib", "plotly", "scikit-learn",
+        "python-docx", "python-pptx", "openpyxl", "pymupdf", "pdfplumber", "reportlab", "weasyprint",
+        "pillow", "opencv-python-headless", "moviepy", "huggingface_hub", *_APP_IMPORT_DEPS,
+    )
+    .run_commands("useradd -m -u 1000 -s /bin/bash user", "echo 'user ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/user")
+    .env({**_env, "MPLBACKEND": "Agg", "PYTHONPATH": CONTAINER_REPO_ROOT})
+)
+
+app = modal.App(APP_NAME)
+
+
+# ---------------------------------------------------------------- model
+
+
+@app.function(image=halo_eval_image, cpu=8, memory=96 * 1024, timeout=2 * 60 * 60,
+              volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol}, secrets=[_hf_secret])
+def remote_merge_adapter(run_id: str) -> str:
+    """Merge a run's LoRA adapter into its base once; returns the merged directory on the runs volume."""
+    import torch  # noqa: PLC0415 — supplied by the Halo image
+    import transformers  # noqa: PLC0415
+    from peft import PeftModel  # noqa: PLC0415
+
+    runs_vol.reload()
+    merged = Path(RUNS_PATH) / run_id / "merged"
+    if (merged / "config.json").is_file():
+        return str(merged)
+    adapter_dir = _find_model_dir(Path(RUNS_PATH) / run_id / "output")
+    base = json.loads((adapter_dir / "adapter_config.json").read_text())["base_model_name_or_path"]
+    model_type = transformers.AutoConfig.from_pretrained(base).model_type
+    model_cls = transformers.Mistral3ForConditionalGeneration if model_type == "mistral3" else transformers.AutoModelForCausalLM
+    model = PeftModel.from_pretrained(model_cls.from_pretrained(base, torch_dtype=torch.bfloat16), str(adapter_dir))
+    staging = merged.with_name("merged.partial")
+    shutil.rmtree(staging, ignore_errors=True)
+    model.merge_and_unload().save_pretrained(staging, safe_serialization=True)
+    transformers.AutoProcessor.from_pretrained(base).save_pretrained(staging)
+    # The run's saved tokenizer carries its trained chat template; it wins over the base's.
+    if (adapter_dir / "tokenizer_config.json").is_file():
+        transformers.AutoTokenizer.from_pretrained(adapter_dir).save_pretrained(staging)
+    staging.rename(merged)
+    runs_vol.commit()
+    return str(merged)
+
+
+def _serve_args(model_path: str, api_key: str, max_model_len: int, vllm_args: str) -> list[str]:
+    return [
+        "vllm", "serve", model_path,
+        "--served-model-name", SERVED_MODEL,
+        "--api-key", api_key,
+        "--host", "0.0.0.0", "--port", str(VLLM_PORT),
+        "--max-model-len", str(max_model_len),
+        "--enable-auto-tool-choice", "--tool-call-parser", "mistral",
+        # AA's non-reasoning settings for every harness, whatever each client sends.
+        "--override-generation-config", json.dumps({"temperature": 0.0, "max_new_tokens": MAX_OUTPUT_TOKENS}),
+        *shlex.split(vllm_args),
+    ]
+
+
+def _wait_healthy(proc: subprocess.Popen, log: Path) -> None:
+    deadline = time.time() + VLLM_STARTUP_SEC
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"vLLM exited with {proc.returncode}:\n{log.read_text()[-4000:]}")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{VLLM_PORT}/health", timeout=5) as resp:
+                if resp.status == 200:
+                    return
+        except OSError:
+            pass
+        time.sleep(10)
+    raise TimeoutError(f"vLLM not healthy after {VLLM_STARTUP_SEC}s:\n{log.read_text()[-4000:]}")
+
+
+# ---------------------------------------------------------------- harnesses
+
+
+@app.function(image=harbor_image, cpu=4, memory=16 * 1024, timeout=AGENT_TIMEOUT_SEC, volumes={RUNS_PATH: runs_vol})
+def run_terminal_bench(benchmark: str, base_url: str, api_key: str, out_dir: str, n_concurrent: int, n_tasks: int) -> dict:
+    """harbor + mini-swe-agent on Modal Sandboxes; the agent inside each sandbox calls ``base_url``."""
+    jobs_dir = Path(out_dir) / "harbor"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    config = terminal_bench.write_agent_config(benchmark, Path(f"/tmp/{benchmark}_mini.yaml"))
+    job_name = benchmark
+    shutil.rmtree(jobs_dir / job_name, ignore_errors=True)
+    # harbor's Modal preflight wants token variables; inside a container Modal uses the
+    # container's own identity and ignores them.
+    env = {**os.environ, "OPENAI_API_KEY": api_key,
+           "MODAL_TOKEN_ID": os.environ.get("MODAL_TOKEN_ID", "in-container"),
+           "MODAL_TOKEN_SECRET": os.environ.get("MODAL_TOKEN_SECRET", "in-container")}
+    argv = terminal_bench.build_harbor_argv(
+        benchmark, served_model=SERVED_MODEL, base_url=base_url, config_file=config,
+        jobs_dir=jobs_dir, job_name=job_name, n_concurrent=n_concurrent, n_tasks=n_tasks,
+    )
+    subprocess.run(argv, check=True, env=env)
+    runs_vol.commit()
+    return terminal_bench.score_job(jobs_dir / job_name)
+
+
+@app.function(image=automationbench_image, cpu=4, memory=16 * 1024, timeout=AGENT_TIMEOUT_SEC, volumes={RUNS_PATH: runs_vol})
+def run_automationbench(base_url: str, api_key: str, out_dir: str, n_concurrent: int, n_tasks: int) -> dict:
+    export = Path(out_dir) / "automationbench.json"
+    export.parent.mkdir(parents=True, exist_ok=True)
+    argv = automationbench.build_argv(
+        served_model=SERVED_MODEL, base_url=base_url, export_json=export,
+        max_concurrent=n_concurrent, num_examples=n_tasks or -1,
+    )
+    subprocess.run(argv, check=True, cwd="/opt/automationbench", env={**os.environ, "OPENAI_API_KEY": api_key})
+    runs_vol.commit()
+    return automationbench.score_export(export)
+
+
+@app.function(image=briefcase_image, cpu=4, memory=16 * 1024, timeout=AGENT_TIMEOUT_SEC,
+              volumes={RUNS_PATH: runs_vol, HF_CACHE_PATH: hf_cache_vol}, secrets=[_hf_secret, _judge_secret])
+def run_briefcase(base_url: str, api_key: str, out_dir: str, n_tasks: int, max_model_len: int, vision: bool) -> dict:
+    """Stirrup agent per task in its own offline sandbox, then the LLM judge on the rubric checks."""
+    from huggingface_hub import snapshot_download  # noqa: PLC0415 — supplied by the Briefcase image
+
+    from posttrain.hub.agentic.briefcase_agent import run_task  # noqa: PLC0415 — needs stirrup
+    from posttrain.hub.agentic.briefcase_artifacts import deliverable_blocks  # noqa: PLC0415 — needs office libs
+
+    inputs_root = f"briefcase/{briefcase.REVISION}"
+    root = Path(HF_CACHE_PATH) / inputs_root
+    snapshot_download(briefcase.DATASET, repo_type="dataset", revision=briefcase.REVISION,
+                      local_dir=root, ignore_patterns=["submissions/*"])
+    hf_cache_vol.commit()
+    tasks = briefcase.load_tasks(root)[: n_tasks or None]
+    out = Path(out_dir) / "briefcase"
+
+    async def run_all() -> list[dict]:
+        return await asyncio.gather(*(
+            run_task(root, task, out_dir=out / task["task_id"], image=briefcase_image, inputs=hf_cache_vol,
+                     inputs_root=inputs_root, served_model=SERVED_MODEL, base_url=base_url, api_key=api_key,
+                     # Below the server's limit so Stirrup summarizes before vLLM rejects a request.
+                     context_window_tokens=max_model_len - MAX_OUTPUT_TOKENS, max_output_tokens=MAX_OUTPUT_TOKENS,
+                     vision=vision)
+            for task in tasks
+        ))
+
+    runs = asyncio.run(run_all())
+    submissions = {
+        r["task_id"]: {name: deliverable_blocks(out / r["task_id"] / name) for name in r["submitted"]} for r in runs
+    }
+    graded_ids = {t["task_id"] for t in tasks}
+    result = briefcase.grade(root, {k: v for k, v in submissions.items() if k in graded_ids})
+    (out / "verdicts.json").write_text(json.dumps({"runs": runs, "verdicts": result.pop("verdicts")}, indent=2))
+    runs_vol.commit()
+    return result
+
+
+_HARNESS_FUNCTIONS = {
+    "harbor": lambda bench, a: run_terminal_bench.spawn(bench, a["base_url"], a["api_key"], a["out_dir"], a["concurrency"], a["n_tasks"]),
+    "automationbench": lambda bench, a: run_automationbench.spawn(a["base_url"], a["api_key"], a["out_dir"], a["concurrency"], a["n_tasks"]),
+    "stirrup": lambda bench, a: run_briefcase.spawn(a["base_url"], a["api_key"], a["out_dir"], a["n_tasks"], a["max_model_len"], a["vision"]),
+}
+
+
+# ---------------------------------------------------------------- orchestration
+
+
+@app.function(image=serve_image, gpu=TRACK.gpu, timeout=AGENT_TIMEOUT_SEC,
+              volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol}, secrets=[_hf_secret])
+def remote_agent_evaluate(
+    benchmarks: list[str], run_id: str = "", model: str = "", label: str = "", n_tasks: int = 0,
+    max_model_len: int = 65536, vllm_args: str = "", concurrency: int = 16, vision: bool = True,
+) -> dict:
+    """Serve one model and run each benchmark's harness against it; writes halo-eval/v1 results."""
+    if bool(run_id) == bool(model):
+        raise ValueError("pass exactly one of --run-id (trained run) or --model (Hub model)")
+    runs_vol.reload()
+    harness = {b: load_benchmarks()[b]["harness"] for b in benchmarks}
+    if run_id:
+        model_dir = _find_model_dir(Path(RUNS_PATH) / run_id / "output")
+        model_path = remote_merge_adapter.remote(run_id) if (model_dir / "adapter_config.json").is_file() else str(model_dir)
+        runs_vol.reload()
+        out_root = Path(RUNS_PATH) / run_id / "eval"
+    else:
+        model_path = model
+        out_root = Path(RUNS_PATH) / "baselines" / _slug(model) / "eval"
+    started = datetime.now(timezone.utc)
+    label = label or started.strftime("%Y%m%dT%H%M%SZ")
+    out_dir = out_root / _slug(label)
+    artifacts = out_dir / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    runs_vol.commit()
+
+    api_key = secrets.token_urlsafe(32)
+    log = artifacts / "vllm.log"
+    with log.open("w") as log_file:
+        proc = subprocess.Popen(_serve_args(model_path, api_key, max_model_len, vllm_args),
+                                stdout=log_file, stderr=subprocess.STDOUT)
+    try:
+        _wait_healthy(proc, log)
+        with modal.forward(VLLM_PORT) as tunnel:
+            args = {"base_url": f"{tunnel.url}/v1", "api_key": api_key, "out_dir": str(artifacts),
+                    "concurrency": concurrency, "n_tasks": n_tasks, "max_model_len": max_model_len, "vision": vision}
+            calls = {b: _HARNESS_FUNCTIONS[harness[b]](b, args) for b in benchmarks}
+            scores = {b: call.get() for b, call in calls.items()}
+    finally:
+        proc.terminate()
+        proc.wait(timeout=120)
+
+    summary = {
+        "schema": "halo-eval/v1",
+        "subject": "run" if run_id else "baseline",
+        "run_id": run_id or None,
+        "label": label,
+        "model": {"pretrained": model_path},
+        "harness": "agentic",
+        "served_by": VLLM_IMAGE,
+        "tasks_requested": benchmarks,
+        "limit": n_tasks or None,
+        "max_model_len": max_model_len,
+        "vllm_args": vllm_args,
+        "started_at": started.isoformat(),
+        "elapsed_sec": round((datetime.now(timezone.utc) - started).total_seconds(), 1),
+        "claim": False,
+        "tasks": {
+            b: {
+                "metrics": {k: {"value": v, "stderr": None} for k, v in s["metrics"].items()},
+                "n": s["n"], "n_errored": s.get("n_errored"), "harness": harness[b],
+                "n_original": None, "num_fewshot": None, "version": None, "parent": None, "subtasks": None,
+            }
+            for b, s in scores.items()
+        },
+    }
+    (out_dir / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
+    runs_vol.commit()
+    summary["path"] = str(out_dir)
+    return summary
+
+
+@app.local_entrypoint()
+def evaluate(
+    run_id: str = "",
+    model: str = "",
+    benchmarks: str = "",
+    label: str = "",
+    n_tasks: int = 0,
+    max_model_len: int = 65536,
+    vllm_args: str = "",
+    concurrency: int = 16,
+    no_vision: bool = False,
+) -> None:
+    """Agentic benchmarks (hub/benchmarks.yaml rows with `harness:`); --n-tasks > 0 is a smoke."""
+    table = load_benchmarks()
+    runnable = sorted(b for b, spec in table.items() if spec.get("harness") in _HARNESS_FUNCTIONS)
+    chosen = [b.strip() for b in benchmarks.split(",") if b.strip()] or runnable
+    unknown = [b for b in chosen if b not in runnable]
+    if unknown:
+        raise SystemExit(f"not agentic benchmarks: {unknown}; choose from {runnable}")
+    summary = remote_agent_evaluate.remote(
+        chosen, run_id=run_id, model=model, label=label, n_tasks=n_tasks, max_model_len=max_model_len,
+        vllm_args=vllm_args, concurrency=concurrency, vision=not no_vision,
+    )
+    print(json.dumps(summary, indent=2, default=str))
+    rel = summary["path"].removeprefix(RUNS_PATH + "/")
+    print(f"\nfetch: modal volume get halo-competition-runs {rel} runs/{rel}")

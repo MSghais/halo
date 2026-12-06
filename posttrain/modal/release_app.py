@@ -40,7 +40,12 @@ import modal
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_benchmarks  # noqa: E402
+from posttrain.datasets.catalog_lib import (  # noqa: E402
+    judge_model_name,
+    judged_tasks,
+    lm_eval_tasks,
+    load_benchmarks,
+)
 from posttrain.experiments import baseline_cache_key, lm_eval_model_name  # noqa: E402
 from posttrain.launch import RUNS_REMOTE  # noqa: E402
 from posttrain.layout import (  # noqa: E402
@@ -83,7 +88,7 @@ image = (
 
 app = modal.App(APP_NAME, image=image)
 _hf_secret = modal.Secret.from_name("huggingface")
-# JUDGE_API_KEY, JUDGE_MODEL, optional JUDGE_BASE_URL: read by hub/tasks/aa_intelligence.
+# JUDGE_API_KEY, JUDGE_MODEL or JUDGE_PROVIDER, optional JUDGE_BASE_URL: read by hub/tasks/aa_intelligence.
 _judge_secret = modal.Secret.from_name("llm-judge")
 
 # Files never uploaded: optimizer / RNG state, and anything that might hold a token.
@@ -262,10 +267,12 @@ def _evaluate(
     if not task_list:
         raise ValueError("no lm-eval tasks: pass --tasks or run on a composed config")
     judged = judged_tasks(task_list, bench_map)
-    if judged and not (os.environ.get("JUDGE_API_KEY") and os.environ.get("JUDGE_MODEL")):
+    judge_model = judge_model_name(os.environ) if judged else None
+    if judged and not (os.environ.get("JUDGE_API_KEY") and judge_model):
         raise ValueError(
             f"tasks {judged} are LLM-judged: run them through remote_evaluate_judged, whose Modal "
-            "secret `llm-judge` must hold JUDGE_API_KEY and JUDGE_MODEL"
+            "secret `llm-judge` must hold JUDGE_API_KEY and JUDGE_MODEL or a JUDGE_PROVIDER "
+            "with a default model (hub/judge_providers.yaml)"
         )
 
     cache_path = None
@@ -275,7 +282,7 @@ def _evaluate(
             "tokenizer_revision": tokenizer_revision, "tasks": task_list, "limit": limit,
             "num_fewshot": num_fewshot, "batch_size": batch_size, "apply_chat_template": apply_chat_template,
             "seed": seed, "lm_eval_version": getattr(lm_eval, "__version__", None), "halo_image": TRACK.halo_image,
-            "judge_model": os.environ.get("JUDGE_MODEL") if judged else None,
+            "judge_model": judge_model,
         }
         cache_path = out_root.parent / "cache" / f"{baseline_cache_key(settings, _evaluator_files())}.json"
         if reuse_baseline and cache_path.is_file():
@@ -367,7 +374,7 @@ def _evaluate(
         "harness": "lm-eval",
         "lm_eval_version": getattr(lm_eval, "__version__", None),
         "halo_image": TRACK.halo_image,
-        "judge_model": os.environ.get("JUDGE_MODEL") if judged else None,
+        "judge_model": judge_model,
         "tasks_requested": task_list,
         "limit": limit or None,
         "apply_chat_template": apply_chat_template,

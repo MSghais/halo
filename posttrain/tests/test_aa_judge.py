@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks
+from posttrain.datasets.catalog_lib import judge_model_name, judged_tasks, lm_eval_tasks
 
 _UTILS = Path(__file__).resolve().parent.parent / "hub" / "tasks" / "aa_intelligence" / "utils.py"
 _spec = importlib.util.spec_from_file_location("aa_judge_utils", _UTILS)
@@ -30,12 +30,19 @@ class FakeJudge:
 
             def do_POST(self):
                 outer.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                if self.path != "/v1/chat/completions":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
                 if outer.fail_first:
                     outer.fail_first -= 1
                     self.send_response(503)
                     self.end_headers()
                     return
-                body = json.dumps({"choices": [{"message": {"content": outer.contents.pop(0)}}]}).encode()
+                body = json.dumps({
+                    "choices": [{"message": {"content": outer.contents.pop(0)}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 7},
+                }).encode()
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(body)
@@ -111,12 +118,54 @@ class JudgeClientTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(RuntimeError, "JUDGE_API_KEY"):
             judge.judge_omniscience([["x"]], [OMNI_DOC])
 
+    def test_provider_preset_supplies_base_url_and_deepseek_model(self):
+        env = {"JUDGE_API_KEY": "k", "JUDGE_PROVIDER": "nebius"}
+        with patch.dict(os.environ, env, clear=True):
+            got = judge._judge_settings()
+        self.assertEqual(got["base_url"], "https://api.tokenfactory.nebius.com/v1")
+        self.assertTrue(got["model"].startswith("deepseek-ai/"))
+
+    def test_explicit_model_and_url_override_the_provider_preset(self):
+        env = {"JUDGE_API_KEY": "k", "JUDGE_PROVIDER": "baseten", "JUDGE_MODEL": "m", "JUDGE_BASE_URL": "http://x/v1/"}
+        with patch.dict(os.environ, env, clear=True):
+            got = judge._judge_settings()
+        self.assertEqual((got["model"], got["base_url"]), ("m", "http://x/v1"))
+
+    def test_provider_without_default_model_needs_judge_model(self):
+        with patch.dict(os.environ, {"JUDGE_API_KEY": "k"}, clear=True), self.assertRaisesRegex(RuntimeError, "JUDGE_MODEL"):
+            judge._judge_settings()
+
+    def test_unknown_provider_fails_loud(self):
+        with patch.dict(os.environ, {"JUDGE_API_KEY": "k", "JUDGE_PROVIDER": "nope"}, clear=True), \
+                self.assertRaisesRegex(RuntimeError, "not one of"):
+            judge._judge_settings()
+
+    def test_provider_defaults_match_the_catalog_helper(self):
+        for provider in ("baseten", "nebius"):
+            env = {"JUDGE_API_KEY": "k", "JUDGE_PROVIDER": provider}
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(judge._judge_settings()["model"], judge_model_name(os.environ))
+
+    def test_usage_counts_provider_tokens_and_retries(self):
+        fake = FakeJudge(["A", "B"], fail_first=1)
+        self.addCleanup(fake.close)
+        before = judge.judge_usage()
+        with patch.dict(os.environ, fake.env), patch.object(judge.time, "sleep"):
+            judge.judge_omniscience([["x"], ["y"]], [OMNI_DOC, OMNI_DOC])
+        after = judge.judge_usage()
+        self.assertEqual(after["calls"] - before["calls"], 2)
+        self.assertEqual(after["retries"] - before["retries"], 1)
+        self.assertEqual(after["prompt_tokens"] - before["prompt_tokens"], 200)
+        self.assertEqual(after["completion_tokens"] - before["completion_tokens"], 14)
+
     def test_client_error_is_not_retried(self):
         fake = FakeJudge([])
         self.addCleanup(fake.close)
         env = {**fake.env, "JUDGE_BASE_URL": fake.env["JUDGE_BASE_URL"] + "/missing"}
-        with patch.dict(os.environ, env), self.assertRaisesRegex(RuntimeError, "judge HTTP"):
+        with patch.dict(os.environ, env), patch.object(judge.time, "sleep") as sleep, \
+                self.assertRaisesRegex(RuntimeError, "judge HTTP 404"):
             judge._chat(judge._judge_settings(), "p", None)
+        sleep.assert_not_called()
 
 
 class PromptTests(unittest.TestCase):

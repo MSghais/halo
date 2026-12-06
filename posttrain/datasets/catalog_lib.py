@@ -16,6 +16,7 @@ except ImportError:  # pragma: no cover
 
 CATALOG_PATH = Path(__file__).resolve().parent / "catalog.yaml"
 BENCHMARKS_PATH = Path(__file__).resolve().parent.parent / "hub" / "benchmarks.yaml"
+JUDGE_PROVIDERS_PATH = BENCHMARKS_PATH.with_name("judge_providers.yaml")
 
 
 def require_yaml() -> None:
@@ -34,6 +35,16 @@ def load_benchmarks(path: Path | None = None) -> dict:
     require_yaml()
     data = yaml.safe_load((path or BENCHMARKS_PATH).read_text(encoding="utf-8")) or {}
     return data.get("benchmarks") or {}
+
+
+def judge_model_name(env: dict[str, str]) -> str | None:
+    """The judge model a run bills: ``JUDGE_MODEL``, else the default of its ``JUDGE_PROVIDER`` row."""
+    require_yaml()
+    providers = yaml.safe_load(JUDGE_PROVIDERS_PATH.read_text(encoding="utf-8"))["providers"]
+    provider = env.get("JUDGE_PROVIDER", "openai")
+    if provider not in providers:
+        raise ValueError(f"JUDGE_PROVIDER {provider!r} is not one of {sorted(providers)}")
+    return env.get("JUDGE_MODEL") or providers[provider]["model"]
 
 
 def as_list(val: object) -> list:

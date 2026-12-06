@@ -193,7 +193,8 @@ def _fmt(v: dict | None) -> str:
 def _task_to_bench(benchmarks: dict) -> dict[str, tuple[str, dict]]:
     out = {}
     for bid, spec in benchmarks.items():
-        task = spec.get("task", bid)
+        # A harness row (task: null) reports its results under its benchmark id.
+        task = spec.get("task", bid) or (bid if spec.get("harness") else None)
         if task:
             out[task] = (bid, spec)
     return out
@@ -281,7 +282,7 @@ def build(args: argparse.Namespace) -> str:
                     if filt and filt != "none" else metric_name
                 ) + (f" (mean over {comparison['repeats']} seeds)" if comparison else ""),
                 metric_value=round(float(val["value"]), 4),
-                source_name="Self-reported (lm-eval)",
+                source_name=f"Self-reported ({spec.get('harness') or 'lm-eval'})",
                 source_url=f"https://huggingface.co/{args.repo_id}/tree/main/eval",
             ))
 
