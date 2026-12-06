@@ -114,7 +114,7 @@ def _call(root: Path, state: dict, key: str, function, **kwargs) -> dict:
     return result
 
 
-def _score(root: Path, state: dict, subject: str) -> list[dict]:
+def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -> list[dict]:
     spec = state["eval_spec"]
     training = YAML(typ="safe").load(state["training_config"])
     model = training["model_name_or_path"]
@@ -131,6 +131,7 @@ def _score(root: Path, state: dict, subject: str) -> list[dict]:
             limit=spec["limit"], num_fewshot=spec["num_fewshot"],
             batch_size=spec["batch_size"], apply_chat_template=spec["apply_chat_template"],
             base_model=model, model_revision=revision, tokenizer=model, tokenizer_revision=revision,
+            **({"reuse_baseline": reuse_baseline} if subject == "baseline" else {}),
         ))
     return results
 
@@ -159,8 +160,12 @@ def run(
     retry_failed: bool = False,
     report_to_none: bool = False,
     trackio: bool = True,
+    rerun_baseline: bool = False,
 ) -> None:
     """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id.
+
+    The baseline of a pinned base model is read from the runs volume when an earlier run
+    evaluated it with the same settings and evaluator; ``--rerun-baseline`` evaluates it again.
 
     The training stage logs to a per-run Trackio SQLite. ``--no-trackio`` leaves the
     recipe's ``report_to`` (``none`` once frozen). ``--report-to-none`` does the same
@@ -231,7 +236,7 @@ def run(
         sys.stdout.write("trackio: off\n")
     sys.stdout.flush()
     if stage in {"all", "baseline"}:
-        _score(root, state, "baseline")
+        _score(root, state, "baseline", reuse_baseline=not rerun_baseline)
     if stage in {"all", "train"}:
         if any(f"baseline-{seed}" not in state["results"] for seed in spec["seeds"]):
             raise ValueError("complete the baseline stage before training")

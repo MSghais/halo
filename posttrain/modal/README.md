@@ -58,10 +58,30 @@ Evaluation loads `Mistral3ForConditionalGeneration` and runs text tasks with no 
 uses the text tower. A change to this loader changes the experiment source digest, so resume
 of an experiment started on the previous code is refused.
 
-The evaluation YAML declares `name`, `tasks`, `seeds`, `limit`, `num_fewshot`,
-`apply_chat_template` and `batch_size`. Tasks are executable lm-eval names, not catalog domain
-names; MATH-500 is not wired in this workshop. For a full evaluation, use `limit: 0` and
+The evaluation YAML declares `name`, `domain`, `seeds`, `limit`, `num_fewshot`,
+`apply_chat_template` and `batch_size`, plus either `tasks` or `roles`. `domain` is a
+`datasets/catalog.yaml` domain. Without `tasks`, the tasks are the lm-eval names of the
+domain's `eval_benchmarks` whose role is in `roles` (default: every role), mapped through
+`hub/benchmarks.yaml`; a benchmark with no lm-eval task (MATH-500 today) is printed as
+skipped. Explicit `tasks` must hold every primary task of the domain, and a domain whose
+primary benchmark maps to no task is refused. For a full evaluation, use `limit: 0` and
 three distinct seeds. That alone does not establish submission readiness.
+
+The baseline stage reuses a base model's scores: `remote_evaluate` caches every baseline
+at a pinned commit under `/runs/baselines/<model>/cache/<key>.json`, the key covering the
+model and tokenizer revisions, tasks, `limit`, `num_fewshot`, `batch_size`, chat template,
+seed, lm-eval version, image and the evaluator's code and `hub/tasks/` files. A later
+experiment with the same settings reads it (`cache.hit: true` in its baseline result)
+instead of evaluating again; `--rerun-baseline` forces a fresh evaluation. The training
+step always runs, and so does the trained evaluation.
+
+The SFT recipes split `test_size` off the training data and evaluate it with
+`eval_on_start: true`, so step 0 is the base model's held-out loss. The training result
+records `heldout_loss` (base, last evaluation, its step) from the final checkpoint's
+`trainer_state.json`, and `comparison.json` carries it. The last evaluation is the final
+step only when `eval_steps` divides the run. A config that evaluates without
+`eval_on_start` is refused before training, and one that recorded no held-out loss is
+refused at compare.
 
 Each experiment prints its ID and saves `state.json`, `training-config.yaml`,
 `evaluation-spec.yaml`, `provenance.json`, per-seed summaries in `baseline/` and `trained/`,

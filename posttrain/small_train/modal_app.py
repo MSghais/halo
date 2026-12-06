@@ -319,18 +319,20 @@ def sweep(
     for c in cfgs:
         print(f"  {c['run_id']}")
 
-    # Pre-warm base-model lm-eval once per (student, task list) so cells don't race.
+    # Pre-warm base-model lm-eval once per student over every task its cells need, so
+    # parallel cells read the per-task cache instead of evaluating the same task twice.
     if not skip_lm_eval:
-        need: dict[tuple, tuple] = {}
+        need: dict[str, list[str]] = {}
         for c in cfgs:
-            t, _ = catalog_data.domain_tasks(c["domain"]) if c["domain"] else ([], [])
-            t = t + [x for x in c["extra_tasks"] if x not in t]
-            if t:
-                need[(c["student"] or "", tuple(t))] = (c["student"] or "", t)
+            srcs = catalog_data.sources_by_ids(c["sources"]) if c["sources"] else []
+            t, _ = catalog_data.cell_tasks(c["domain"], srcs, extra=c["extra_tasks"])
+            have = need.setdefault(c["student"] or "", [])
+            have += [x for x in t if x not in have]
+        need = {st: t for st, t in need.items() if t}
         if need:
-            print(f"baselines: {len(need)} (cached after the first sweep)")
+            print(f"baselines: {len(need)} student(s); cached tasks are not evaluated again")
             calls = [remote_baseline.spawn(st or None, t, eval_limit, eval_batch_size, seed)
-                     for st, t in need.values()]
+                     for st, t in need.items()]
             for call in calls:
                 call.get()
 

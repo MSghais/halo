@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from posttrain.experiments import compare_evaluations, heldout_loss, lm_eval_model_name, load_eval_spec
+from posttrain.experiments import baseline_cache_key, compare_evaluations, heldout_loss, lm_eval_model_name, load_eval_spec
 
 
 def evaluation(seed, score, subject="baseline"):
@@ -106,6 +106,18 @@ class ComparisonTests(unittest.TestCase):
                 compare_evaluations([before], [after])
             after[key] = "pinned"
             self.assertEqual(compare_evaluations([before], [after])["settings"][key], "pinned")
+
+
+class BaselineCacheKeyTests(unittest.TestCase):
+    def test_key_changes_with_any_setting_or_evaluator_file_and_ignores_order(self):
+        settings = {"model": "org/m", "model_revision": "a" * 40, "tasks": ["gsm8k"], "limit": 0, "seed": 1}
+        files = {"release_app.py": b"v1", "tasks/x.yaml": b"t"}
+        key = baseline_cache_key(settings, files)
+        self.assertEqual(key, baseline_cache_key(dict(reversed(settings.items())), dict(reversed(files.items()))))
+        for changed in ({**settings, "seed": 2}, {**settings, "model_revision": "b" * 40},
+                        {**settings, "tasks": ["gsm8k", "ifeval"]}):
+            self.assertNotEqual(key, baseline_cache_key(changed, files))
+        self.assertNotEqual(key, baseline_cache_key(settings, {**files, "release_app.py": b"v2"}))
 
 
 class HeldoutLossTests(unittest.TestCase):

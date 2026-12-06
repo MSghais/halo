@@ -579,6 +579,19 @@ def eval_domains(domain: str | None, sources: list[Source]) -> list[str]:
     return sorted({entries[s.entry_id].get("domain") for s in sources} & set(domains))
 
 
+def cell_tasks(domain: str | None, sources: list[Source], tasks: list[str] = (),
+               extra: list[str] = ()) -> tuple[list[str], list[str]]:
+    """A cell's lm-eval tasks (explicit, else its eval domains' benchmarks, then ``extra``) and the benchmarks skipped."""
+    out, skipped = list(tasks), []
+    if not out:
+        for name in eval_domains(domain, sources):
+            found, missed = domain_tasks(name)
+            out += [t for t in found if t not in out]
+            skipped += missed
+    out += [t for t in extra if t not in out]
+    return out, skipped
+
+
 def build_benchmark_index(domains: list[str]) -> tuple[BenchmarkIndex, dict]:
     """Index every eval split the domains' eval_benchmarks name (any role), and per-benchmark load stats.
 

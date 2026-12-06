@@ -274,7 +274,11 @@ def usable_lm_tasks(tasks: list[str]) -> list[str]:
 
 
 def lm_eval_model(model, tok, tasks: list[str], *, limit: int, batch_size: int, seed: int) -> dict:
-    """lm-eval on an in-memory model. Returns {task: {metric, value, metrics}}."""
+    """lm-eval on an in-memory model, one task per call. Returns {task: {metric, value, metrics}}.
+
+    One call per task keeps a score independent of the other tasks requested, so a base
+    score cached per task is the one a combined run would give.
+    """
     import lm_eval
     from lm_eval.models.huggingface import HFLM
     from lm_eval.tasks import TaskManager
@@ -284,62 +288,86 @@ def lm_eval_model(model, tok, tasks: list[str], *, limit: int, batch_size: int, 
         catalog_data.log("[lm-eval] no loadable tasks; skipping")
         return {}
     bench = catalog_data.load_benchmarks()
-    unsafe = any((bench.get(t) or {}).get("unsafe_code") for t in tasks)
-    if unsafe:
+    if any((bench.get(t) or {}).get("unsafe_code") for t in tasks):
         os.environ["HF_ALLOW_CODE_EVAL"] = "1"
     model.config.use_cache = True
     model.eval()
     lm = HFLM(pretrained=model, tokenizer=tok, batch_size=batch_size)
-    res = lm_eval.simple_evaluate(
-        model=lm,
-        tasks=tasks,
-        task_manager=TaskManager(include_path=str(catalog_data.ROOT / "hub" / "tasks")),
-        limit=limit or None,
-        apply_chat_template=True,
-        fewshot_as_multiturn=True,
-        random_seed=seed,
-        numpy_random_seed=seed,
-        torch_random_seed=seed,
-        fewshot_random_seed=seed,
-        confirm_run_unsafe_code=unsafe,
-        log_samples=False,
-    )
+    manager = TaskManager(include_path=str(catalog_data.ROOT / "hub" / "tasks"))
     out: dict = {}
-    for task, metrics in (res.get("results") or {}).items():
-        key, val = catalog_data.headline_metric(task, metrics)
-        out[task] = {
-            "metric": key,
-            "value": val,
-            "metrics": {k: v for k, v in metrics.items() if isinstance(v, (int, float))},
-        }
+    for task in tasks:
+        res = lm_eval.simple_evaluate(
+            model=lm,
+            tasks=[task],
+            task_manager=manager,
+            limit=limit or None,
+            apply_chat_template=True,
+            fewshot_as_multiturn=True,
+            random_seed=seed,
+            numpy_random_seed=seed,
+            torch_random_seed=seed,
+            fewshot_random_seed=seed,
+            confirm_run_unsafe_code=bool((bench.get(task) or {}).get("unsafe_code")),
+            log_samples=False,
+        )
+        for name, metrics in (res.get("results") or {}).items():
+            key, val = catalog_data.headline_metric(name, metrics)
+            out[name] = {
+                "metric": key,
+                "value": val,
+                "metrics": {k: v for k, v in metrics.items() if isinstance(v, (int, float))},
+            }
     return out
 
 
-def baseline_key(student: str, tasks: list[str], limit: int, seed: int) -> str:
+# Part of the base-score cache key: a change to how scores are produced invalidates them.
+LM_EVAL_SOURCE = inspect.getsource(lm_eval_model)
+
+
+def baseline_key(spec: dict, *, limit: int, batch_size: int, seed: int) -> str:
+    """Digest of every input a base score depends on besides its task: model, evaluator, task files."""
     import lm_eval
 
-    raw = json.dumps(
-        [student, sorted(tasks), limit, seed, getattr(lm_eval, "__version__", "?")]
-    )
-    return hashlib.sha1(raw.encode()).hexdigest()[:12]
+    digest = hashlib.sha256(json.dumps([
+        {k: spec.get(k) for k in ("model_name_or_path", "revision", "chat_template", "trust_remote_code")},
+        limit, batch_size, seed, getattr(lm_eval, "__version__", "?"), LM_EVAL_SOURCE,
+    ]).encode())
+    for path in sorted((catalog_data.ROOT / "hub" / "tasks").rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts:
+            digest.update(str(path.relative_to(catalog_data.ROOT)).encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
 
 
 def baseline(student: str | None, tasks: list[str], *, limit: int, batch_size: int, seed: int,
              runs_dir: Path) -> dict:
-    """Base-model lm-eval, cached on the runs volume per (student, tasks, limit, seed)."""
+    """Base-model lm-eval, cached per task under runs_dir/baselines; evaluates only the tasks missing there."""
     if not tasks:
         return {}
     student, spec = student_spec(student)
-    path = runs_dir / "baselines" / student / f"{baseline_key(student, tasks, limit, seed)}.json"
-    if path.is_file():
-        return json.loads(path.read_text())["tasks"]
-    catalog_data.log(f"[lm-eval] no cached baseline for {student}; evaluating base model")
+    root = runs_dir / "baselines" / student / baseline_key(spec, limit=limit, batch_size=batch_size, seed=seed)
+    scores: dict = {}
+    missing = []
+    for task in tasks:
+        path = root / f"{task}.json"
+        if path.is_file():
+            scores.update(json.loads(path.read_text())["results"])
+        else:
+            missing.append(task)
+    catalog_data.log(f"[lm-eval] base {student}: {len(tasks) - len(missing)} task(s) cached, "
+                     f"evaluating {missing or 'none'}")
+    if not missing:
+        return scores
     tok = load_tokenizer(spec)
     model = load_model(spec, "lora")  # plain bf16 load
-    scores = lm_eval_model(model, tok, tasks, limit=limit, batch_size=batch_size, seed=seed)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"student": student, "tasks_requested": tasks, "limit": limit,
-                                "seed": seed, "tasks": scores}, indent=2) + "\n")
+    root.mkdir(parents=True, exist_ok=True)
+    for task in missing:
+        results = lm_eval_model(model, tok, [task], limit=limit, batch_size=batch_size, seed=seed)
+        if results:  # a task that failed to load is retried next time, not cached as empty
+            (root / f"{task}.json").write_text(json.dumps(
+                {"student": student, "task": task, "limit": limit, "seed": seed, "results": results},
+                indent=2) + "\n")
+        scores.update(results)
     del model
     _cuda_gc()
     return scores
@@ -370,20 +398,16 @@ def _cuda_gc() -> None:
 
 
 def resolve_cell(cfg: dict) -> tuple[list, list[str], list[str]]:
-    """(sources, skipped, lm-eval tasks) for a cell config; logs the domain benchmarks with no lm-eval task."""
+    """(sources, skipped, lm-eval tasks) for a cell config; logs the eval benchmarks with no lm-eval task."""
     if cfg.get("sources"):
         sources = catalog_data.sources_by_ids(cfg["sources"])
         skipped: list[str] = []
     else:
         sources, skipped = catalog_data.domain_sources(cfg["domain"], halo_only=cfg.get("halo_only", False))
-    tasks = list(cfg.get("tasks") or [])
-    if not tasks and cfg.get("domain"):
-        tasks, skipped_benchmarks = catalog_data.domain_tasks(cfg["domain"])
-        for reason in skipped_benchmarks:
-            catalog_data.log(f"[lm-eval] skip benchmark {reason}")
-    for t in cfg.get("extra_tasks") or []:
-        if t not in tasks:
-            tasks.append(t)
+    tasks, skipped_benchmarks = catalog_data.cell_tasks(
+        cfg.get("domain"), sources, cfg.get("tasks") or [], cfg.get("extra_tasks") or [])
+    for reason in skipped_benchmarks:
+        catalog_data.log(f"[lm-eval] skip benchmark {reason}")
     return sources, skipped, tasks
 
 

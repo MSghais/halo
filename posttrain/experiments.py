@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
 from collections.abc import Mapping, Sequence
@@ -130,6 +132,15 @@ def heldout_loss(log_history: Sequence[Mapping], global_step: int) -> dict | Non
         "base": base, "trained": trained, "delta": trained - base,
         "last_step": last_step, "global_step": global_step, "points": len(points),
     }
+
+
+def baseline_cache_key(settings: Mapping, files: Mapping[str, bytes]) -> str:
+    """Digest of every input a baseline evaluation's scores depend on: its settings and the evaluator's files."""
+    digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode())
+    for name in sorted(files):
+        digest.update(name.encode())
+        digest.update(files[name])
+    return digest.hexdigest()[:24]
 
 
 def _index_results(results: Sequence[dict], subject: str) -> dict[int, dict]:

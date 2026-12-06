@@ -26,17 +26,20 @@ class ContaminationTests(unittest.TestCase):
         hits = self.index.match("Solve: " + QUESTION.upper().replace(",", ""))
         self.assertEqual(hits, [("gsm8k", 0, "exact")])
 
-    def test_shared_window_is_a_near_duplicate(self):
-        partial = "Natalia sold clips to 48 of her friends in April and then she sold half as many pens"
-        self.assertEqual(self.index.match(partial), [("gsm8k", 0, "near")])
+    def test_reworded_template_is_a_near_duplicate(self):
+        template = QUESTION.replace("Natalia", "Bella").replace("48", "11")
+        self.assertEqual(self.index.match(template), [("gsm8k", 0, "near")])
 
-    def test_unrelated_and_short_text_do_not_match(self):
-        self.assertEqual(self.index.match("Natalia sold clips in April."), [])
+    def test_one_shared_phrase_or_drawing_code_is_not_a_match(self):
+        self.assertEqual(self.index.match("Natalia sold clips to 48 of her friends in April, and then"), [])
         self.assertFalse(self.index.add("boolq", 0, "is it true"))
+        drawing = "[asy] draw(A--B--C--cycle); label(\"$A$\", A, SW); label(\"$B$\", B, NW); label(\"$C$\", C, NE); [/asy]"
+        self.index.add("math_500", 1, f"Find the area of the triangle. {drawing}")
+        self.assertEqual(self.index.match(f"An unrelated problem about a square. {drawing}"), [])
 
     def test_report_counts_rows_by_kind_and_benchmark(self):
         rows = [chat(QUESTION), chat("What is the capital of France?"),
-                chat("Explain this.", "Natalia sold clips to 48 of her friends in April, and then she sold half")]
+                chat("Explain this.", QUESTION.replace("Natalia", "Bella").replace("48", "11"))]
         report = overlap_report(self.index, rows)
         self.assertEqual((report["rows_checked"], report["rows_exact"], report["rows_near"]), (3, 1, 1))
         self.assertEqual(report["by_benchmark"], {"gsm8k": 2})

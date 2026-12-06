@@ -41,7 +41,7 @@ import modal
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.datasets.catalog_lib import lm_eval_tasks, load_benchmarks  # noqa: E402
-from posttrain.experiments import lm_eval_model_name  # noqa: E402
+from posttrain.experiments import baseline_cache_key, lm_eval_model_name  # noqa: E402
 from posttrain.launch import RUNS_REMOTE  # noqa: E402
 from posttrain.layout import (  # noqa: E402
     CONTAINER_MOUNT_IGNORE,
@@ -89,6 +89,15 @@ _SKIP_UPLOAD = ("optimizer.pt", "scheduler.pt", "rng_state", ".env", "run.log")
 
 
 # ---------------------------------------------------------------- helpers
+
+
+def _evaluator_files() -> dict[str, bytes]:
+    """The code and custom task files a score depends on, keyed by a location-free name."""
+    files = {"release_app.py": Path(__file__).read_bytes(), "experiments.py": (POSTTRAIN_DIR / "experiments.py").read_bytes()}
+    for path in (HUB_DIR / "tasks").rglob("*"):
+        if path.is_file() and "__pycache__" not in path.parts:
+            files[str(path.relative_to(HUB_DIR))] = path.read_bytes()
+    return files
 
 
 def _find_model_dir(output: Path) -> Path:
@@ -226,7 +235,10 @@ def remote_evaluate(
     model_revision: str = "",
     tokenizer: str = "",
     tokenizer_revision: str = "",
+    reuse_baseline: bool = True,
 ) -> dict:
+    """lm-eval one model. A baseline at a pinned commit is cached on the runs volume under a key of
+    every setting and the evaluator's files, and returned from there when ``reuse_baseline``."""
     import lm_eval
 
     runs_vol.reload()
@@ -251,6 +263,22 @@ def remote_evaluate(
             print(f"skip {reason}")
     if not task_list:
         raise ValueError("no lm-eval tasks: pass --tasks or run on a composed config")
+
+    cache_path = None
+    if model and re.fullmatch(r"[0-9a-f]{40}", model_revision or ""):
+        settings = {
+            "model": model, "model_revision": model_revision, "tokenizer": tokenizer,
+            "tokenizer_revision": tokenizer_revision, "tasks": task_list, "limit": limit,
+            "num_fewshot": num_fewshot, "batch_size": batch_size, "apply_chat_template": apply_chat_template,
+            "seed": seed, "lm_eval_version": getattr(lm_eval, "__version__", None), "halo_image": TRACK.halo_image,
+        }
+        cache_path = out_root.parent / "cache" / f"{baseline_cache_key(settings, _evaluator_files())}.json"
+        if reuse_baseline and cache_path.is_file():
+            cached = json.loads(cache_path.read_text())
+            print(f"baseline cache hit: {cache_path.name} (evaluated as {cached['label']})")
+            return {**cached, "cache": {"hit": True, "key": cache_path.stem}}
+    elif model:
+        print(f"baseline not cached: revision {model_revision or 'main'!r} is not a pinned commit")
 
     margs = _model_args(model_dir, model or None, base_model)
     model_args = {k: v for k, v in margs.items() if k != "kind"}
@@ -348,6 +376,11 @@ def remote_evaluate(
     runs_vol.commit()
     hf_cache_vol.commit()
     summary["path"] = str(out_dir)
+    if cache_path is not None:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(summary, indent=2, default=str) + "\n")
+        runs_vol.commit()
+        summary["cache"] = {"hit": False, "key": cache_path.stem}
     return summary
 
 

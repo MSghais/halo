@@ -11,7 +11,7 @@ no number here is a submission claim.
 
 | File | Role |
 | --- | --- |
-| [`data.py`](data.py) | catalog → chat `messages` rows (messages / chat / alpaca / prompt+response); CPU `list` / `preview` / `tasks` |
+| [`data.py`](data.py) | catalog → chat `messages` rows (messages / chat / alpaca / prompt+response); CPU `list` / `preview` / `tasks` / `overlap` |
 | [`students.yaml`](students.yaml) | small students (default `qwen2.5-0.5b`) + `ministral3-3b-base` for a final check |
 | [`train_core.py`](train_core.py) | one cell: base eval → train → tuned eval |
 | [`modal_app.py`](modal_app.py) | Modal entrypoints `::train`, `::sweep`, `::logs`, `::baseline`, `::report` |
@@ -26,9 +26,24 @@ no number here is a submission claim.
 | `eval_loss` base → tuned | held-out rows streamed from the **same** sources (assistant tokens only) | Did the model learn this data? Is it already easy for the model (small drop) or noisy (no drop)? |
 | lm-eval tasks base → tuned | the domain's catalog `eval_benchmarks` mapped via [`../hub/benchmarks.yaml`](../hub/benchmarks.yaml), `--eval-limit` examples per task | Did it help the benchmark we care about? |
 | `--extra-tasks` | any lm-eval tasks, e.g. `arc_easy,hellaswag` | Did it break something else (forgetting)? |
+| `overlap` in `result.json` | train + held-out rows against every eval split the domain's `eval_benchmarks` name (any role), via [`../datasets/contamination.py`](../datasets/contamination.py) | Does the mix hold benchmark items, whole (`exact`) or reworded (`near`: at least 10% of the item's 13-token windows)? |
 
-Base-model lm-eval scores are cached on the volume per (student, tasks, limit, seed), so
-re-runs and sweeps only evaluate the base model once.
+Every run scores the base and the tuned model, locally (`local_run.py`) and on Modal. Base
+lm-eval scores are cached per task under `runs/baselines/<student>/<key>/<task>.json`
+(the `halo-small-train` volume on Modal, `small_train/runs/` locally). The key covers the
+student's model, revision and chat template, `--eval-limit`, `--eval-batch-size`, the seed,
+the lm-eval version, the scoring code and `hub/tasks/`; a run evaluates only the tasks
+missing there, and a task that fails to load is not cached. A sweep evaluates each
+student's base model once, before its cells. A cell given only `--sources` scores its
+sources' domain benchmarks. The base held-out loss is measured in every run (step 0),
+since it depends on the rows the run draws.
+
+The held-out rows come from each source's train split, not from a benchmark's test split.
+A domain benchmark with no lm-eval task is logged as skipped, and one whose eval split
+fails to load is listed under `overlap.benchmarks` with its error. The check reports and
+does not drop rows; `data.py overlap --domain <d> -n 5000` runs it alone and exits 1 on
+any overlap. Hendrycks MATH train holds reworded MATH-500 items, and GSM8K train holds
+templates of GSM8K test items.
 
 Unlike Halo, sources marked `include_in_halo: false` are trained on as long as a row
 converter exists (MetaMath, GSM8K-train, Hendrycks, Alpaca, Nemotron finance …). That way

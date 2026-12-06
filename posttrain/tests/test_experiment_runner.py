@@ -145,6 +145,8 @@ class ExperimentRunnerTests(unittest.TestCase):
             ):
                 self.assertEqual(before[1][key], after[1][key], key)
             self.assertEqual(before[1]["tokenizer_revision"], "pinned-sha")
+            self.assertTrue(before[1]["reuse_baseline"])
+            self.assertNotIn("reuse_baseline", after[1])
 
     def test_training_logs_to_trackio_unless_disabled(self):
         from posttrain.layout import load_track
@@ -154,6 +156,7 @@ class ExperimentRunnerTests(unittest.TestCase):
             ({}, True, False),
             ({"trackio": False}, False, True),
             ({"report_to_none": True}, False, True),
+            ({"rerun_baseline": True}, True, False),
         )
         for extra, expect_trackio, expect_none in cases:
             with self.subTest(extra or "default"):
@@ -172,6 +175,7 @@ class ExperimentRunnerTests(unittest.TestCase):
         parser.remote.return_value = "PASS\n"
         call = Mock()
         call.object_id = "fc-train"
+        reuse = []
         call.get.return_value = train_result or {
             "run_id": "trained-run", "heldout_loss": {"base": 1.5, "trained": 1.2},
         }
@@ -183,7 +187,8 @@ class ExperimentRunnerTests(unittest.TestCase):
                 "training_config": state["training_config"],
             })
 
-        def score(root, state, subject):
+        def score(root, state, subject, reuse_baseline=True):
+            reuse.append((subject, reuse_baseline))
             for seed in state["eval_spec"]["seeds"]:
                 state["results"][f"{subject}-{seed}"] = {"seed": seed}
 
@@ -201,6 +206,7 @@ class ExperimentRunnerTests(unittest.TestCase):
                     max_steps=1,
                     **extra,
                 )
+        self.assertEqual(reuse[0], ("baseline", not extra.get("rerun_baseline", False)))
         self.assertEqual(spawn.call_args.kwargs["trackio"], expect_trackio)
         self.assertEqual(spawn.call_args.kwargs["report_to_none"], expect_none)
         self.assertFalse(spawn.call_args.kwargs["push_settings"]["push"])
