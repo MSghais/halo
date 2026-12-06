@@ -1,0 +1,15 @@
+# Domains whose pages may be used as training or eval source material, with the licence label
+# stamped on each page. A starting point: confirm each site's terms before a run relies on it.
+# A host matches a domain or any subdomain of it; every other host is refused.
+version: 1
+
+allow:
+  sec.gov: us-gov-public-domain
+  nist.gov: us-gov-public-domain
+  nvd.nist.gov: us-gov-public-domain
+  cisa.gov: us-gov-public-domain
+  federalregister.gov: us-gov-public-domain
+  europa.eu: eu-reuse-cc-by-4.0
+  legifrance.gouv.fr: etalab-open-licence-2.0
+  legislation.gov.uk: ogl-v3.0
+  wikipedia.org: cc-by-sa-4.0

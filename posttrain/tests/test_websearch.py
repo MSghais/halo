@@ -1,17 +1,11 @@
-"""Web search backends: registry, Tavily parsing, cache, licence gate and the client."""
+"""Web search: Tavily parsing, cache, licence gate and the client."""
 
 import tempfile
 import unittest
 from pathlib import Path
 
-from posttrain.websearch import SearchClient, load_backends, load_policy, open_client, resolve_backend
-from posttrain.websearch.cache import DiskCache
-from posttrain.websearch.client import BACKEND_CLASSES
-from posttrain.websearch.licensing import LicensePolicy
+from posttrain.websearch import LicensePolicy, Page, SearchClient, load_policy, open_client
 from posttrain.websearch.tavily import EXTRACT_BATCH, TavilyBackend
-from posttrain.websearch.types import Page
-
-ENV = {"TAVILY_API_KEY": "tk"}
 
 
 class FakeTavily:
@@ -39,48 +33,38 @@ class FakeTavily:
         }
 
 
+def _backend(fake) -> TavilyBackend:
+    return TavilyBackend("tk", post=fake)
+
+
 def _client(fake, **kwargs) -> SearchClient:
-    return SearchClient(TavilyBackend(resolve_backend("tavily", env=ENV), fake), **kwargs)
+    kwargs.setdefault("cache_dir", None)
+    return SearchClient(_backend(fake), **kwargs)
 
 
-class BackendConfigTests(unittest.TestCase):
-    def test_key_comes_from_the_backends_variable(self):
-        got = resolve_backend("tavily", env=ENV)
-        self.assertEqual((got.api_key, got.base_url), ("tk", "https://api.tavily.com"))
-        self.assertEqual(got.capabilities, {"search", "extract"})
-
-    def test_explicit_fields_override_the_row(self):
-        got = resolve_backend("tavily", base_url="http://x/", api_key="k", env={})
-        self.assertEqual((got.base_url, got.api_key), ("http://x", "k"))
+class OpenClientTests(unittest.TestCase):
+    def test_key_comes_from_the_environment_or_the_argument(self):
+        self.assertEqual(open_client(env={"TAVILY_API_KEY": "tk"}, cache_dir=None).backend.api_key, "tk")
+        self.assertEqual(open_client(api_key="k", env={}, cache_dir=None).backend.api_key, "k")
 
     def test_missing_key_names_the_variable(self):
         with self.assertRaisesRegex(ValueError, "TAVILY_API_KEY"):
-            resolve_backend("tavily", env={})
-
-    def test_unknown_backend_fails_loud(self):
-        with self.assertRaisesRegex(ValueError, "not one of"):
-            resolve_backend("nope", api_key="k", env={})
-
-    def test_every_backend_in_the_registry_has_a_class_and_the_reverse(self):
-        self.assertEqual(set(load_backends()), set(BACKEND_CLASSES))
-
-    def test_open_client_builds_the_backend_class(self):
-        self.assertIsInstance(open_client("tavily", api_key="k").backend, TavilyBackend)
+            open_client(env={})
 
 
 class TavilyTests(unittest.TestCase):
     def test_search_parses_hits_and_sends_the_request(self):
         fake = FakeTavily()
-        backend = TavilyBackend(resolve_backend("tavily", env=ENV), fake)
+        backend = _backend(fake)
         hits = backend.search("q", max_results=3, domains=["sec.gov"], depth="advanced")
         url, body, key = fake.requests[0]
         self.assertEqual((url, key), ("https://api.tavily.com/search", "tk"))
         self.assertEqual((body["query"], body["max_results"], body["search_depth"], body["include_domains"]), ("q", 3, "advanced", ["sec.gov"]))
-        self.assertEqual([(h.url, h.title, h.snippet, h.score, h.backend) for h in hits][0], ("https://www.sec.gov/a", "A", "snip", 0.9, "tavily"))
+        self.assertEqual((hits[0].url, hits[0].title, hits[0].snippet, hits[0].score), ("https://www.sec.gov/a", "A", "snip", 0.9))
         self.assertEqual(backend.usage, {"calls": 1, "credits": 1})
 
     def test_extract_hashes_the_markdown_and_omits_unreadable_urls(self):
-        backend = TavilyBackend(resolve_backend("tavily", env=ENV), FakeTavily(unreadable=frozenset({"https://bad"})))
+        backend = _backend(FakeTavily(unreadable=frozenset({"https://bad"})))
         pages = backend.extract(["https://ok", "https://bad"])
         self.assertEqual([p.url for p in pages], ["https://ok"])
         self.assertEqual(len(pages[0].sha256), 64)
@@ -88,14 +72,9 @@ class TavilyTests(unittest.TestCase):
 
     def test_extract_batches_to_the_api_limit(self):
         fake = FakeTavily()
-        backend = TavilyBackend(resolve_backend("tavily", env=ENV), fake)
+        backend = _backend(fake)
         backend.extract([f"https://u{i}" for i in range(EXTRACT_BATCH + 1)])
         self.assertEqual([len(r[1]["urls"]) for r in fake.requests], [EXTRACT_BATCH, 1])
-
-    def test_crawl_is_unsupported(self):
-        backend = TavilyBackend(resolve_backend("tavily", env=ENV), FakeTavily())
-        with self.assertRaisesRegex(NotImplementedError, "crawl"):
-            backend.crawl("https://x")
 
 
 class LicensePolicyTests(unittest.TestCase):
@@ -124,11 +103,11 @@ class ClientTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.cache = DiskCache(Path(tmp.name))
+        self.cache = Path(tmp.name)
 
     def test_repeated_search_is_served_from_the_cache(self):
         fake = FakeTavily()
-        client = _client(fake, cache=self.cache)
+        client = _client(fake, cache_dir=self.cache)
         first = client.search("q")
         second = client.search("q")
         self.assertEqual(first, second)
@@ -137,14 +116,14 @@ class ClientTests(unittest.TestCase):
 
     def test_a_different_request_is_not_a_cache_hit(self):
         fake = FakeTavily()
-        client = _client(fake, cache=self.cache)
+        client = _client(fake, cache_dir=self.cache)
         client.search("q", max_results=3)
         client.search("q", max_results=4)
         self.assertEqual(len(fake.requests), 2)
 
     def test_extract_fetches_only_uncached_urls_and_keeps_order(self):
         fake = FakeTavily()
-        client = _client(fake, cache=self.cache)
+        client = _client(fake, cache_dir=self.cache)
         client.extract(["https://sec.gov/a"])
         pages = client.extract(["https://sec.gov/b", "https://sec.gov/a"])
         self.assertEqual(fake.requests[1][1]["urls"], ["https://sec.gov/b"])
@@ -153,8 +132,8 @@ class ClientTests(unittest.TestCase):
 
     def test_cached_pages_take_the_current_policy(self):
         fake = FakeTavily()
-        _client(fake, cache=self.cache).extract(["https://blog.example.com/b"])
-        widened = _client(fake, cache=self.cache, policy=LicensePolicy({"example.com": "cc0"}))
+        _client(fake, cache_dir=self.cache).extract(["https://blog.example.com/b"])
+        widened = _client(fake, cache_dir=self.cache, policy=LicensePolicy({"example.com": "cc0"}))
         page = widened.extract(["https://blog.example.com/b"])[0]
         self.assertEqual((page.allowed, page.license, len(fake.requests)), (True, "cc0", 1))
 
@@ -166,16 +145,16 @@ class ClientTests(unittest.TestCase):
 
     def test_offline_miss_raises_and_a_hit_needs_no_network(self):
         fake = FakeTavily()
-        _client(fake, cache=self.cache).search("q")
-        offline = _client(FakeTavily(), cache=self.cache, offline=True)
+        _client(fake, cache_dir=self.cache).search("q")
+        offline = _client(FakeTavily(), cache_dir=self.cache, offline=True)
         self.assertEqual(len(offline.search("q")), 2)
         with self.assertRaisesRegex(LookupError, "offline cache miss"):
             offline.search("other")
         self.assertEqual(offline.backend._post.requests, [])
 
     def test_offline_without_a_cache_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "offline needs a cache"):
-            _client(FakeTavily(), offline=True)
+        with self.assertRaisesRegex(ValueError, "offline needs a cache_dir"):
+            _client(FakeTavily(), cache_dir=None, offline=True)
 
 
 if __name__ == "__main__":

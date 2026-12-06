@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Local small-train commands for a 4 GB GPU (plain Transformers + PEFT, NOT Halo).
+# Run from anywhere:  bash posttrain/local-commands.sh help
+#
+# Defaults fit an RTX 3050 4 GB with minicpm5-1b (QLoRA, 384 tokens, batch 1) and read
+# only cached data (HF_HUB_OFFLINE=1). Override with env vars, e.g.
+#   STUDENT=qwen2.5-0.5b N_TRAIN=400 bash posttrain/local-commands.sh domain math
+# Extra arguments after a command go to small_train/local_run.py, e.g. --seed 1.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$HERE"
+PY="$HERE/.venv/bin/python"
+RUN=("$PY" small_train/local_run.py)
+DATA=("$PY" small_train/data.py)
+
+STUDENT="${STUDENT:-minicpm5-1b}"
+MODE="${MODE:-qlora}"
+N_TRAIN="${N_TRAIN:-200}"
+N_EVAL="${N_EVAL:-50}"
+MAX_LENGTH="${MAX_LENGTH:-384}"
+EVAL_POINTS="${EVAL_POINTS:-4}"
+EVAL_TASKS="${EVAL_TASKS:-}"      # lm-eval task names; empty = loss only
+EVAL_LIMIT="${EVAL_LIMIT:-50}"
+MIN_FREE_KB="${MIN_FREE_KB:-1500000}"
+
+export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
+export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+export TRACKIO_DIR="${TRACKIO_DIR:-$HERE/small_train/runs/trackio}"
+
+train_args() {
+  local args=(--student "$STUDENT" --mode "$MODE" --n-train "$N_TRAIN" --n-eval "$N_EVAL"
+    --max-length "$MAX_LENGTH" --batch-size 1 --grad-accum 4 --eval-batch-size 2
+    --eval-points "$EVAL_POINTS" --no-progress)
+  if [[ -n "$EVAL_TASKS" ]]; then
+    args+=(--tasks "$EVAL_TASKS" --eval-limit "$EVAL_LIMIT")
+  else
+    args+=(--skip-lm-eval)
+  fi
+  printf '%s\n' "${args[@]}"
+}
+
+guard() {
+  [[ -x "$PY" ]] || { echo "missing $PY: run 'uv sync --group local --group local-gpu --group small-train' in posttrain/" >&2; exit 1; }
+  local free
+  free=$(df --output=avail -k "$HERE" | tail -1)
+  (( free > MIN_FREE_KB )) || { echo "only $((free / 1024)) MB free; need $((MIN_FREE_KB / 1024)) MB" >&2; exit 1; }
+  nvidia-smi --query-gpu=name,memory.free --format=csv,noheader || { echo "no GPU" >&2; exit 1; }
+}
+
+train() {  # train <--domain|--sources> <value> [extra args]
+  local kind="$1" value="$2"; shift 2
+  local tag="${TAG:-local-$(date +%m%d-%H%M)}"
+  mapfile -t base < <(train_args)
+  guard
+  "${RUN[@]}" train "$kind" "$value" "${base[@]}" --tag "$tag" "$@"
+}
+
+train_custom() {  # train [--domain D | --sources IDS] [--student S] [--steps N] [--lr X] ... [--dry-run]
+  local extra=() dry=0 has_eval=0 has_tag=0 has_target=0
+  while (( $# )); do
+    case "$1" in
+      --dry-run) dry=1 ;;
+      --steps) extra+=(--max-steps "${2:?--steps needs a value}"); shift ;;
+      --eval-tasks) extra+=(--tasks "${2:?--eval-tasks needs a value}"); has_eval=1; shift ;;
+      --tasks) extra+=("$1" "${2:?}"); has_eval=1; shift ;;
+      --skip-lm-eval) extra+=("$1"); has_eval=1 ;;
+      --tag) extra+=("$1" "${2:?}"); has_tag=1; shift ;;
+      --domain|--sources) extra+=("$1" "${2:?}"); has_target=1; shift ;;
+      *) extra+=("$1") ;;
+    esac
+    shift
+  done
+  (( has_target )) || { echo "train needs --domain <name> or --sources <ids>" >&2; exit 1; }
+  local defaults=(--student "$STUDENT" --mode "$MODE" --n-train "$N_TRAIN" --n-eval "$N_EVAL"
+    --max-length "$MAX_LENGTH" --batch-size 1 --grad-accum 4 --eval-batch-size 2
+    --eval-points "$EVAL_POINTS" --no-progress)
+  (( has_eval )) || defaults+=(--skip-lm-eval)
+  (( has_tag )) || defaults+=(--tag "local-$(date +%m%d-%H%M)")
+  # argparse keeps the last value, so a flag you pass overrides a default above.
+  local cmd=("${RUN[@]}" train "${defaults[@]}" "${extra[@]}")
+  if (( dry )); then printf '%q ' "${cmd[@]}"; echo; return; fi
+  guard
+  local log="$HERE/small_train/runs/last-train.log"
+  mkdir -p "$(dirname "$log")"
+  echo "log: $log"
+  if "${cmd[@]}" >"$log" 2>&1; then
+    grep -E '^\[(local|eval)\]|^\[lm-eval' "$log" | tail -12
+    echo "done. next: bash local-commands.sh report <tag>   |   bash local-commands.sh trackio"
+  else
+    tail -25 "$log"; exit 1
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+Commands:
+  check                    GPU, disk, cached models and data per domain
+  models                   local students, plus each track's students and teachers
+  domains                  catalog domains (train/eval counts, Halo-ready)
+  list [domain]            domains as small_train sees them, or one domain's entries
+  preview <sources>        show converted rows (comma-separated entry ids)
+  smoke                    4-step run on UltraChat (~2 min), loss only
+  train [flags]            full control: domain/sources, student, steps, epochs, lr, ... (see below)
+  domain <name> [args]     train + before/after on a catalog domain (general, math, ...)
+  sources <ids> [args]     train on specific catalog entries, e.g. math_gsm8k_train
+  sweep <domains> [args]   one run per domain and per source, then a report
+  report [tag]             markdown + csv table of finished runs
+  logs <run id part>       step table of one run
+  runs                     runs in the local Trackio database
+  trackio                  open the dashboard at http://127.0.0.1:7860
+  help                     this text
+
+train flags (all optional except --domain or --sources; any local_run.py flag also passes through):
+  --domain D | --sources IDS     what to train on             --student S    model (see 'models')
+  --steps N (0 = use epochs)     --epochs E                   --lr 1e-4      learning rate (0 = mode default)
+  --lr-scheduler cosine          --warmup-ratio 0.03          --lora-r 16    --lora-alpha 32
+  --batch-size 1  --grad-accum 4 --max-length 384             --n-train N    --n-eval N
+  --eval-tasks gsm8k --eval-limit 50   --extra-tasks arc_easy  --skip-lm-eval
+  --eval-points 4  --seed 0  --tag NAME  --mode qlora  --dry-run (print the command only)
+
+Env: STUDENT (minicpm5-1b | qwen2.5-0.5b | smollm2-360m), MODE, N_TRAIN, N_EVAL, MAX_LENGTH,
+     EVAL_POINTS, EVAL_TASKS (e.g. gsm8k, arc_easy), EVAL_LIMIT, TAG, HF_HUB_OFFLINE=0 to allow downloads.
+
+Examples:
+  bash posttrain/local-commands.sh train --domain math --student qwen2.5-0.5b --steps 100 --lr 1e-4 --eval-tasks gsm8k --eval-limit 50
+  bash posttrain/local-commands.sh train --sources code_python_alpaca --epochs 1 --n-train 400 --lora-r 8 --dry-run
+  bash posttrain/local-commands.sh smoke
+  bash posttrain/local-commands.sh domain math
+  EVAL_TASKS=gsm8k EVAL_LIMIT=50 bash posttrain/local-commands.sh domain math
+  STUDENT=qwen2.5-0.5b bash posttrain/local-commands.sh sources code_python_alpaca
+  bash posttrain/local-commands.sh sweep general,math --seed 1
+
+Notes: no --save-model (the disk is small); NLTK blocks the ifeval task until ~/nltk_data is
+private (chmod go-w ~/nltk_data); code evals run model-written code, so EVAL_TASKS stays off for code.
+EOF
+}
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  check)
+    guard
+    free=$(df -h --output=avail "$HERE" | tail -1 | tr -d ' ')
+    echo "free disk: $free"
+    ls "${HF_HOME:-$HOME/.cache/huggingface}/hub" | grep -E "MiniCPM5-1B$|Qwen2.5-0.5B-Instruct|SmolLM2-360M-Instruct" || true
+    for d in general math code; do echo "-- $d"; "${DATA[@]}" cache --domain "$d" | tail -n +3; done ;;
+  models)
+    echo "== small_train students (local runs; STUDENT=<id>)"
+    "$PY" -c "import yaml; d = yaml.safe_load(open('small_train/students.yaml')); [print(f'  {k:20s} {v[\"model_name_or_path\"]}') for k, v in d['students'].items()]"
+    for t in tracks/*/; do
+      t="$(basename "$t")"
+      for kind in students teachers; do echo "== track $t $kind (Halo / Modal)"; POSTTRAIN_TRACK="$t" "$PY" scripts/compose_config.py list "$kind"; done
+    done ;;
+  domains) "$PY" datasets/list_catalog.py --domains ;;
+  list) if [[ $# -gt 0 ]]; then "${DATA[@]}" list --domain "$1"; else "${DATA[@]}" list; fi ;;
+  preview) "${DATA[@]}" preview --sources "${1:?entry ids}" -n 2 ;;
+  smoke) N_TRAIN=40 N_EVAL=20 EVAL_POINTS=2 TAG="${TAG:-smoke}" train --sources chat_ultrachat --max-steps 4 "$@" ;;
+  train) train_custom "$@" ;;
+  domain) train --domain "${1:?domain name}" "${@:2}" ;;
+  sources) train --sources "${1:?entry ids}" "${@:2}" ;;
+  sweep)
+    domains="${1:?domains}"; shift
+    tag="${TAG:-sweep-$(date +%m%d-%H%M)}"
+    mapfile -t base < <(train_args)
+    guard
+    "${RUN[@]}" sweep --domains "$domains" --modes "$MODE" --per-source "${base[@]}" --tag "$tag" "$@" ;;
+  report) "${RUN[@]}" report ${1:+--tag "$1"} ;;
+  logs) "${RUN[@]}" logs "${1:?run id part}" ;;
+  runs) "$HERE/.venv/bin/trackio" list runs --project halo-small-train ;;
+  trackio) exec "$HERE/.venv/bin/trackio" show --project halo-small-train --host 127.0.0.1 ;;
+  help|-h|--help) usage ;;
+  *) echo "unknown command: $cmd" >&2; usage >&2; exit 1 ;;
+esac
