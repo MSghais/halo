@@ -10,6 +10,9 @@
 # `hf_dataset` / `config` / `split` feed model-index `dataset.type/config/split`.
 # unsafe_code: true -> lm-eval executes model-written code (sandbox = the Modal container).
 # custom: true -> task YAML lives under hub/tasks/ (release_app.py passes include_path).
+# aa_index: [v3, v5] -> the Artificial Analysis Intelligence Index versions whose eval set
+#   the row reproduces (v3: Sep-Dec 2025; v5: v5.0.2, Nov 2026). Grouping only: scores use
+#   our harness, never AA's prompts or judges, so they are not an AA Index score.
 # Metric keys checked against lm-eval 0.4.13 task configs on 2026-12-02.
 version: 1
 
@@ -197,17 +200,160 @@ benchmarks:
     task_type: multiple-choice
   mmlu_pro:
     display: MMLU-Pro
+    aa_index: [v3]
     hf_dataset: TIGER-Lab/MMLU-Pro
     split: test
     metric: exact_match,custom-extract
     task_type: text-generation
   gpqa_diamond_cot_zeroshot:
     display: GPQA Diamond (0-shot CoT)
+    aa_index: [v3]
     hf_dataset: Idavidrein/gpqa
     config: gpqa_diamond
     split: train   # GPQA ships one split named train; it is the eval set
     metric: exact_match,flexible-extract
     also: [exact_match,strict-match]
+    task_type: text-generation
+
+  # ---------------- AA Intelligence Index v3-style core (Sep-Dec 2025 composition)
+  # mmlu_pro and gpqa_diamond_cot_zeroshot above are also v3. global_mmlu_fr feeds AA's
+  # Multilingual Index, not the Intelligence Index. Task names checked in lm-eval 0.4.13
+  # and HF splits checked on datasets-server on 2026-12-06.
+  aime25:
+    display: AIME 2025
+    aa_index: [v3]
+    hf_dataset: math-ai/aime25
+    split: test
+    metric: exact_match,none
+    task_type: text-generation
+  global_mmlu_fr:
+    display: Global-MMLU-Lite (French)
+    hf_dataset: CohereLabs/Global-MMLU-Lite
+    config: fr
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  ifbench:
+    display: IFBench
+    aa_index: [v3]
+    hf_dataset: allenai/IFBench_test
+    split: train   # IFBench_test ships one split named train; it is the eval set
+    task: null
+    reason: "not an lm-eval 0.4.13 task (run allenai/IFBench's evaluator); ::evaluate skips"
+    metric: null
+    task_type: text-generation
+  livecodebench:
+    display: LiveCodeBench (code generation)
+    aa_index: [v3]
+    hf_dataset: livecodebench/code_generation_lite
+    split: test
+    task: null
+    reason: "not an lm-eval 0.4.13 task; script-based dataset, run the LiveCodeBench repo; ::evaluate skips"
+    metric: null
+    unsafe_code: true
+    task_type: text-generation
+  hle:
+    display: Humanity's Last Exam (text-only)
+    aa_index: [v3]
+    hf_dataset: cais/hle   # gated: accept the terms on the Hub first
+    split: test
+    task: null
+    reason: "not an lm-eval 0.4.13 task; needs an LLM judge (centerforaisafety/hle); ::evaluate skips"
+    metric: null
+    task_type: text-generation
+  scicode:
+    display: SciCode
+    aa_index: [v3]
+    hf_dataset: SciCode1/SciCode
+    split: test
+    task: null
+    reason: "not an lm-eval 0.4.13 task; executes code against SciCode's test data (scicode-bench repo); ::evaluate skips"
+    metric: null
+    unsafe_code: true
+    task_type: text-generation
+  aa_lcr:
+    display: AA-LCR (long-context reasoning)
+    aa_index: [v3]
+    hf_dataset: ArtificialAnalysis/AA-LCR
+    split: test
+    task: null
+    reason: "not an lm-eval task; ~100k-token documents graded by an LLM judge; ::evaluate skips"
+    metric: null
+    task_type: text-generation
+  tau2_bench_telecom:
+    display: τ²-Bench (telecom)
+    aa_index: [v3]
+    hf_dataset: null
+    task: null
+    reason: "agent harness with a simulated user (sierra-research/tau2-bench), not lm-eval; ::evaluate skips"
+    metric: null
+    task_type: agent
+
+  # ---------------- AA Intelligence Index v5.0.2 public evals (Nov 2026 composition)
+  # Frontier-level: expect near-zero scores from an 8B model. terminal_bench_science
+  # (science umbrella below) is also v5. FrontierCode-AA 2.0 has no public set and is
+  # absent. HF ids checked on the Hub API on 2026-12-06.
+  aa_briefcase_lite:
+    display: AA-Briefcase-Lite
+    aa_index: [v5]
+    hf_dataset: ArtificialAnalysis/AA-Briefcase-Lite   # public sample; AA scores a private set
+    config: checks
+    split: train
+    task: null
+    reason: "agentic file-output tasks graded by rubric + LLM judges (ArtificialAnalysis/Stirrup harness); ::evaluate skips"
+    metric: null
+    task_type: agent
+  automationbench:
+    display: AutomationBench
+    aa_index: [v5]
+    hf_dataset: null
+    task: null
+    reason: "no official HF dataset; agent harness in zapier/AutomationBench (AA scores a private 657-task split); ::evaluate skips"
+    metric: null
+    task_type: agent
+  gdp_pdf:
+    display: GDP.pdf
+    aa_index: [v5]
+    hf_dataset: null   # AA cites surgeai/GDP.pdf, which the Hub does not serve publicly; Hub copies are unofficial mirrors
+    task: null
+    reason: "no official public HF dataset; PDF-grounded answers graded per rubric criterion by an LLM judge; ::evaluate skips"
+    metric: null
+    task_type: text-generation
+  terminal_bench:
+    display: Terminal-Bench 4.1
+    aa_index: [v5]
+    hf_dataset: harborframework/terminal-bench   # pin Hub tag v4.1.0 (66 tasks); main moves with each release
+    split: test
+    task: null
+    reason: "runs via harbor (mini-swe-agent), not lm-eval; ::evaluate skips"
+    metric: null
+    task_type: agent
+  critpt:
+    display: CritPt
+    aa_index: [v5]
+    hf_dataset: CritPt-Benchmark/CritPt   # 70 problems; answers are hidden (code stubs only)
+    split: train
+    task: null
+    reason: "answers are private; graded only by the CritPt grading server (critpt.com); ::evaluate skips"
+    metric: null
+    task_type: text-generation
+  aa_omniscience:
+    display: AA-Omniscience (public v1.1)
+    aa_index: [v5]
+    hf_dataset: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    task: null
+    reason: "needs an LLM answer matcher scoring accuracy and hallucination rate; ::evaluate skips"
+    metric: null
+    task_type: text-generation
+  hle_diamond:
+    display: HLE-Diamond
+    aa_index: [v5]
+    hf_dataset: cais/hle-diamond   # gated: accept the terms on the Hub first; split unverified (gated)
+    split: test
+    task: null
+    reason: "not an lm-eval 0.4.13 task; needs the official HLE LLM judge (centerforaisafety/hle); ::evaluate skips"
+    metric: null
     task_type: text-generation
 
   # ---------------- science umbrella (custom supergpqa_*: hub/tasks/science)
@@ -230,6 +376,7 @@ benchmarks:
   # Harbor agent harness, not lm-eval. Catalog stretch eval for science.
   terminal_bench_science:
     display: Terminal-Bench Science
+    aa_index: [v5]   # AA v5.0.2 scores Terminal-Bench-Science 0.1
     hf_dataset: harborframework/terminal-bench-science
     split: test
     task: null

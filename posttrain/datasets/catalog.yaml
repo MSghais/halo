@@ -1270,6 +1270,162 @@ entries:
         role: guard
     notes: Retention guard for every student size (3B/8B/14B).
 
+  # --- Artificial Analysis Intelligence Index eval sets (v3: Sep-Dec 2025; v5.0.2: Nov 2026) ---
+  # Our harness, not AA's prompts or judges: never cite as an AA Index score.
+  # Hub ids, splits and row counts checked on the Hub 2026-12-06.
+  - id: eval_aa_v3_core
+    domain: aa_intelligence_v3
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: reasoning
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: lm-eval 0.4.13 mmlu_pro, gpqa_diamond_cot_zeroshot, aime25
+    train: null
+    eval:
+      - benchmark: mmlu_pro
+        tool: lm-eval
+        hf_path: TIGER-Lab/MMLU-Pro
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 12032
+      - benchmark: gpqa_diamond_cot_zeroshot
+        tool: lm-eval
+        hf_path: Idavidrein/gpqa
+        subset: gpqa_diamond
+        split: train
+        train_policy: never
+        role: primary
+        n_nominal: 198
+      - benchmark: aime25
+        tool: lm-eval
+        hf_path: math-ai/aime25
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 30
+    notes: >
+      The lm-eval-runnable part of the v3 set. AIME 2025 is 30 problems with up to 32k
+      generated tokens each: noisy and slow, so read it over several seeds. mmlu_pro is
+      hours on one H100. GPQA is gated (accept terms on the Modal HF token's account).
+
+  - id: eval_aa_v3_harness
+    domain: aa_intelligence_v3
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: reasoning
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: upstream harnesses (no lm-eval 0.4.13 task)
+    train: null
+    eval:
+      - benchmark: ifbench
+        tool: ifbench   # allenai/IFBench evaluator
+        hf_path: allenai/IFBench_test
+        split: train
+        train_policy: never
+        role: stretch
+        n_nominal: 300
+      - benchmark: livecodebench
+        tool: livecodebench   # LiveCodeBench repo; script-based Hub dataset
+        hf_path: livecodebench/code_generation_lite
+        split: test
+        train_policy: never
+        role: stretch
+      - benchmark: hle
+        tool: hle   # centerforaisafety/hle, LLM judge
+        hf_path: cais/hle
+        split: test
+        train_policy: never
+        role: stretch
+      - benchmark: scicode
+        tool: scicode   # scicode-bench repo, executes model code
+        hf_path: SciCode1/SciCode
+        split: test
+        train_policy: never
+        role: stretch
+        n_nominal: 65
+      - benchmark: aa_lcr
+        tool: llm-judge
+        hf_path: ArtificialAnalysis/AA-LCR
+        split: test
+        train_policy: never
+        role: stretch
+        n_nominal: 100
+      - benchmark: tau2_bench_telecom
+        tool: tau2-bench   # sierra-research/tau2-bench, simulated user
+        train_policy: never
+        role: stretch
+    notes: >
+      Not wired into release_app.py: each needs its own harness or an LLM judge. HLE is
+      gated. LiveCodeBench must be scored on problems released after the student's data
+      cutoff, or the score measures contamination.
+
+  - id: eval_aa_v5_public
+    domain: aa_intelligence_v5
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: frontier_agentic
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: public parts of AA Intelligence Index v5.0.2 (artificialanalysis.ai/methodology)
+    train: null
+    eval:
+      - benchmark: aa_briefcase_lite
+        tool: stirrup   # ArtificialAnalysis/Stirrup harness, rubric + LLM judges
+        hf_path: ArtificialAnalysis/AA-Briefcase-Lite
+        subset: checks
+        split: train
+        train_policy: never
+        role: stretch
+        n_nominal: 63
+      - benchmark: automationbench
+        tool: automationbench   # zapier/AutomationBench; no official Hub dataset
+        train_policy: never
+        role: stretch
+      - benchmark: gdp_pdf
+        tool: llm-judge   # no official public Hub dataset
+        train_policy: never
+        role: stretch
+        n_nominal: 100
+      - benchmark: terminal_bench
+        tool: harbor   # `harbor run --repo <hub url>@v4.1.0 -a <agent> -m <model>`
+        hf_path: harborframework/terminal-bench
+        split: test
+        train_policy: never
+        role: stretch
+        n_nominal: 66
+      - benchmark: critpt
+        tool: critpt   # official grading server; answers are private
+        hf_path: CritPt-Benchmark/CritPt
+        split: train
+        train_policy: never
+        role: stretch
+        n_nominal: 70
+      - benchmark: aa_omniscience
+        tool: llm-judge
+        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+        split: test
+        train_policy: never
+        role: stretch
+        n_nominal: 300
+      - benchmark: hle_diamond
+        tool: hle   # centerforaisafety/hle, LLM judge
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: stretch
+        n_nominal: 1000
+    notes: >
+      Frontier-level agentic and expert evals: expect near-zero scores from an 8B student.
+      None runs through lm-eval. Terminal-Bench tasks ship tests/ and solution/ (answer
+      keys), and the Omniscience and Briefcase-Lite sets are public samples of AA's private
+      sets: never train or distill on any of them. FrontierCode-AA 2.0 has no public set.
+
 domains:
   general:
     sector: general
@@ -1646,3 +1802,42 @@ domains:
       - posttrain/datasets/out/fr_regulated/pilot_mix_train.jsonl
     notes: >
       Pilot SFT on Ministral-3-3B-Base. Do not change evals when scaling students.
+
+  aa_intelligence_v3:
+    sector: reasoning
+    description: >
+      Artificial Analysis Intelligence Index v3 eval set (Sep-Dec 2025): MMLU-Pro, GPQA
+      Diamond, AIME 2025 through lm-eval; IFBench, LiveCodeBench, HLE, SciCode, AA-LCR,
+      tau2-Bench through their own harnesses.
+    source: artificialanalysis.ai/methodology/intelligence-benchmarking (version history)
+    train_sources: []
+    eval_benchmarks:
+      - ref: eval_aa_v3_core
+        role: primary
+      - ref: eval_aa_v3_harness
+        role: stretch
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Eval-only. Our harness, not AA's: report as "AA v3 eval set", never as an AA
+      Intelligence Index score.
+
+  aa_intelligence_v5:
+    sector: reasoning
+    description: >
+      Public parts of the Artificial Analysis Intelligence Index v5.0.2 (Nov 2026):
+      AA-Briefcase-Lite, AutomationBench, GDP.pdf, Terminal-Bench 4.1,
+      Terminal-Bench-Science 0.1, CritPt, AA-Omniscience public v1.1, HLE-Diamond.
+    source: artificialanalysis.ai/methodology/intelligence-benchmarking
+    train_sources: []
+    eval_benchmarks:
+      - ref: eval_aa_v5_public
+        role: stretch
+      - ref: eval_terminal_bench_science
+        role: stretch
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Eval-only, and no primary: nothing here runs through lm-eval, so ::evaluate and
+      experiments.py refuse this domain until a harness is wired. About half of AA's v5
+      weight (Briefcase, FrontierCode, AutomationBench's split, CritPt answers) is private.
