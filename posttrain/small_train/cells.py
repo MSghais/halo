@@ -10,6 +10,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+import data as catalog_data
+
 MODES = ("lora", "qlora", "full")
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
@@ -22,9 +24,13 @@ def csv_list(s: str) -> list[str]:
 
 def run_id(cfg: dict) -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")[:-4]
-    what = cfg.get("domain") or "src"
+    what = cfg.get("domain") or ""
     if cfg.get("sources"):
-        what += "-" + "+".join(cfg["sources"])[:60]
+        if not what:
+            entries = catalog_data.all_entries()
+            what = "+".join(sorted({(entries.get(s) or {}).get("domain") or "nodomain"
+                                    for s in cfg["sources"]}))
+        what += "_src-" + "+".join(cfg["sources"])[:60]
     student = cfg.get("student") or "default"
     return f"{stamp}_{what}_{student}_{cfg['mode']}"
 
@@ -93,6 +99,11 @@ def fmt(v, nd=3) -> str:
     return "—" if v is None else f"{v:.{nd}f}"
 
 
+def _scores(row: dict) -> dict:
+    """Every score of one lm-eval row; a result that saved only its headline yields that one."""
+    return row.get("metrics") or {row.get("metric"): row}
+
+
 def table(results: list[dict]) -> tuple[str, list[dict]]:
     """Markdown table + flat CSV rows (one row per run × task)."""
     lines = [
@@ -110,8 +121,10 @@ def table(results: list[dict]) -> tuple[str, list[dict]]:
         el = r.get("eval_loss") or {}
         tasks = ((r.get("lm_eval") or {}).get("tasks")) or {}
         ev = "<br>".join(
-            f"{t}: {fmt(row.get('base'))}→{fmt(row.get('tuned'))} ({fmt(row.get('delta'))})"
+            f"{t} {metric}{' *' if metric == row.get('metric') else ''}: "
+            f"{fmt(score.get('base'))}→{fmt(score.get('tuned'))} ({fmt(score.get('delta'))})"
             for t, row in tasks.items()
+            for metric, score in _scores(row).items()
         ) or "—"
         by_src = "<br>".join(f"{k}: {v['delta_pct']:+.1f}%"
                              for k, v in (r.get("heldout_by_source") or {}).items()) or "—"
@@ -136,8 +149,9 @@ def table(results: list[dict]) -> tuple[str, list[dict]]:
         if not tasks:
             flat.append({**base, "task": None, "metric": None, "base": None, "tuned": None, "delta": None})
         for t, row in tasks.items():
-            flat.append({**base, "task": t, "metric": row.get("metric"), "base": row.get("base"),
-                         "tuned": row.get("tuned"), "delta": row.get("delta")})
+            for metric, score in _scores(row).items():
+                flat.append({**base, "task": t, "metric": metric, "base": score.get("base"),
+                             "tuned": score.get("tuned"), "delta": score.get("delta")})
     return "\n".join(lines), flat
 
 
@@ -148,7 +162,7 @@ def write_report(results: list[dict], tag: str) -> None:
     stem = tag or "all"
     (RESULTS_DIR / f"{stem}.md").write_text(
         f"# small_train results — {stem}\n\nNot a claim. lm-eval runs with --eval-limit; "
-        f"treat deltas under ~3 points as noise.\n\n{md}\n"
+        f"treat deltas under ~3 points as noise. * marks a task's headline metric.\n\n{md}\n"
     )
     if flat:
         with (RESULTS_DIR / f"{stem}.csv").open("w", newline="") as f:

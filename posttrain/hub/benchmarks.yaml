@@ -179,6 +179,14 @@ benchmarks:
     split: test
     metric: acc_norm,none
     task_type: multiple-choice
+  arc_easy:
+    display: ARC-Easy
+    hf_dataset: allenai/ai2_arc
+    config: ARC-Easy
+    split: test
+    metric: acc_norm,none
+    also: [acc,none]
+    task_type: multiple-choice
   arc_challenge:
     display: ARC-Challenge
     hf_dataset: allenai/ai2_arc

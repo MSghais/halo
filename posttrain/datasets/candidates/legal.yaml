@@ -1,0 +1,274 @@
+# Legal domains: US lawyer-advertising compliance and the US legal market.
+# First source (2026-12-06): probative-growth/legal-marketing-data (CC-BY-4.0, English + some Spanish).
+#   97 CSV configs, ~176k rows at the pinned revision. Most configs are county/state statistics
+#   (courts, crashes, income, ...) with a templated `text` sentence per row. Only the rule-, opinion-
+#   and policy-style configs carry legal knowledge worth chat SFT; they are listed below.
+# Row counts and columns were read from the pinned revision on 2026-12-06 (datasets-server /size, /info).
+# Nothing here is halo_ready: no config ships a `messages` column.
+version: 1
+standalone: true
+domain: legal
+audited_at: '2026-12-06'
+scope: >
+  Grounded answers about US lawyer-advertising rules (state bar rules, ethics opinions, AI guidance,
+  ad-platform policies, federal marketing law) with the citation the answer rests on. English;
+  `textEs` columns allow a Spanish variant.
+notes:
+- export means the source is Hub-addressable, not permission to redistribute. CC-BY-4.0 needs attribution
+  in any derived dataset card.
+- Single publisher (a US law-firm marketing agency). Rows carry their own `confidence`
+  (high/medium) and `lastChecked`; facts are a 2026 snapshot and go stale.
+- No held-out split ships. Hold out whole jurisdictions (e.g. 8 of 51) so eval states are unseen;
+  a row-level split leaks the same rule text across train and eval.
+- The 80+ statistics configs (idb-civil, state-courts, firm-web-census, crash/injury tables, ...) are
+  templated numeric sentences. Useful for table QA / CPT, not listed as chat SFT.
+entries:
+
+# ---------------------------------------------------------------- lawyer-advertising rules
+- id: legal_ad_rules_states
+  domain: legal_marketing
+  sector: legal
+  task: grounded_legal_qa_sft
+  knowledge: us_lawyer_ad_rules
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: CC-BY-4.0
+  revision: 0d5b34c374ab99eb15a0dca506160875eafd8a6e
+  stages:
+  - sft
+  train:
+    hf_path: probative-growth/legal-marketing-data
+    name: rules
+    data_files: rules/rules.csv
+    split: train
+    n_rows: 434
+    format: tabular_text
+    columns:
+      key: [state, topic]       # 51 jurisdictions x 9 topics
+      answer: text              # median 312 chars, max 1126
+      citation: [sourceLabels, sourceUrls, sourceQuotes]
+      extra: [stateName, label, status, statusLabel, lastChecked, confidence, confidenceBasis]
+    topic_counts: {privacy: 50, filing: 49, requiredContent: 49, waitingPeriod: 49, claims: 49,
+                   referral: 49, language: 49, recording: 45, texting: 45}
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Template to messages (user = "<label> rules for lawyer ads in <stateName>?", assistant = text +
+    sourceLabels) before Halo.
+  - Split by state, not by row.
+  notes: The core table. One answer per (state, topic) with primary-source quotes.
+
+- id: legal_ethics_opinions
+  domain: legal_marketing
+  sector: legal
+  task: grounded_legal_qa_sft
+  knowledge: us_lawyer_ad_rules
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: CC-BY-4.0
+  revision: 0d5b34c374ab99eb15a0dca506160875eafd8a6e
+  stages:
+  - sft
+  train:
+    hf_path: probative-growth/legal-marketing-data
+    name: opinions
+    data_files: opinions/opinions.csv
+    split: train
+    n_rows: 296
+    format: tabular_text
+    columns:
+      key: [jurisdiction, title, topics]
+      answer: [text, whatToDo]
+      citation: [body, url]
+      extra: [opinionType, bindingWeight, opinionStatus, lastChecked, confidence]
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Template to messages (user = situation from title/topics, assistant = text + whatToDo + body).
+  - Skewed to NY (38 rows); keep the state hold-out consistent with legal_ad_rules_states.
+  notes: Bar ethics opinions on websites, ads, referrals, with a plain "what to do".
+
+- id: legal_ai_guidance
+  domain: legal_marketing
+  sector: legal
+  task: grounded_legal_qa_sft
+  knowledge: us_lawyer_ai_guidance
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: CC-BY-4.0
+  revision: 0d5b34c374ab99eb15a0dca506160875eafd8a6e
+  stages:
+  - sft
+  train:
+    hf_path: probative-growth/legal-marketing-data
+    name: opinions--ai-guidance
+    data_files: opinions/ai-guidance.csv
+    split: train
+    n_rows: 187
+    format: tabular_text
+    columns:
+      key: [jurisdiction, question]   # question is a slug: chatbot_disclosure, ai_made_ads, ...
+      answer: answer
+      citation: [document, location, document_url]
+      extra: [jurisdiction_name, status, as_of]
+    status_counts: {quote: 87, not-addressed: 90, none-in-index-read: 10}
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Keep the not-addressed rows as "this bar has not addressed X" answers; they teach abstention.
+  notes: Bar guidance on AI chatbots, AI-made ads, AI intake, fees and confidentiality.
+
+- id: legal_ad_platform_policies
+  domain: legal_marketing
+  sector: marketing
+  task: grounded_legal_qa_sft
+  knowledge: ad_platform_policy
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: CC-BY-4.0
+  revision: 0d5b34c374ab99eb15a0dca506160875eafd8a6e
+  stages:
+  - sft
+  train:
+    hf_path: probative-growth/legal-marketing-data
+    name: platforms
+    data_files: platforms/platforms.csv
+    split: train
+    n_rows: 58
+    format: tabular_text
+    columns:
+      key: [platform, policyName, policyArea]
+      answer: [text, whatToDo]
+      citation: [sourceUrl, quote]
+      extra: [status, ruleState, appliesTo, regions, lastChecked, confidence]
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: Google Ads / Meta / other platform rules that bind law-firm ads. The bridge to marketing_comms.
+
+- id: legal_federal_marketing_rules
+  domain: legal_marketing
+  sector: legal
+  task: grounded_legal_qa_sft
+  knowledge: us_federal_marketing_law
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: CC-BY-4.0
+  revision: 0d5b34c374ab99eb15a0dca506160875eafd8a6e
+  stages:
+  - sft
+  train:
+    hf_path: probative-growth/legal-marketing-data
+    name: federal-marketing-rules
+    data_files: federal-marketing-rules/federal-marketing-rules.csv
+    split: train
+    n_rows: 40
+    format: tabular_text
+    columns:
+      key: [lawName, cite, topic]
+      answer: text
+      answer_es: textEs
+      citation: [cite, sourceUrl, quote]
+      extra: [agency, kind, status, currentSince, lastChecked, confidence]
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: FTC Act, TCPA, CAN-SPAM style rules and penalty amounts; bilingual.
+
+- id: legal_state_practice_rules
+  domain: legal_marketing
+  sector: legal
+  task: grounded_legal_qa_sft
+  knowledge: us_lawyer_ad_rules
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  license: CC-BY-4.0
+  revision: 0d5b34c374ab99eb15a0dca506160875eafd8a6e
+  stages:
+  - sft
+  train:
+    hf_path: probative-growth/legal-marketing-data
+    configs:                    # small per-topic tables, same shape (jurisdiction + text + citation)
+      fees: {data_files: fees/fees.csv, n_rows: 79}
+      filing: {data_files: filing/filing.csv, n_rows: 51}
+      referral: {data_files: referral/referral.csv, n_rows: 47}
+      limitations: {data_files: limitations/limitations.csv, n_rows: 225}
+      eviction-laws: {data_files: eviction-laws/eviction-laws.csv, n_rows: 57}
+    split: train
+    n_rows: 459
+    format: tabular_text
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Each config has its own columns; template each separately.
+  - limitations (statutes of limitation) and eviction-laws are general legal knowledge, not marketing.
+  notes: Fee caps, ad filing duties, referral-fee rules, limitation periods, eviction law by state.
+
+domains:
+  legal_marketing:
+    sector: legal
+    description: >
+      US lawyer-advertising compliance - state bar rules, ethics opinions, AI guidance, ad-platform
+      and federal marketing rules - answered with the citation.
+    train_sources:
+    - ref: legal_ad_rules_states
+      mix_weight_intent: 3
+      include_in_halo: false
+    - ref: legal_ethics_opinions
+      mix_weight_intent: 2
+      include_in_halo: false
+    - ref: legal_ai_guidance
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: legal_ad_platform_policies
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: legal_federal_marketing_rules
+      mix_weight_intent: 1
+      include_in_halo: false
+    eval_benchmarks: []
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      ~1,000 rows before templating: a seed, not a full SFT set. No eval yet; build one from the
+      held-out jurisdictions (exact-answer / citation-match on rules rows).
+
+  legal:
+    sector: legal
+    description: Umbrella for legal knowledge; starts from legal_marketing plus the per-state law tables.
+    train_sources:
+    - ref: legal_ad_rules_states
+      mix_weight_intent: 3
+      include_in_halo: false
+    - ref: legal_ethics_opinions
+      mix_weight_intent: 2
+      include_in_halo: false
+    - ref: legal_ai_guidance
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: legal_federal_marketing_rules
+      mix_weight_intent: 1
+      include_in_halo: false
+    - ref: legal_state_practice_rules
+      mix_weight_intent: 1
+      include_in_halo: false
+    eval_benchmarks: []
+    halo_ready: false
+    halo_dataset: null
+    notes: Add a public legal benchmark (e.g. a LegalBench subset) as the guard eval before training.

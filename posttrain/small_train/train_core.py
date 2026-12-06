@@ -347,19 +347,24 @@ def baseline(student: str | None, tasks: list[str], *, limit: int, batch_size: i
 def _log_benchmarks_to_trackio(cfg: dict, result: dict) -> None:
     """Append lm-eval base → tuned to the Trainer's Trackio run (same project and name).
 
-    ``bench/<task>`` gets the base score at step 0 and the tuned score after the last
-    logged point (the Trainer logs with Trackio's own step counter, not global_step),
-    so each benchmark plots as one segment spanning the run.
+    ``bench/<task>`` (headline) and ``bench/<task>/<metric>`` (every score) get the base
+    value at step 0 and the tuned value after the last logged point (the Trainer logs with
+    Trackio's own step counter, not global_step), so each plots as one segment.
     """
     import trackio
 
     trackio.init(project=cfg.get("project", "halo-small-train"), name=cfg["run_id"],
                  resume="allow")
     tasks = result["lm_eval"]["tasks"]
-    trackio.log({f"bench/{t}": r["base"] for t, r in tasks.items() if r["base"] is not None},
+    series = {}
+    for task, row in tasks.items():
+        series[task] = row
+        for metric, score in row["metrics"].items():
+            series[f"{task}/{metric.replace(',', '_')}"] = score
+    trackio.log({f"bench/{k}": r["base"] for k, r in series.items() if r["base"] is not None},
                 step=0)
-    trackio.log({**{f"bench/{t}": r["tuned"] for t, r in tasks.items() if r["tuned"] is not None},
-                 **{f"bench_delta/{t}": r["delta"] for t, r in tasks.items() if "delta" in r}})
+    trackio.log({**{f"bench/{k}": r["tuned"] for k, r in series.items() if r["tuned"] is not None},
+                 **{f"bench_delta/{k}": r["delta"] for k, r in series.items() if "delta" in r}})
     trackio.finish()
 
 
@@ -647,18 +652,8 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
                                      batch_size=cfg.get("eval_batch_size", 16), seed=seed)
         result["lm_eval"] = {
             "limit": cfg["eval_limit"],
-            "tasks": {
-                t: {
-                    "metric": (tuned_scores.get(t) or base_scores.get(t) or {}).get("metric"),
-                    "base": (base_scores.get(t) or {}).get("value"),
-                    "tuned": (tuned_scores.get(t) or {}).get("value"),
-                }
-                for t in sorted(set(base_scores) | set(tuned_scores))
-            },
+            "tasks": catalog_data.compare_scores(base_scores, tuned_scores),
         }
-        for row in result["lm_eval"]["tasks"].values():
-            if row["base"] is not None and row["tuned"] is not None:
-                row["delta"] = round(row["tuned"] - row["base"], 4)
         if "trackio" in report_to:
             _log_benchmarks_to_trackio(cfg, result)
     del model

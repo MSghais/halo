@@ -40,6 +40,13 @@ catalogs:
     path: language.yaml
     entries: 6
     lab_candidates: 5
+  legal:
+    path: legal.yaml
+    entries: 6
+    lab_candidates: 0
+    sectors:
+    - legal
+    - marketing
   marketing_comms:
     path: marketing_comms.yaml
     entries: 6

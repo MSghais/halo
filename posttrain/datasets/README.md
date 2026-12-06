@@ -44,6 +44,7 @@ constants and prose-only suggestions are outside this import.
 | [alignment](candidates/alignment.yaml) | Anthropic HH preference data and local DPO smoke pairs |
 | [fr_regulated](candidates/fr_regulated.yaml) | French insurance/banking/health_docs/admin/utilities open-book packs |
 | [marketing_comms](candidates/marketing_comms.yaml) | Copywriting / marketing / communication: tweet writer + human-vs-AI detector (X), TikTok UGC ad scripts |
+| [legal](candidates/legal.yaml) | US lawyer-advertising compliance (state bar rules, ethics opinions, AI guidance, ad-platform and federal marketing rules) and per-state law tables, from `probative-growth/legal-marketing-data` |
 
 Each YAML uses `entries` and `domains`, so it can be inspected with the existing CLI:
 

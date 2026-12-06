@@ -259,4 +259,6 @@ domains:
       role: secondary
     halo_ready: false
     halo_dataset: null
-    notes: tweet_human_vs_ai is the only automatically scored eval today.
+    notes: >
+      tweet_human_vs_ai is the only automatically scored eval today. Compliance for law-firm ads
+      (bar rules, ad-platform policies) lives in legal.yaml, domain legal_marketing.

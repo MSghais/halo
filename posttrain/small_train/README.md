@@ -189,6 +189,11 @@ uv run modal run small_train/modal_app.py::report --tag dec02-a
 
 ## Reading results
 
+- **Benchmarks:** each task keeps every score base → tuned (`lm_eval.tasks.<task>.metrics`
+  in `result.json`, `bench/<task>/<metric>` in Trackio); `*` in the table marks the
+  headline from [`../hub/benchmarks.yaml`](../hub/benchmarks.yaml). GSM8K `strict-match`
+  needs the `####` answer line, so read it beside `flexible-extract`.
+
 - **Noise:** with `--eval-limit 100`, one example is 1 point, and the standard error is
   about ±4–5 points near 50% accuracy. Treat lm-eval deltas under ~3 points as noise; use
   `--eval-limit 0` or a second `--seed` before trusting a ranking. `eval_loss` on 200

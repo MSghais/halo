@@ -589,6 +589,11 @@ def domain_tasks(domain: str, *, roles: tuple[str, ...] = ()) -> tuple[list[str]
     return tasks, skipped
 
 
+def is_score(key: str, value: object) -> bool:
+    """True for an lm-eval result entry that is a score, not a count or a standard error."""
+    return isinstance(value, (int, float)) and "stderr" not in key and key not in ("sample_len", "samples")
+
+
 def headline_metric(task: str, metrics: dict) -> tuple[str | None, float | None]:
     """Pick the benchmarks.yaml headline metric, else the first numeric non-stderr one."""
     spec = load_benchmarks().get(task) or {}
@@ -596,9 +601,31 @@ def headline_metric(task: str, metrics: dict) -> tuple[str | None, float | None]
     if key and isinstance(metrics.get(key), (int, float)):
         return key, float(metrics[key])
     for k, v in metrics.items():
-        if isinstance(v, (int, float)) and "stderr" not in k and k != "samples":
+        if is_score(k, v):
             return k, float(v)
     return None, None
+
+
+def compare_scores(base: dict, tuned: dict) -> dict:
+    """Per task: headline metric base, tuned and delta, plus the same for every score under ``metrics``.
+
+    ``base`` and ``tuned`` map task -> {"metrics": {key: value}}.
+    """
+
+    def row(b: float | None, t: float | None) -> dict:
+        out = {"base": b, "tuned": t}
+        if b is not None and t is not None:
+            out["delta"] = round(t - b, 4)
+        return out
+
+    tasks = {}
+    for task in sorted(set(base) | set(tuned)):
+        b = (base.get(task) or {}).get("metrics") or {}
+        t = (tuned.get(task) or {}).get("metrics") or {}
+        metric, _ = headline_metric(task, t or b)
+        scores = {k: row(b.get(k), t.get(k)) for k, v in {**b, **t}.items() if is_score(k, v)}
+        tasks[task] = {"metric": metric, **scores.get(metric, row(None, None)), "metrics": scores}
+    return tasks
 
 
 # ---------------------------------------------------------------- CLI
