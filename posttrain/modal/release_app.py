@@ -40,7 +40,7 @@ import modal
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from posttrain.datasets.catalog_lib import lm_eval_tasks, load_benchmarks  # noqa: E402
+from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_benchmarks  # noqa: E402
 from posttrain.experiments import baseline_cache_key, lm_eval_model_name  # noqa: E402
 from posttrain.launch import RUNS_REMOTE  # noqa: E402
 from posttrain.layout import (  # noqa: E402
@@ -83,6 +83,8 @@ image = (
 
 app = modal.App(APP_NAME, image=image)
 _hf_secret = modal.Secret.from_name("huggingface")
+# JUDGE_API_KEY, JUDGE_MODEL, optional JUDGE_BASE_URL: read by hub/tasks/aa_intelligence.
+_judge_secret = modal.Secret.from_name("llm-judge")
 
 # Files never uploaded: optimizer / RNG state, and anything that might hold a token.
 _SKIP_UPLOAD = ("optimizer.pt", "scheduler.pt", "rng_state", ".env", "run.log")
@@ -215,13 +217,7 @@ def _summarize(res: dict) -> dict:
 # ---------------------------------------------------------------- remote
 
 
-@app.function(
-    gpu=TRACK.gpu,
-    timeout=4 * 60 * 60,
-    volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
-    secrets=[_hf_secret],
-)
-def remote_evaluate(
+def _evaluate(
     run_id: str = "",
     model: str = "",
     tasks: str = "",
@@ -238,7 +234,9 @@ def remote_evaluate(
     reuse_baseline: bool = True,
 ) -> dict:
     """lm-eval one model. A baseline at a pinned commit is cached on the runs volume under a key of
-    every setting and the evaluator's files, and returned from there when ``reuse_baseline``."""
+    every setting and the evaluator's files, and returned from there when ``reuse_baseline``.
+
+    Raises before any generation when a judge task is requested without the judge settings."""
     import lm_eval
 
     runs_vol.reload()
@@ -263,6 +261,12 @@ def remote_evaluate(
             print(f"skip {reason}")
     if not task_list:
         raise ValueError("no lm-eval tasks: pass --tasks or run on a composed config")
+    judged = judged_tasks(task_list, bench_map)
+    if judged and not (os.environ.get("JUDGE_API_KEY") and os.environ.get("JUDGE_MODEL")):
+        raise ValueError(
+            f"tasks {judged} are LLM-judged: run them through remote_evaluate_judged, whose Modal "
+            "secret `llm-judge` must hold JUDGE_API_KEY and JUDGE_MODEL"
+        )
 
     cache_path = None
     if model and re.fullmatch(r"[0-9a-f]{40}", model_revision or ""):
@@ -271,6 +275,7 @@ def remote_evaluate(
             "tokenizer_revision": tokenizer_revision, "tasks": task_list, "limit": limit,
             "num_fewshot": num_fewshot, "batch_size": batch_size, "apply_chat_template": apply_chat_template,
             "seed": seed, "lm_eval_version": getattr(lm_eval, "__version__", None), "halo_image": TRACK.halo_image,
+            "judge_model": os.environ.get("JUDGE_MODEL") if judged else None,
         }
         cache_path = out_root.parent / "cache" / f"{baseline_cache_key(settings, _evaluator_files())}.json"
         if reuse_baseline and cache_path.is_file():
@@ -362,6 +367,7 @@ def remote_evaluate(
         "harness": "lm-eval",
         "lm_eval_version": getattr(lm_eval, "__version__", None),
         "halo_image": TRACK.halo_image,
+        "judge_model": os.environ.get("JUDGE_MODEL") if judged else None,
         "tasks_requested": task_list,
         "limit": limit or None,
         "apply_chat_template": apply_chat_template,
@@ -382,6 +388,30 @@ def remote_evaluate(
         runs_vol.commit()
         summary["cache"] = {"hit": False, "key": cache_path.stem}
     return summary
+
+
+_EVAL_RESOURCES = {
+    "gpu": TRACK.gpu,
+    "timeout": 4 * 60 * 60,
+    "volumes": {HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
+}
+
+
+@app.function(**_EVAL_RESOURCES, secrets=[_hf_secret])
+def remote_evaluate(**kwargs) -> dict:
+    """``_evaluate`` for task lists with no LLM-judged task."""
+    return _evaluate(**kwargs)
+
+
+@app.function(**_EVAL_RESOURCES, secrets=[_hf_secret, _judge_secret])
+def remote_evaluate_judged(**kwargs) -> dict:
+    """``_evaluate`` with the `llm-judge` secret, for task lists holding a judged task."""
+    return _evaluate(**kwargs)
+
+
+def evaluator_for(task_names: list[str]) -> modal.Function:
+    """The Modal evaluation function a task list needs: judged when any of its tasks is."""
+    return remote_evaluate_judged if judged_tasks(task_names, load_benchmarks()) else remote_evaluate
 
 
 @app.function(
@@ -457,7 +487,11 @@ def evaluate(
     seed: int = 1234,
 ) -> None:
     """lm-eval on one GPU of the track's type. --limit > 0 is a smoke: the card never puts it in model-index."""
-    summary = remote_evaluate.remote(
+    task_names = [t.strip() for t in tasks.split(",") if t.strip()]
+    if not task_names and run_id:
+        meta = json.loads(b"".join(runs_vol.read_file(f"{run_id}/meta.json")))
+        task_names, _ = lm_eval_tasks(meta.get("eval_benchmarks") or [], load_benchmarks())
+    summary = evaluator_for(task_names).remote(
         run_id=run_id,
         model=model,
         tasks=tasks,

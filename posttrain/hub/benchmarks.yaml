@@ -12,7 +12,11 @@
 # custom: true -> task YAML lives under hub/tasks/ (release_app.py passes include_path).
 # aa_index: [v3, v5] -> the Artificial Analysis Intelligence Index versions whose eval set
 #   the row reproduces (v3: Sep-Dec 2025; v5: v5.0.2, Nov 2026). Grouping only: scores use
-#   our harness, never AA's prompts or judges, so they are not an AA Index score.
+#   our harness and our judge model, so they are not an AA Index score.
+# judge: true -> graded by an LLM judge (hub/tasks/aa_intelligence); release_app.py runs it
+#   with the Modal secret `llm-judge` (JUDGE_API_KEY, JUDGE_MODEL, optional JUDGE_BASE_URL).
+# harness: <name> -> runs in modal/agent_eval_app.py (vLLM-served model + agent harness),
+#   not lm-eval; task stays null and the reason names the harness.
 # Metric keys checked against lm-eval 0.4.13 task configs on 2026-12-02.
 version: 1
 
@@ -98,6 +102,7 @@ benchmarks:
     task_type: text-generation
   mmlu_pro_computer_science:
     display: MMLU-Pro (computer science)
+    aa_index: [v3]
     hf_dataset: TIGER-Lab/MMLU-Pro
     split: test
     metric: exact_match,custom-extract
@@ -219,6 +224,49 @@ benchmarks:
   # mmlu_pro and gpqa_diamond_cot_zeroshot above are also v3. global_mmlu_fr feeds AA's
   # Multilingual Index, not the Intelligence Index. Task names checked in lm-eval 0.4.13
   # and HF splits checked on datasets-server on 2026-12-06.
+  # MMLU-Pro category slices (v3 constituent) for the topic domains.
+  mmlu_pro_math:
+    display: MMLU-Pro (math)
+    aa_index: [v3]
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  mmlu_pro_chemistry:
+    display: MMLU-Pro (chemistry)
+    aa_index: [v3]
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  mmlu_pro_business:
+    display: MMLU-Pro (business)
+    aa_index: [v3]
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  mmlu_pro_economics:
+    display: MMLU-Pro (economics)
+    aa_index: [v3]
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  mmlu_pro_health:
+    display: MMLU-Pro (health)
+    aa_index: [v3]
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
+  mmlu_pro_law:
+    display: MMLU-Pro (law)
+    aa_index: [v3]
+    hf_dataset: TIGER-Lab/MMLU-Pro
+    split: test
+    metric: exact_match,custom-extract
+    task_type: text-generation
   aime25:
     display: AIME 2025
     aa_index: [v3]
@@ -257,9 +305,10 @@ benchmarks:
     aa_index: [v3]
     hf_dataset: cais/hle   # gated: accept the terms on the Hub first
     split: test
-    task: null
-    reason: "not an lm-eval 0.4.13 task; needs an LLM judge (centerforaisafety/hle); ::evaluate skips"
-    metric: null
+    metric: accuracy,judge
+    also: [calibration_error,judge]
+    custom: true
+    judge: true
     task_type: text-generation
   scicode:
     display: SciCode
@@ -342,18 +391,144 @@ benchmarks:
     aa_index: [v5]
     hf_dataset: ArtificialAnalysis/AA-Omniscience-Public-v1.1
     split: test
-    task: null
-    reason: "needs an LLM answer matcher scoring accuracy and hallucination rate; ::evaluate skips"
-    metric: null
+    metric: accuracy,judge
+    also: [omniscience_index,judge, hallucination_rate,judge]
+    custom: true
+    judge: true
     task_type: text-generation
   hle_diamond:
     display: HLE-Diamond
     aa_index: [v5]
-    hf_dataset: cais/hle-diamond   # gated: accept the terms on the Hub first; split unverified (gated)
+    hf_dataset: cais/hle-diamond   # gated: accept the terms on the Hub first
     split: test
-    task: null
-    reason: "not an lm-eval 0.4.13 task; needs the official HLE LLM judge (centerforaisafety/hle); ::evaluate skips"
-    metric: null
+    metric: accuracy,judge
+    also: [calibration_error,judge]
+    custom: true
+    judge: true
+    task_type: text-generation
+  # Topic slices of the two judged v5 sets, for the topic domains (category / domain column).
+  hle_diamond_math:
+    display: HLE-Diamond (Math)
+    aa_index: [v5]
+    hf_dataset: cais/hle-diamond
+    split: test
+    metric: accuracy,judge
+    custom: true
+    judge: true
+    task_type: text-generation
+  hle_diamond_physics:
+    display: HLE-Diamond (Physics)
+    aa_index: [v5]
+    hf_dataset: cais/hle-diamond
+    split: test
+    metric: accuracy,judge
+    custom: true
+    judge: true
+    task_type: text-generation
+  hle_diamond_biology_medicine:
+    display: HLE-Diamond (Biology/Medicine)
+    aa_index: [v5]
+    hf_dataset: cais/hle-diamond
+    split: test
+    metric: accuracy,judge
+    custom: true
+    judge: true
+    task_type: text-generation
+  hle_diamond_chemistry:
+    display: HLE-Diamond (Chemistry)
+    aa_index: [v5]
+    hf_dataset: cais/hle-diamond
+    split: test
+    metric: accuracy,judge
+    custom: true
+    judge: true
+    task_type: text-generation
+  hle_diamond_computer_science:
+    display: HLE-Diamond (Computer Science/AI)
+    aa_index: [v5]
+    hf_dataset: cais/hle-diamond
+    split: test
+    metric: accuracy,judge
+    custom: true
+    judge: true
+    task_type: text-generation
+  hle_diamond_engineering:
+    display: HLE-Diamond (Engineering)
+    aa_index: [v5]
+    hf_dataset: cais/hle-diamond
+    split: test
+    metric: accuracy,judge
+    custom: true
+    judge: true
+    task_type: text-generation
+  hle_diamond_humanities:
+    display: HLE-Diamond (Humanities/Social Science)
+    aa_index: [v5]
+    hf_dataset: cais/hle-diamond
+    split: test
+    metric: accuracy,judge
+    custom: true
+    judge: true
+    task_type: text-generation
+  aa_omniscience_science:
+    display: AA-Omniscience (Science Engineering and Mathematics)
+    aa_index: [v5]
+    hf_dataset: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    metric: accuracy,judge
+    also: [omniscience_index,judge, hallucination_rate,judge]
+    custom: true
+    judge: true
+    task_type: text-generation
+  aa_omniscience_software:
+    display: AA-Omniscience (Software Engineering)
+    aa_index: [v5]
+    hf_dataset: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    metric: accuracy,judge
+    also: [omniscience_index,judge, hallucination_rate,judge]
+    custom: true
+    judge: true
+    task_type: text-generation
+  aa_omniscience_finance:
+    display: AA-Omniscience (Finance)
+    aa_index: [v5]
+    hf_dataset: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    metric: accuracy,judge
+    also: [omniscience_index,judge, hallucination_rate,judge]
+    custom: true
+    judge: true
+    task_type: text-generation
+  aa_omniscience_health:
+    display: AA-Omniscience (Health)
+    aa_index: [v5]
+    hf_dataset: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    metric: accuracy,judge
+    also: [omniscience_index,judge, hallucination_rate,judge]
+    custom: true
+    judge: true
+    task_type: text-generation
+  aa_omniscience_law:
+    display: AA-Omniscience (Law)
+    aa_index: [v5]
+    hf_dataset: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    metric: accuracy,judge
+    also: [omniscience_index,judge, hallucination_rate,judge]
+    custom: true
+    judge: true
+    task_type: text-generation
+  aa_omniscience_humanities:
+    display: AA-Omniscience (Humanities and Social Sciences)
+    aa_index: [v5]
+    hf_dataset: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    metric: accuracy,judge
+    also: [omniscience_index,judge, hallucination_rate,judge]
+    custom: true
+    judge: true
     task_type: text-generation
 
   # ---------------- science umbrella (custom supergpqa_*: hub/tasks/science)
@@ -408,6 +583,7 @@ benchmarks:
     task_type: multiple-choice
   mmlu_pro_physics:
     display: MMLU-Pro (physics)
+    aa_index: [v3]
     hf_dataset: TIGER-Lab/MMLU-Pro
     split: test
     metric: exact_match,custom-extract
@@ -444,6 +620,7 @@ benchmarks:
     task_type: multiple-choice
   mmlu_pro_engineering:
     display: MMLU-Pro (engineering)
+    aa_index: [v3]
     hf_dataset: TIGER-Lab/MMLU-Pro
     split: test
     metric: exact_match,custom-extract
@@ -466,6 +643,7 @@ benchmarks:
     task_type: multiple-choice
   mmlu_pro_biology:
     display: MMLU-Pro (biology)
+    aa_index: [v3]
     hf_dataset: TIGER-Lab/MMLU-Pro
     split: test
     metric: exact_match,custom-extract

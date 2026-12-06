@@ -2,44 +2,73 @@
 
 HLE / HLE-Diamond (official HLE prompts and judge) and AA-Omniscience public v1.1 (AA's
 answer prompt and grader). The judge is any OpenAI-compatible chat endpoint, read from
-JUDGE_API_KEY, JUDGE_MODEL and optional JUDGE_BASE_URL / JUDGE_REASONING_EFFORT /
-JUDGE_MAX_CONCURRENCY; the `judge_*` filters grade every response of a task in parallel.
+JUDGE_API_KEY plus either JUDGE_PROVIDER (a row of hub/judge_providers.yaml) or JUDGE_MODEL,
+and optional JUDGE_BASE_URL / JUDGE_REASONING_EFFORT / JUDGE_MAX_CONCURRENCY; the `judge_*`
+filters grade every response of a task in parallel and log the token usage they were billed.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+import yaml
+
+logger = logging.getLogger(__name__)
 
 JUDGE_RETRIES = 30
 JUDGE_TIMEOUT_SEC = 600
 JUDGE_DEFAULT_CONCURRENCY = 16
 CALIBRATION_BIN_SIZE = 100
+JUDGE_PROVIDERS_FILE = Path(__file__).resolve().parents[2] / "judge_providers.yaml"
+
+_usage = {"calls": 0, "retries": 0, "prompt_tokens": 0, "completion_tokens": 0}
+_usage_lock = threading.Lock()
 
 # ---------------------------------------------------------------- judge client
 
 
 def _judge_settings() -> dict[str, str]:
-    key, model = os.environ.get("JUDGE_API_KEY"), os.environ.get("JUDGE_MODEL")
+    providers = yaml.safe_load(JUDGE_PROVIDERS_FILE.read_text())["providers"]
+    provider = os.environ.get("JUDGE_PROVIDER", "openai")
+    if provider not in providers:
+        raise RuntimeError(f"JUDGE_PROVIDER {provider!r} is not one of {sorted(providers)}")
+    preset = providers[provider]
+    key = os.environ.get("JUDGE_API_KEY")
+    model = os.environ.get("JUDGE_MODEL") or preset["model"]
     if not key or not model:
         raise RuntimeError(
-            "LLM-judge task needs JUDGE_API_KEY and JUDGE_MODEL (Modal secret `llm-judge`); "
-            "JUDGE_BASE_URL defaults to https://api.openai.com/v1"
+            "LLM-judge task needs JUDGE_API_KEY and a model: set JUDGE_MODEL, or JUDGE_PROVIDER to a "
+            f"provider with a default model (Modal secret `llm-judge`); providers: {sorted(providers)}"
         )
     return {
         "key": key,
         "model": model,
-        "base_url": os.environ.get("JUDGE_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
+        "base_url": (os.environ.get("JUDGE_BASE_URL") or preset["base_url"]).rstrip("/"),
         "effort": os.environ.get("JUDGE_REASONING_EFFORT", ""),
     }
+
+
+def judge_usage() -> dict[str, int]:
+    """Calls, retries and the provider-reported token counts billed so far in this process."""
+    with _usage_lock:
+        return dict(_usage)
+
+
+def _record_usage(**counts: int) -> None:
+    with _usage_lock:
+        for name, count in counts.items():
+            _usage[name] += count
 
 
 def _chat(settings: dict[str, str], prompt: str, response_format: dict | None) -> str:
@@ -56,13 +85,21 @@ def _chat(settings: dict[str, str], prompt: str, response_format: dict | None) -
     for attempt in range(JUDGE_RETRIES):
         try:
             with urllib.request.urlopen(req, timeout=JUDGE_TIMEOUT_SEC) as resp:
-                return json.loads(resp.read())["choices"][0]["message"]["content"] or ""
+                reply = json.loads(resp.read())
+            usage = reply.get("usage") or {}
+            _record_usage(
+                calls=1,
+                prompt_tokens=usage.get("prompt_tokens", 0),
+                completion_tokens=usage.get("completion_tokens", 0),
+            )
+            return reply["choices"][0]["message"]["content"] or ""
         except urllib.error.HTTPError as err:
             # 4xx other than rate limiting is a request the endpoint will never accept.
             if err.code != 429 and err.code < 500:
                 raise RuntimeError(f"judge HTTP {err.code}: {err.read()[:500]!r}") from err
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             pass
+        _record_usage(retries=1)
         time.sleep(min(60, 2**attempt))
     raise RuntimeError(f"judge unreachable after {JUDGE_RETRIES} attempts")
 
@@ -73,6 +110,7 @@ def _judge_all(resps: list[list[str]], docs: list[dict], grade) -> list[list[str
     workers = int(os.environ.get("JUDGE_MAX_CONCURRENCY", JUDGE_DEFAULT_CONCURRENCY))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         verdicts = iter(list(pool.map(lambda job: grade(settings, *job), jobs)))
+    logger.info("judge %s via %s: usage %s", settings["model"], settings["base_url"], judge_usage())
     return [[next(verdicts) for _ in rs] for rs in resps]
 
 

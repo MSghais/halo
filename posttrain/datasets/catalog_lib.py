@@ -110,13 +110,14 @@ def lm_eval_tasks(
 ) -> tuple[list[str], list[str]]:
     """lm-eval task names for ``domain_eval_benchmarks`` rows, and one reason per benchmark skipped.
 
-    ``roles`` keeps only rows whose domain role is listed (empty keeps all). A benchmark is
+    ``roles`` keeps only rows whose domain role is listed; empty keeps every role but
+    ``stretch``, which runs only when requested (judged or frontier evals). A benchmark is
     skipped when its tool is not lm-eval and ``benchmarks`` maps it to no task.
     """
     tasks: list[str] = []
     skipped: list[str] = []
     for row in eval_benchmarks:
-        if roles and row.get("role") not in roles:
+        if row.get("role") not in roles if roles else row.get("role") == "stretch":
             continue
         for ev in row.get("eval") or []:
             bid = ev.get("benchmark")
@@ -128,3 +129,9 @@ def lm_eval_tasks(
             if task not in tasks:
                 tasks.append(task)
     return tasks, skipped
+
+
+def judged_tasks(task_names: list[str], benchmarks: dict) -> list[str]:
+    """The task names among ``task_names`` that ``benchmarks`` marks ``judge: true``."""
+    by_task = {spec.get("task", key): spec for key, spec in benchmarks.items()}
+    return [t for t in task_names if (by_task.get(t) or {}).get("judge")]

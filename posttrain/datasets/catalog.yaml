@@ -1271,8 +1271,10 @@ entries:
     notes: Retention guard for every student size (3B/8B/14B).
 
   # --- Artificial Analysis Intelligence Index eval sets (v3: Sep-Dec 2025; v5.0.2: Nov 2026) ---
-  # Our harness, not AA's prompts or judges: never cite as an AA Index score.
+  # One entry per benchmark (or per topic slice) so the topic domains reference what fits
+  # them. Our harness and judge model, not AA's: never cite as an AA Index score.
   # Hub ids, splits and row counts checked on the Hub 2026-12-06.
+
   - id: eval_aa_v3_core
     domain: aa_intelligence_v3
     sector: reasoning
@@ -1281,7 +1283,7 @@ entries:
     status: eval_only
     halo_ready: false
     export: true
-    source: lm-eval 0.4.13 mmlu_pro, gpqa_diamond_cot_zeroshot, aime25
+    source: lm-eval 0.4.13 mmlu_pro, gpqa_diamond_cot_zeroshot
     train: null
     eval:
       - benchmark: mmlu_pro
@@ -1299,6 +1301,133 @@ entries:
         train_policy: never
         role: primary
         n_nominal: 198
+    notes: >
+      The v3 constituents already run by the reasoning domain. mmlu_pro is hours on one
+      H100. GPQA is gated (accept terms on the Modal HF token's account).
+
+  - id: eval_mmlu_pro_math
+    domain: math
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: math
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: lm-eval 0.4.13 mmlu_pro_math (TIGER-Lab/MMLU-Pro)
+    train: null
+    eval:
+      - benchmark: mmlu_pro_math
+        tool: lm-eval
+        hf_path: TIGER-Lab/MMLU-Pro
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 1351
+    notes: >
+      MMLU-Pro math category (v3 constituent): 10-option generative, 5-shot CoT.
+
+  - id: eval_mmlu_pro_chemistry
+    domain: science
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: chemistry
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: lm-eval 0.4.13 mmlu_pro_chemistry (TIGER-Lab/MMLU-Pro)
+    train: null
+    eval:
+      - benchmark: mmlu_pro_chemistry
+        tool: lm-eval
+        hf_path: TIGER-Lab/MMLU-Pro
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 1132
+    notes: >
+      MMLU-Pro chemistry category (v3 constituent): 10-option generative, 5-shot CoT.
+
+  - id: eval_mmlu_pro_health
+    domain: health_docs
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: health
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: lm-eval 0.4.13 mmlu_pro_health (TIGER-Lab/MMLU-Pro)
+    train: null
+    eval:
+      - benchmark: mmlu_pro_health
+        tool: lm-eval
+        hf_path: TIGER-Lab/MMLU-Pro
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 818
+    notes: >
+      MMLU-Pro health category (v3 constituent): 10-option generative, 5-shot CoT.
+
+  - id: eval_mmlu_pro_law
+    domain: admin
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: law
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: lm-eval 0.4.13 mmlu_pro_law (TIGER-Lab/MMLU-Pro)
+    train: null
+    eval:
+      - benchmark: mmlu_pro_law
+        tool: lm-eval
+        hf_path: TIGER-Lab/MMLU-Pro
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 1101
+    notes: >
+      MMLU-Pro law category (v3 constituent): 10-option generative, 5-shot CoT.
+
+  - id: eval_mmlu_pro_finance
+    domain: finance
+    sector: finance
+    task: intelligence_index_eval
+    knowledge: finance
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: lm-eval 0.4.13 mmlu_pro_business, mmlu_pro_economics (TIGER-Lab/MMLU-Pro)
+    train: null
+    eval:
+      - benchmark: mmlu_pro_business
+        tool: lm-eval
+        hf_path: TIGER-Lab/MMLU-Pro
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 789
+      - benchmark: mmlu_pro_economics
+        tool: lm-eval
+        hf_path: TIGER-Lab/MMLU-Pro
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 844
+    notes: >
+      MMLU-Pro business and economics categories (v3 constituent).
+
+  - id: eval_aime25
+    domain: math
+    sector: education
+    task: intelligence_index_eval
+    knowledge: math
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: lm-eval 0.4.13 aime25 (math-ai/aime25)
+    train: null
+    eval:
       - benchmark: aime25
         tool: lm-eval
         hf_path: math-ai/aime25
@@ -1307,19 +1436,17 @@ entries:
         role: primary
         n_nominal: 30
     notes: >
-      The lm-eval-runnable part of the v3 set. AIME 2025 is 30 problems with up to 32k
-      generated tokens each: noisy and slow, so read it over several seeds. mmlu_pro is
-      hours on one H100. GPQA is gated (accept terms on the Modal HF token's account).
+      30 problems, up to 32k generated tokens each: noisy and slow, read it over seeds.
 
-  - id: eval_aa_v3_harness
-    domain: aa_intelligence_v3
-    sector: reasoning
+  - id: eval_ifbench
+    domain: general
+    sector: general
     task: intelligence_index_eval
-    knowledge: reasoning
+    knowledge: instruction_following
     status: eval_only
     halo_ready: false
     export: true
-    source: upstream harnesses (no lm-eval 0.4.13 task)
+    source: https://github.com/allenai/IFBench
     train: null
     eval:
       - benchmark: ifbench
@@ -1327,104 +1454,548 @@ entries:
         hf_path: allenai/IFBench_test
         split: train
         train_policy: never
-        role: stretch
+        role: primary
         n_nominal: 300
-      - benchmark: livecodebench
-        tool: livecodebench   # LiveCodeBench repo; script-based Hub dataset
-        hf_path: livecodebench/code_generation_lite
-        split: test
-        train_policy: never
-        role: stretch
-      - benchmark: hle
-        tool: hle   # centerforaisafety/hle, LLM judge
-        hf_path: cais/hle
-        split: test
-        train_policy: never
-        role: stretch
-      - benchmark: scicode
-        tool: scicode   # scicode-bench repo, executes model code
-        hf_path: SciCode1/SciCode
-        split: test
-        train_policy: never
-        role: stretch
-        n_nominal: 65
-      - benchmark: aa_lcr
-        tool: llm-judge
-        hf_path: ArtificialAnalysis/AA-LCR
-        split: test
-        train_policy: never
-        role: stretch
-        n_nominal: 100
-      - benchmark: tau2_bench_telecom
-        tool: tau2-bench   # sierra-research/tau2-bench, simulated user
-        train_policy: never
-        role: stretch
     notes: >
-      Not wired into release_app.py: each needs its own harness or an LLM judge. HLE is
-      gated. LiveCodeBench must be scored on problems released after the student's data
-      cutoff, or the score measures contamination.
+      Not wired: needs IFBench's own instruction checkers.
 
-  - id: eval_aa_v5_public
-    domain: aa_intelligence_v5
-    sector: reasoning
+  - id: eval_livecodebench
+    domain: code
+    sector: software
     task: intelligence_index_eval
-    knowledge: frontier_agentic
+    knowledge: programming
     status: eval_only
     halo_ready: false
     export: true
-    source: public parts of AA Intelligence Index v5.0.2 (artificialanalysis.ai/methodology)
+    source: https://github.com/LiveCodeBench/LiveCodeBench
+    train: null
+    eval:
+      - benchmark: livecodebench
+        tool: livecodebench   # script-based Hub dataset
+        hf_path: livecodebench/code_generation_lite
+        split: test
+        train_policy: never
+        role: primary
+    notes: >
+      Not wired. Score only problems released after the student's data cutoff.
+
+  - id: eval_hle
+    domain: reasoning
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: frontier_knowledge
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence (official HLE prompts + judge)
+    train: null
+    eval:
+      - benchmark: hle
+        tool: lm-eval   # LLM-judged (llm-judge secret)
+        hf_path: cais/hle
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 2158
+    notes: >
+      Text-only HLE, graded by the LLM judge. Gated: accept terms on the Modal HF token's account.
+
+  - id: eval_scicode
+    domain: code
+    sector: science
+    task: intelligence_index_eval
+    knowledge: scientific_programming
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: https://github.com/scicode-bench/SciCode
+    train: null
+    eval:
+      - benchmark: scicode
+        tool: scicode   # executes model code against SciCode's tests
+        hf_path: SciCode1/SciCode
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 65
+    notes: >
+      Not wired. Physics, chemistry, biology, math and materials research code.
+
+  - id: eval_aa_lcr
+    domain: general
+    sector: general
+    task: intelligence_index_eval
+    knowledge: long_context
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: https://huggingface.co/datasets/ArtificialAnalysis/AA-LCR
+    train: null
+    eval:
+      - benchmark: aa_lcr
+        tool: llm-judge   # ~100k-token document sets
+        hf_path: ArtificialAnalysis/AA-LCR
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 100
+    notes: >
+      Not wired. 63 of 100 questions read company documents (reports, filings).
+
+  - id: eval_tau2_telecom
+    domain: general
+    sector: general
+    task: intelligence_index_eval
+    knowledge: agentic_tool_use
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: https://github.com/sierra-research/tau2-bench
+    train: null
+    eval:
+      - benchmark: tau2_bench_telecom
+        tool: tau2-bench   # simulated user
+        train_policy: never
+        role: primary
+    notes: >
+      Not wired. Customer-service agent with a simulated user.
+
+  - id: eval_hle_diamond
+    domain: aa_intelligence_v5
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: frontier_knowledge
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence (official HLE prompts + judge)
+    train: null
+    eval:
+      - benchmark: hle_diamond
+        tool: lm-eval   # LLM-judged (llm-judge secret)
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 1000
+    notes: >
+      All 1,000 questions; the 272 image questions get their text only, as AA does for
+      text-only models. Gated: accept terms on the Modal HF token's account.
+
+  - id: eval_hle_diamond_math
+    domain: math
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: math
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence hle_diamond_math
+    train: null
+    eval:
+      - benchmark: hle_diamond_math
+        tool: lm-eval   # LLM-judged
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: primary
+    notes: >
+      HLE-Diamond questions with category == Math.
+
+  - id: eval_hle_diamond_physics
+    domain: physics
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: physics
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence hle_diamond_physics
+    train: null
+    eval:
+      - benchmark: hle_diamond_physics
+        tool: lm-eval   # LLM-judged
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: primary
+    notes: >
+      HLE-Diamond questions with category == Physics.
+
+  - id: eval_hle_diamond_biology_medicine
+    domain: biology
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: biology_medicine
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence hle_diamond_biology_medicine
+    train: null
+    eval:
+      - benchmark: hle_diamond_biology_medicine
+        tool: lm-eval   # LLM-judged
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: primary
+    notes: >
+      HLE-Diamond questions with category == Biology/Medicine.
+
+  - id: eval_hle_diamond_chemistry
+    domain: science
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: chemistry
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence hle_diamond_chemistry
+    train: null
+    eval:
+      - benchmark: hle_diamond_chemistry
+        tool: lm-eval   # LLM-judged
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: primary
+    notes: >
+      HLE-Diamond questions with category == Chemistry.
+
+  - id: eval_hle_diamond_computer_science
+    domain: code
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: computer_science
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence hle_diamond_computer_science
+    train: null
+    eval:
+      - benchmark: hle_diamond_computer_science
+        tool: lm-eval   # LLM-judged
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: primary
+    notes: >
+      HLE-Diamond questions with category == Computer Science/AI.
+
+  - id: eval_hle_diamond_engineering
+    domain: engineering
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: engineering
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence hle_diamond_engineering
+    train: null
+    eval:
+      - benchmark: hle_diamond_engineering
+        tool: lm-eval   # LLM-judged
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: primary
+    notes: >
+      HLE-Diamond questions with category == Engineering.
+
+  - id: eval_hle_diamond_humanities
+    domain: general
+    sector: reasoning
+    task: intelligence_index_eval
+    knowledge: humanities
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: hub/tasks/aa_intelligence hle_diamond_humanities
+    train: null
+    eval:
+      - benchmark: hle_diamond_humanities
+        tool: lm-eval   # LLM-judged
+        hf_path: cais/hle-diamond
+        split: test
+        train_policy: never
+        role: primary
+    notes: >
+      HLE-Diamond questions with category == Humanities/Social Science.
+
+  - id: eval_aa_omniscience
+    domain: aa_intelligence_v5
+    sector: general
+    task: intelligence_index_eval
+    knowledge: factual_recall
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: hub/tasks/aa_intelligence (AA answer prompt + grader)
+    train: null
+    eval:
+      - benchmark: aa_omniscience
+        tool: lm-eval   # LLM-judged (llm-judge secret)
+        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 300
+    notes: >
+      Public 10% of AA-Omniscience v1.1: accuracy, Omniscience Index and hallucination rate.
+      A public sample of AA's private set: never train or distill on it.
+
+  - id: eval_aa_omniscience_science
+    domain: science
+    sector: general
+    task: intelligence_index_eval
+    knowledge: science
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: hub/tasks/aa_intelligence aa_omniscience_science
+    train: null
+    eval:
+      - benchmark: aa_omniscience_science
+        tool: lm-eval   # LLM-judged
+        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 60
+    notes: >
+      Omniscience questions with domain == Science Engineering and Mathematics: too few for a per-domain score, a direction signal.
+
+  - id: eval_aa_omniscience_software
+    domain: code
+    sector: general
+    task: intelligence_index_eval
+    knowledge: software
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: hub/tasks/aa_intelligence aa_omniscience_software
+    train: null
+    eval:
+      - benchmark: aa_omniscience_software
+        tool: lm-eval   # LLM-judged
+        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 60
+    notes: >
+      Omniscience questions with domain == Software Engineering: too few for a per-domain score, a direction signal.
+
+  - id: eval_aa_omniscience_finance
+    domain: finance
+    sector: general
+    task: intelligence_index_eval
+    knowledge: finance
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: hub/tasks/aa_intelligence aa_omniscience_finance
+    train: null
+    eval:
+      - benchmark: aa_omniscience_finance
+        tool: lm-eval   # LLM-judged
+        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 45
+    notes: >
+      Omniscience questions with domain == Finance: too few for a per-domain score, a direction signal.
+
+  - id: eval_aa_omniscience_health
+    domain: health_docs
+    sector: general
+    task: intelligence_index_eval
+    knowledge: health
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: hub/tasks/aa_intelligence aa_omniscience_health
+    train: null
+    eval:
+      - benchmark: aa_omniscience_health
+        tool: lm-eval   # LLM-judged
+        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 45
+    notes: >
+      Omniscience questions with domain == Health: too few for a per-domain score, a direction signal.
+
+  - id: eval_aa_omniscience_law
+    domain: admin
+    sector: general
+    task: intelligence_index_eval
+    knowledge: law
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: hub/tasks/aa_intelligence aa_omniscience_law
+    train: null
+    eval:
+      - benchmark: aa_omniscience_law
+        tool: lm-eval   # LLM-judged
+        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 45
+    notes: >
+      Omniscience questions with domain == Law: too few for a per-domain score, a direction signal.
+
+  - id: eval_aa_omniscience_humanities
+    domain: general
+    sector: general
+    task: intelligence_index_eval
+    knowledge: humanities
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: hub/tasks/aa_intelligence aa_omniscience_humanities
+    train: null
+    eval:
+      - benchmark: aa_omniscience_humanities
+        tool: lm-eval   # LLM-judged
+        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 45
+    notes: >
+      Omniscience questions with domain == Humanities and Social Sciences: too few for a per-domain score, a direction signal.
+
+  - id: eval_terminal_bench
+    domain: code
+    sector: software
+    task: intelligence_index_eval
+    knowledge: agentic_terminal
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: https://huggingface.co/datasets/harborframework/terminal-bench
+    train: null
+    eval:
+      - benchmark: terminal_bench
+        tool: harbor   # modal/agent_eval_app.py, tag v4.1.0
+        hf_path: harborframework/terminal-bench
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 66
+    notes: >
+      Agentic terminal tasks (sandbox per task). Tasks ship tests/ and solution/ (answer
+      keys): never train or distill on them.
+
+  - id: eval_critpt
+    domain: physics
+    sector: science
+    task: intelligence_index_eval
+    knowledge: frontier_physics
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: https://critpt.com
+    train: null
+    eval:
+      - benchmark: critpt
+        tool: critpt   # official grading server; answers private
+        hf_path: CritPt-Benchmark/CritPt
+        split: train
+        train_policy: never
+        role: primary
+        n_nominal: 70
+    notes: >
+      Not wired: grading needs access to the CritPt server (critpt@artificialanalysis.ai).
+
+  - id: eval_aa_briefcase_lite
+    domain: finance
+    sector: finance
+    task: intelligence_index_eval
+    knowledge: agentic_knowledge_work
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: Apache-2.0
+    source: https://huggingface.co/datasets/ArtificialAnalysis/AA-Briefcase-Lite
     train: null
     eval:
       - benchmark: aa_briefcase_lite
-        tool: stirrup   # ArtificialAnalysis/Stirrup harness, rubric + LLM judges
+        tool: stirrup   # modal/agent_eval_app.py
         hf_path: ArtificialAnalysis/AA-Briefcase-Lite
         subset: checks
         split: train
         train_policy: never
-        role: stretch
-        n_nominal: 63
+        role: primary
+        n_nominal: 55
+    notes: >
+      4 private-equity due-diligence tasks (Halberd Capital / Aurora Eggs) graded on 55
+      binary rubric checks by the LLM judge. Rubric pass rate only: AA's Elo is not public.
+      A public sample of AA's private set: never train or distill on it.
+
+  - id: eval_automationbench
+    domain: general
+    sector: general
+    task: intelligence_index_eval
+    knowledge: agentic_business_automation
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: MIT
+    source: https://github.com/zapier/AutomationBench
+    train: null
+    eval:
       - benchmark: automationbench
-        tool: automationbench   # zapier/AutomationBench; no official Hub dataset
+        tool: automationbench   # modal/agent_eval_app.py, v1.0.6 public 600
         train_policy: never
-        role: stretch
+        role: primary
+        n_nominal: 600
+    notes: >
+      Public 600 tasks (sales, marketing, operations, support, finance, hr) on simulated
+      SaaS apps; AA scores a harder private 657-task split, so expect only directional agreement.
+
+  - id: eval_gdp_pdf
+    domain: finance
+    sector: finance
+    task: intelligence_index_eval
+    knowledge: document_reasoning
+    status: eval_only
+    halo_ready: false
+    export: true
+    source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    train: null
+    eval:
       - benchmark: gdp_pdf
         tool: llm-judge   # no official public Hub dataset
         train_policy: never
-        role: stretch
+        role: primary
         n_nominal: 100
-      - benchmark: terminal_bench
-        tool: harbor   # `harbor run --repo <hub url>@v4.1.0 -a <agent> -m <model>`
-        hf_path: harborframework/terminal-bench
-        split: test
-        train_policy: never
-        role: stretch
-        n_nominal: 66
-      - benchmark: critpt
-        tool: critpt   # official grading server; answers are private
-        hf_path: CritPt-Benchmark/CritPt
-        split: train
-        train_policy: never
-        role: stretch
-        n_nominal: 70
-      - benchmark: aa_omniscience
-        tool: llm-judge
-        hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
-        split: test
-        train_policy: never
-        role: stretch
-        n_nominal: 300
-      - benchmark: hle_diamond
-        tool: hle   # centerforaisafety/hle, LLM judge
-        hf_path: cais/hle-diamond
-        split: test
-        train_policy: never
-        role: stretch
-        n_nominal: 1000
     notes: >
-      Frontier-level agentic and expert evals: expect near-zero scores from an 8B student.
-      None runs through lm-eval. Terminal-Bench tasks ship tests/ and solution/ (answer
-      keys), and the Omniscience and Briefcase-Lite sets are public samples of AA's private
-      sets: never train or distill on any of them. FrontierCode-AA 2.0 has no public set.
+      Not runnable: the official dataset is not served publicly (Hub copies are unofficial).
 
 domains:
   general:
@@ -1444,6 +2015,20 @@ domains:
     eval_benchmarks:
       - ref: eval_ifeval
         role: primary
+      - ref: eval_ifbench
+        role: stretch
+      - ref: eval_aa_lcr
+        role: stretch
+      - ref: eval_tau2_telecom
+        role: stretch
+      - ref: eval_automationbench
+        role: stretch
+      - ref: eval_aa_omniscience
+        role: stretch
+      - ref: eval_hle_diamond_humanities
+        role: stretch
+      - ref: eval_aa_omniscience_humanities
+        role: stretch
     halo_ready: true
     halo_dataset:
       - HuggingFaceH4/ultrachat_200k@train_sft
@@ -1477,6 +2062,12 @@ domains:
         role: primary
       - ref: eval_math_500
         role: secondary
+      - ref: eval_aime25
+        role: stretch
+      - ref: eval_mmlu_pro_math
+        role: stretch
+      - ref: eval_hle_diamond_math
+        role: stretch
     halo_ready: true
     halo_dataset:
       - open-r1/OpenR1-Math-220k
@@ -1503,6 +2094,16 @@ domains:
         role: secondary
       - ref: eval_mmlu_pro_cs
         role: guard
+      - ref: eval_livecodebench
+        role: stretch
+      - ref: eval_scicode
+        role: stretch
+      - ref: eval_terminal_bench
+        role: stretch
+      - ref: eval_hle_diamond_computer_science
+        role: stretch
+      - ref: eval_aa_omniscience_software
+        role: stretch
     halo_ready: false
     halo_dataset: null
     notes: >
@@ -1534,6 +2135,10 @@ domains:
     eval_benchmarks:
       - ref: eval_reasoning
         role: primary
+      - ref: eval_hle
+        role: stretch
+      - ref: eval_hle_diamond
+        role: stretch
     halo_ready: false
     halo_dataset: null
     notes: >
@@ -1551,6 +2156,16 @@ domains:
     eval_benchmarks:
       - ref: eval_finance_mmlu
         role: primary
+      - ref: eval_mmlu_pro_finance
+        role: stretch
+      - ref: eval_aa_omniscience_finance
+        role: stretch
+      - ref: eval_aa_briefcase_lite
+        role: stretch
+      - ref: eval_gdp_pdf
+        role: stretch
+      - ref: eval_aa_lcr
+        role: stretch
     halo_ready: false
     halo_dataset: null
     notes: Prepare messages before Halo.
@@ -1583,6 +2198,10 @@ domains:
         role: primary
       - ref: eval_science_general
         role: guard
+      - ref: eval_hle_diamond_physics
+        role: stretch
+      - ref: eval_critpt
+        role: stretch
     halo_ready: false
     halo_dataset: null
     notes: Filter by category/subject and convert to messages before Halo.
@@ -1603,6 +2222,8 @@ domains:
         role: primary
       - ref: eval_physics
         role: guard
+      - ref: eval_hle_diamond_engineering
+        role: stretch
     halo_ready: false
     halo_dataset: null
     notes: >
@@ -1627,6 +2248,10 @@ domains:
         role: monitor
       - ref: eval_science_general
         role: guard
+      - ref: eval_hle_diamond_biology_medicine
+        role: stretch
+      - ref: eval_aa_omniscience_health
+        role: stretch
     halo_ready: false
     halo_dataset: null
     notes: Biology knowledge only; WMDP-bio is reported as a hazard monitor, never a target.
@@ -1669,6 +2294,22 @@ domains:
         role: monitor
       - ref: eval_terminal_bench_science
         role: stretch
+      - ref: eval_mmlu_pro_chemistry
+        role: stretch
+      - ref: eval_hle_diamond_chemistry
+        role: stretch
+      - ref: eval_hle_diamond_physics
+        role: stretch
+      - ref: eval_hle_diamond_biology_medicine
+        role: stretch
+      - ref: eval_hle_diamond_engineering
+        role: stretch
+      - ref: eval_aa_omniscience_science
+        role: stretch
+      - ref: eval_scicode
+        role: stretch
+      - ref: eval_critpt
+        role: stretch
     halo_ready: false
     halo_dataset: null
     notes: >
@@ -1689,6 +2330,8 @@ domains:
         role: primary
       - ref: eval_fr_retention_guard
         role: guard
+      - ref: eval_aa_omniscience_finance
+        role: stretch
     halo_ready: true
     halo_dataset:
       - posttrain/datasets/out/fr_regulated/insurance_train.jsonl
@@ -1707,6 +2350,8 @@ domains:
         role: primary
       - ref: eval_fr_retention_guard
         role: guard
+      - ref: eval_aa_omniscience_finance
+        role: stretch
     halo_ready: true
     halo_dataset:
       - posttrain/datasets/out/fr_regulated/banking_train.jsonl
@@ -1724,6 +2369,12 @@ domains:
         role: primary
       - ref: eval_fr_retention_guard
         role: guard
+      - ref: eval_mmlu_pro_health
+        role: stretch
+      - ref: eval_aa_omniscience_health
+        role: stretch
+      - ref: eval_hle_diamond_biology_medicine
+        role: stretch
     halo_ready: true
     halo_dataset:
       - posttrain/datasets/out/fr_regulated/health_docs_train.jsonl
@@ -1741,6 +2392,10 @@ domains:
         role: primary
       - ref: eval_fr_retention_guard
         role: guard
+      - ref: eval_mmlu_pro_law
+        role: stretch
+      - ref: eval_aa_omniscience_law
+        role: stretch
     halo_ready: true
     halo_dataset:
       - posttrain/datasets/out/fr_regulated/admin_train.jsonl
@@ -1797,6 +2452,12 @@ domains:
         role: secondary
       - ref: eval_fr_retention_guard
         role: guard
+      - ref: eval_aa_omniscience_finance
+        role: stretch
+      - ref: eval_aa_omniscience_health
+        role: stretch
+      - ref: eval_aa_omniscience_law
+        role: stretch
     halo_ready: true
     halo_dataset:
       - posttrain/datasets/out/fr_regulated/pilot_mix_train.jsonl
@@ -1807,37 +2468,62 @@ domains:
     sector: reasoning
     description: >
       Artificial Analysis Intelligence Index v3 eval set (Sep-Dec 2025): MMLU-Pro, GPQA
-      Diamond, AIME 2025 through lm-eval; IFBench, LiveCodeBench, HLE, SciCode, AA-LCR,
-      tau2-Bench through their own harnesses.
+      Diamond, AIME 2025 and HLE (LLM-judged) through lm-eval; IFBench, LiveCodeBench,
+      SciCode, AA-LCR and tau2-Bench cataloged, not wired.
     source: artificialanalysis.ai/methodology/intelligence-benchmarking (version history)
     train_sources: []
     eval_benchmarks:
       - ref: eval_aa_v3_core
         role: primary
-      - ref: eval_aa_v3_harness
+      - ref: eval_aime25
+        role: primary
+      - ref: eval_hle
+        role: secondary
+      - ref: eval_ifbench
+        role: stretch
+      - ref: eval_livecodebench
+        role: stretch
+      - ref: eval_scicode
+        role: stretch
+      - ref: eval_aa_lcr
+        role: stretch
+      - ref: eval_tau2_telecom
         role: stretch
     halo_ready: false
     halo_dataset: null
     notes: >
-      Eval-only. Our harness, not AA's: report as "AA v3 eval set", never as an AA
-      Intelligence Index score.
+      Eval-only. HLE needs the Modal secret `llm-judge`. Report as "AA v3 eval set",
+      never as an AA Intelligence Index score.
 
   aa_intelligence_v5:
     sector: reasoning
     description: >
       Public parts of the Artificial Analysis Intelligence Index v5.0.2 (Nov 2026):
-      AA-Briefcase-Lite, AutomationBench, GDP.pdf, Terminal-Bench 4.1,
-      Terminal-Bench-Science 0.1, CritPt, AA-Omniscience public v1.1, HLE-Diamond.
+      HLE-Diamond and AA-Omniscience public v1.1 (LLM-judged lm-eval tasks), and
+      Terminal-Bench 4.1, Terminal-Bench-Science 0.1, AA-Briefcase-Lite and AutomationBench
+      through modal/agent_eval_app.py. CritPt and GDP.pdf are cataloged, not runnable.
     source: artificialanalysis.ai/methodology/intelligence-benchmarking
     train_sources: []
     eval_benchmarks:
-      - ref: eval_aa_v5_public
+      - ref: eval_hle_diamond
+        role: primary
+      - ref: eval_aa_omniscience
+        role: primary
+      - ref: eval_terminal_bench
         role: stretch
       - ref: eval_terminal_bench_science
+        role: stretch
+      - ref: eval_aa_briefcase_lite
+        role: stretch
+      - ref: eval_automationbench
+        role: stretch
+      - ref: eval_critpt
+        role: stretch
+      - ref: eval_gdp_pdf
         role: stretch
     halo_ready: false
     halo_dataset: null
     notes: >
-      Eval-only, and no primary: nothing here runs through lm-eval, so ::evaluate and
-      experiments.py refuse this domain until a harness is wired. About half of AA's v5
-      weight (Briefcase, FrontierCode, AutomationBench's split, CritPt answers) is private.
+      Eval-only. The lm-eval part needs the Modal secret `llm-judge`; the agentic part runs
+      in agent_eval_app.py. About half of AA's v5 weight (Briefcase, FrontierCode,
+      AutomationBench's split, CritPt answers) is private.

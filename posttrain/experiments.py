@@ -65,7 +65,7 @@ def load_eval_spec(path: str | Path) -> dict:
     """Read a specification, normalize defaults and reject unknown or invalid fields.
 
     ``tasks`` defaults to the lm-eval tasks of ``domain``'s catalog eval benchmarks whose role
-    is in ``roles`` (default: every role); explicit ``tasks`` must hold every primary task.
+    is in ``roles`` (default: every role but ``stretch``); explicit ``tasks`` must hold every primary task.
     """
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     allowed = {"name", "domain", "roles", "tasks", "seeds", "limit", "num_fewshot", "apply_chat_template", "batch_size"}
@@ -78,7 +78,7 @@ def load_eval_spec(path: str | Path) -> dict:
         raise ValueError("name must be a nonempty string")
     if not isinstance(spec["domain"], str) or not spec["domain"].strip():
         raise ValueError("domain must be a catalog domain name")
-    roles = spec.get("roles", list(_ROLES))
+    roles = spec.get("roles", [role for role in _ROLES if role != "stretch"])
     if not isinstance(roles, list) or not roles or any(role not in _ROLES for role in roles):
         raise ValueError(f"roles must be a nonempty list drawn from {list(_ROLES)}")
     if len(set(roles)) != len(roles):

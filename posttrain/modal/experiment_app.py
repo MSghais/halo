@@ -123,7 +123,7 @@ def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -
     for seed in spec["seeds"]:
         key = f"{subject}-{seed}"
         results.append(_call(
-            root, state, key, release_app.remote_evaluate,
+            root, state, key, release_app.evaluator_for(spec["tasks"]),
             model=model if subject == "baseline" else "",
             run_id=state["results"]["train"]["run_id"] if subject == "trained" else "",
             tasks=",".join(spec["tasks"]), seed=seed,
