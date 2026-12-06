@@ -445,6 +445,8 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
     train_rows, eval_rows, stats = catalog_data.load_mix(
         sources, cfg["n_train"], cfg["n_eval"], seed=seed, limits=limits, progress=progress,
     )
+    result["overlap"] = catalog_data.check_overlap(
+        catalog_data.eval_domains(cfg.get("domain"), sources), train_rows + eval_rows)
     log(f"[data] tokenizer {spec['model_name_or_path']}")
     tok = load_tokenizer(spec)
     tok.padding_side = "right"

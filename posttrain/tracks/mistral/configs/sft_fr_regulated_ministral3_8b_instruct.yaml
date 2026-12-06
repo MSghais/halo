@@ -23,7 +23,9 @@ max_length: 2048
 packing: false
 test_size: 0.01
 conversation_field: messages
-eval_strategy: "no"
+eval_strategy: steps
+eval_steps: 0.25
+eval_on_start: true
 save_total_limit: 1
 save_only_model: true
 logging_steps: 1

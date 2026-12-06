@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -9,6 +10,11 @@ from statistics import mean
 
 import yaml
 
+from posttrain.datasets.catalog_lib import domain_eval_benchmarks, lm_eval_tasks, load_benchmarks, load_catalog
+
+logger = logging.getLogger(__name__)
+
+_ROLES = ("primary", "secondary", "guard", "monitor", "stretch")
 _SETTINGS = (
     "tasks_requested", "limit", "apply_chat_template", "num_fewshot_override",
     "harness", "lm_eval_version", "halo_image",
@@ -28,24 +34,63 @@ def lm_eval_model_name(model_type: str | None) -> str:
     return "hf"
 
 
+def _domain_tasks(domain: str, roles: list[str], tasks: list[str] | None) -> list[str]:
+    """The spec's task list checked against, or built from, the domain's catalog eval benchmarks.
+
+    Raises ValueError when the domain's primary benchmark maps to no lm-eval task, or when
+    explicit ``tasks`` leave out one of its primary tasks.
+    """
+    evals = domain_eval_benchmarks(load_catalog(), domain)
+    benchmarks = load_benchmarks()
+    primary, primary_skipped = lm_eval_tasks(evals, benchmarks, ("primary",))
+    if primary_skipped or not primary:
+        raise ValueError(
+            f"domain {domain!r} primary benchmark has no lm-eval task ({'; '.join(primary_skipped) or 'none listed'}); "
+            "map it in hub/benchmarks.yaml"
+        )
+    if tasks is not None:
+        missing = [task for task in primary if task not in tasks]
+        if missing:
+            raise ValueError(f"tasks leave out domain {domain!r} primary tasks {missing}; add them or drop tasks")
+        return tasks
+    catalog_tasks, skipped = lm_eval_tasks(evals, benchmarks, tuple(roles))
+    for reason in skipped:
+        logger.warning("domain %s: skipping benchmark %s", domain, reason)
+    return catalog_tasks
+
+
 def load_eval_spec(path: str | Path) -> dict:
-    """Read a specification, normalize defaults and reject unknown or invalid fields."""
+    """Read a specification, normalize defaults and reject unknown or invalid fields.
+
+    ``tasks`` defaults to the lm-eval tasks of ``domain``'s catalog eval benchmarks whose role
+    is in ``roles`` (default: every role); explicit ``tasks`` must hold every primary task.
+    """
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    allowed = {"name", "tasks", "seeds", "limit", "num_fewshot", "apply_chat_template", "batch_size"}
+    allowed = {"name", "domain", "roles", "tasks", "seeds", "limit", "num_fewshot", "apply_chat_template", "batch_size"}
     if not isinstance(spec, dict) or set(spec) - allowed:
         raise ValueError("evaluation specification must be a mapping with supported fields only")
-    for key in ("name", "tasks", "seeds"):
+    for key in ("name", "domain", "seeds"):
         if key not in spec:
             raise ValueError(f"evaluation specification requires {key}")
     if not isinstance(spec["name"], str) or not spec["name"].strip():
         raise ValueError("name must be a nonempty string")
-    tasks = spec["tasks"]
-    if not isinstance(tasks, list) or not tasks or any(
-        not isinstance(task, str) or not task.strip() or "," in task for task in tasks
-    ):
-        raise ValueError("tasks must be a nonempty list of task names")
-    if len(set(tasks)) != len(tasks):
-        raise ValueError("tasks must be unique")
+    if not isinstance(spec["domain"], str) or not spec["domain"].strip():
+        raise ValueError("domain must be a catalog domain name")
+    roles = spec.get("roles", list(_ROLES))
+    if not isinstance(roles, list) or not roles or any(role not in _ROLES for role in roles):
+        raise ValueError(f"roles must be a nonempty list drawn from {list(_ROLES)}")
+    if len(set(roles)) != len(roles):
+        raise ValueError("roles must be unique")
+    if "tasks" in spec and "roles" in spec:
+        raise ValueError("roles selects catalog tasks; give tasks or roles, not both")
+    tasks = spec.get("tasks")
+    if tasks is not None:
+        if not isinstance(tasks, list) or not tasks or any(
+            not isinstance(task, str) or not task.strip() or "," in task for task in tasks
+        ):
+            raise ValueError("tasks must be a nonempty list of task names")
+        if len(set(tasks)) != len(tasks):
+            raise ValueError("tasks must be unique")
     seeds = spec["seeds"]
     if not isinstance(seeds, list) or not seeds or any(type(seed) is not int or seed < 0 for seed in seeds):
         raise ValueError("seeds must be a nonempty list of nonnegative integers")
@@ -61,7 +106,30 @@ def load_eval_spec(path: str | Path) -> dict:
     if not (batch == "auto" or (type(batch) is int and batch > 0)):
         raise ValueError("batch_size must be 'auto' or a positive integer")
     result["batch_size"] = str(batch)
+    result["tasks"] = _domain_tasks(spec["domain"], roles, tasks)
+    if not result["tasks"]:
+        raise ValueError(f"domain {spec['domain']!r} has no lm-eval task for roles {roles}")
     return result
+
+
+def heldout_loss(log_history: Sequence[Mapping], global_step: int) -> dict | None:
+    """Held-out ``eval_loss`` of the base model (step 0) and of the last evaluation, or None without one.
+
+    Raises ValueError when the first evaluation is not at step 0 (``eval_on_start`` off), so no
+    base value exists, or when nothing was evaluated after it.
+    """
+    points = [(row.get("step"), row["eval_loss"]) for row in log_history if "eval_loss" in row]
+    if not points:
+        return None
+    (first_step, base), (last_step, trained) = points[0], points[-1]
+    if first_step != 0:
+        raise ValueError(f"first held-out evaluation is at step {first_step}; set eval_on_start: true for a base value")
+    if last_step == 0:
+        raise ValueError("held-out loss was evaluated only at step 0; lower eval_steps")
+    return {
+        "base": base, "trained": trained, "delta": trained - base,
+        "last_step": last_step, "global_step": global_step, "points": len(points),
+    }
 
 
 def _index_results(results: Sequence[dict], subject: str) -> dict[int, dict]:

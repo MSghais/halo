@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from posttrain.experiments import compare_evaluations, lm_eval_model_name, load_eval_spec
+from posttrain.experiments import compare_evaluations, heldout_loss, lm_eval_model_name, load_eval_spec
 
 
 def evaluation(seed, score, subject="baseline"):
@@ -106,6 +106,22 @@ class ComparisonTests(unittest.TestCase):
                 compare_evaluations([before], [after])
             after[key] = "pinned"
             self.assertEqual(compare_evaluations([before], [after])["settings"][key], "pinned")
+
+
+class HeldoutLossTests(unittest.TestCase):
+    def test_step_zero_is_base_and_last_evaluation_is_trained(self):
+        history = [{"step": 0, "eval_loss": 1.5}, {"step": 1, "loss": 1.4},
+                   {"step": 5, "eval_loss": 1.2}, {"step": 10, "eval_loss": 1.1}]
+        result = heldout_loss(history, 10)
+        self.assertEqual((result["base"], result["trained"], result["last_step"]), (1.5, 1.1, 10))
+        self.assertAlmostEqual(result["delta"], -0.4)
+
+    def test_no_evaluation_is_none_and_no_base_or_no_trained_value_raises(self):
+        self.assertIsNone(heldout_loss([{"step": 1, "loss": 1.0}], 1))
+        with self.assertRaisesRegex(ValueError, "eval_on_start"):
+            heldout_loss([{"step": 5, "eval_loss": 1.0}], 5)
+        with self.assertRaisesRegex(ValueError, "only at step 0"):
+            heldout_loss([{"step": 0, "eval_loss": 1.0}], 5)
 
 
 CATALOG = {

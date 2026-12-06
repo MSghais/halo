@@ -1,5 +1,6 @@
 # Pipeline check only. Do not use these scores as a final competition result.
 name: math-smoke
+domain: math
 tasks: [gsm8k]
 seeds: [1234]
 limit: 50

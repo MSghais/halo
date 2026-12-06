@@ -159,14 +159,22 @@ class ExperimentRunnerTests(unittest.TestCase):
             with self.subTest(extra or "default"):
                 self._assert_train_logging(track, extra, expect_trackio, expect_none)
 
-    def _assert_train_logging(self, track, extra, expect_trackio, expect_none):
+    def test_compare_refuses_an_evaluating_config_without_heldout_loss(self):
+        from posttrain.layout import load_track
+
+        with self.assertRaisesRegex(ValueError, "no held-out loss"):
+            self._assert_train_logging(load_track("mistral"), {}, True, False, train_result={"run_id": "r"})
+
+    def _assert_train_logging(self, track, extra, expect_trackio, expect_none, train_result=None):
         revision = Mock()
         revision.remote.return_value = "a" * 40
         parser = Mock()
         parser.remote.return_value = "PASS\n"
         call = Mock()
         call.object_id = "fc-train"
-        call.get.return_value = {"run_id": "trained-run"}
+        call.get.return_value = train_result or {
+            "run_id": "trained-run", "heldout_loss": {"base": 1.5, "trained": 1.2},
+        }
         snapshots = []
 
         def save(root, state):

@@ -18,6 +18,7 @@ CPU preview (needs ``uv sync --group local``)::
     uv run --group local python small_train/data.py preview --domain math -n 2
     uv run --group local python small_train/data.py preview --sources math_metamath,math_gsm8k_train -n 2
     uv run --group local python small_train/data.py tasks --domain finance
+    uv run --group local python small_train/data.py overlap --domain math -n 5000
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ if str(DATASETS_DIR) not in sys.path:
     sys.path.insert(0, str(DATASETS_DIR))
 
 from catalog_lib import domain_eval_benchmarks, lm_eval_tasks, load_benchmarks  # noqa: E402
+from contamination import BenchmarkIndex, item_text, overlap_report  # noqa: E402
 
 # (prompt column, response column) pairs tried in order for format: prompt rows.
 PROMPT_PAIRS = (
@@ -568,6 +570,60 @@ def domain_tasks(domain: str, *, roles: tuple[str, ...] = ()) -> tuple[list[str]
     return lm_eval_tasks(domain_eval_benchmarks(load_catalog(), domain), load_benchmarks(), roles)
 
 
+def eval_domains(domain: str | None, sources: list[Source]) -> list[str]:
+    """Catalog domains whose benchmarks a cell must not train on: its domain, else its sources' domains."""
+    if domain:
+        return [domain]
+    domains = load_catalog().get("domains") or {}
+    entries = all_entries()
+    return sorted({entries[s.entry_id].get("domain") for s in sources} & set(domains))
+
+
+def build_benchmark_index(domains: list[str]) -> tuple[BenchmarkIndex, dict]:
+    """Index every eval split the domains' eval_benchmarks name (any role), and per-benchmark load stats.
+
+    A benchmark whose set cannot be loaded is recorded with its error, not raised: the report
+    then says which items were never checked.
+    """
+    from datasets import load_dataset
+
+    index = BenchmarkIndex()
+    stats: dict[str, dict] = {}
+    catalog = load_catalog()
+    for domain in domains:
+        for row in domain_eval_benchmarks(catalog, domain):
+            for ev in row.get("eval") or []:
+                bid = ev.get("benchmark")
+                if bid in stats:
+                    continue
+                if not ev.get("hf_path"):
+                    stats[bid] = {"error": "no hf_path in the catalog"}
+                    continue
+                try:
+                    ds = load_dataset(ev["hf_path"], ev.get("subset"), split=_strip_slice(ev.get("split") or "test"))
+                except Exception as exc:  # noqa: BLE001 — record, keep checking the other benchmarks
+                    stats[bid] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+                    continue
+                kept = sum(index.add(bid, i, item_text(dict(item))) for i, item in enumerate(ds))
+                stats[bid] = {"items": len(ds), "indexed": kept}
+    unchecked = [bid for bid, st in stats.items() if "error" in st]
+    if unchecked:
+        log(f"[overlap] benchmarks not checked (load failed): {', '.join(unchecked)}")
+    return index, stats
+
+
+def check_overlap(domains: list[str], rows: list[dict]) -> dict:
+    """Overlap report of rows against the domains' benchmark items, with per-benchmark load stats."""
+    index, stats = build_benchmark_index(domains)
+    report = {"domains": domains, "benchmarks": stats, **overlap_report(index, rows)}
+    if report["rows_exact"] or report["rows_near"]:
+        log(f"[overlap] WARNING: {report['rows_exact']} exact + {report['rows_near']} near-duplicate rows "
+            f"of {report['rows_checked']} overlap eval items: {report['by_benchmark']}")
+    else:
+        log(f"[overlap] no overlap: {report['rows_checked']} rows vs {report['items_indexed']} eval items")
+    return report
+
+
 def is_score(key: str, value: object) -> bool:
     """True for an lm-eval result entry that is a score, not a count or a standard error."""
     return isinstance(value, (int, float)) and "stderr" not in key and key not in ("sample_len", "samples")
@@ -687,6 +743,14 @@ def _cmd_download(args: argparse.Namespace) -> int:
     return rc
 
 
+def _cmd_overlap(args: argparse.Namespace) -> int:
+    sources = _resolve(args)
+    train, evals, _ = load_mix(sources, args.n, len(sources), limits=DataLimits(mode=args.data_mode))
+    report = check_overlap(eval_domains(args.domain, sources), train + evals)
+    print(json.dumps(report, indent=2))
+    return 1 if report["rows_exact"] or report["rows_near"] else 0
+
+
 def _cmd_tasks(args: argparse.Namespace) -> int:
     tasks, skipped = domain_tasks(args.domain)
     print(json.dumps({"domain": args.domain, "tasks": tasks, "skipped": skipped}, indent=2))
@@ -705,6 +769,12 @@ def main(argv: list[str] | None = None) -> int:
     pp.add_argument("-n", type=int, default=2, help="rows per source")
     pp.add_argument("--halo-only", action="store_true")
     pp.add_argument("--data-mode", default="auto", choices=DATA_MODES)
+    op = sub.add_parser("overlap", help="exact / 13-gram overlap of train rows with the domain's eval sets")
+    og = op.add_mutually_exclusive_group(required=True)
+    og.add_argument("--domain")
+    og.add_argument("--sources", help="comma-separated entry ids")
+    op.add_argument("-n", type=int, default=5000, help="train rows to check, split over the sources")
+    op.add_argument("--data-mode", default="auto", choices=DATA_MODES)
     tp = sub.add_parser("tasks", help="lm-eval tasks for a domain")
     tp.add_argument("--domain", required=True)
     cp = sub.add_parser("cache", help="which sources are already local (no network)")
@@ -718,7 +788,7 @@ def main(argv: list[str] | None = None) -> int:
     dp.add_argument("--max-shards", type=int, default=1, help="files per source (0 = all)")
     dp.add_argument("--min-free-gb", type=float, default=2.0)
     args = p.parse_args(argv)
-    return {"list": _cmd_list, "preview": _cmd_preview, "tasks": _cmd_tasks,
+    return {"list": _cmd_list, "preview": _cmd_preview, "tasks": _cmd_tasks, "overlap": _cmd_overlap,
             "cache": _cmd_cache, "download": _cmd_download}[args.cmd](args)
 
 
