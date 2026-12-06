@@ -21,6 +21,7 @@ Pipeline: `datasets/` → `scripts/compose_config.py` → `tracks/<track>/config
 | Custom lm-eval tasks | `hub/tasks/<domain>/` (`aa_intelligence/`: LLM-judged HLE / Omniscience) |
 | Agentic eval drivers (Terminal-Bench, AutomationBench, Briefcase) | `hub/agentic/` |
 | OpenAI-compatible providers (OpenAI, Baseten, Nebius): registry, endpoint, retrying client | `providers/` (keys in a gitignored `.env`; `.env.example`) |
+| Web search + page extraction (Tavily; cache, domain/licence allowlist), keys in `.env` | `websearch/` (`licensing.yaml`) |
 | Catalog eval id → lm-eval task | `hub/benchmarks.yaml` |
 | Model card template | `hub/card_template.md.j2` |
 | Modal train / release | `modal/halo_app.py`, `modal/release_app.py`, `modal/agent_eval_app.py` (agentic evals) |

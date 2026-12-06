@@ -57,7 +57,7 @@ train() {  # train <--domain|--sources> <value> [extra args]
 }
 
 train_custom() {  # train [--domain D | --sources IDS] [--student S] [--steps N] [--lr X] ... [--dry-run]
-  local extra=() dry=0 has_eval=0 has_tag=0 has_target=0
+  local extra=() dry=0 has_eval=0 has_tag=0 has_target=0 tag="" domain="" experiment="${EXPERIMENT:-0}"
   while (( $# )); do
     case "$1" in
       --dry-run) dry=1 ;;
@@ -65,8 +65,8 @@ train_custom() {  # train [--domain D | --sources IDS] [--student S] [--steps N]
       --eval-tasks) extra+=(--tasks "${2:?--eval-tasks needs a value}"); has_eval=1; shift ;;
       --tasks) extra+=("$1" "${2:?}"); has_eval=1; shift ;;
       --skip-lm-eval) extra+=("$1"); has_eval=1 ;;
-      --tag) extra+=("$1" "${2:?}"); has_tag=1; shift ;;
-      --domain|--sources) extra+=("$1" "${2:?}"); has_target=1; shift ;;
+      --tag) extra+=("$1" "${2:?}"); has_tag=1; tag="$2"; shift ;;
+      --domain|--sources) extra+=("$1" "${2:?}"); has_target=1; [[ "$1" == --domain ]] && domain="$2"; shift ;;
       *) extra+=("$1") ;;
     esac
     shift
@@ -75,18 +75,33 @@ train_custom() {  # train [--domain D | --sources IDS] [--student S] [--steps N]
   local defaults=(--student "$STUDENT" --mode "$MODE" --n-train "$N_TRAIN" --n-eval "$N_EVAL"
     --max-length "$MAX_LENGTH" --batch-size 1 --grad-accum 4 --eval-batch-size 2
     --eval-points "$EVAL_POINTS" --no-progress)
-  (( has_eval )) || defaults+=(--skip-lm-eval)
-  (( has_tag )) || defaults+=(--tag "local-$(date +%m%d-%H%M)")
+  if (( experiment && !has_eval )) && [[ "$domain" == code ]]; then
+    echo "code benchmarks run model-written code on this machine: pass --eval-tasks explicitly" >&2; exit 1
+  fi
+  (( has_eval || experiment )) || defaults+=(--skip-lm-eval)
+  (( has_tag )) || { tag="local-$(date +%m%d-%H%M)"; defaults+=(--tag "$tag"); }
   # argparse keeps the last value, so a flag you pass overrides a default above.
   local cmd=("${RUN[@]}" train "${defaults[@]}" "${extra[@]}")
-  if (( dry )); then printf '%q ' "${cmd[@]}"; echo; return; fi
+  local base_cmd=("${RUN[@]}" baseline "${defaults[@]}" "${extra[@]}")
+  if (( dry )); then
+    (( experiment )) && { printf '%q ' "${base_cmd[@]}"; echo; }
+    printf '%q ' "${cmd[@]}"; echo; return
+  fi
   guard
   local log="$HERE/small_train/runs/last-train.log"
   mkdir -p "$(dirname "$log")"
   echo "log: $log"
+  if (( experiment )); then
+    echo "== 1/3 base model benchmarks (only tasks with no cached score run)"
+    "${base_cmd[@]}" >"$HERE/small_train/runs/last-baseline.log" 2>&1 \
+      || { tail -25 "$HERE/small_train/runs/last-baseline.log"; exit 1; }
+    grep -E '\[lm-eval\] base|^base scores|^  ' "$HERE/small_train/runs/last-baseline.log" | tail -14
+    echo "== 2/3 training, 3/3 tuned benchmarks"
+  fi
   if "${cmd[@]}" >"$log" 2>&1; then
     grep -E '^\[(local|eval)\]|^\[lm-eval' "$log" | tail -12
-    echo "done. next: bash local-commands.sh report <tag>   |   bash local-commands.sh trackio"
+    (( experiment )) && "${RUN[@]}" report --tag "$tag" | grep -E '^\| `|wrote'
+    echo "done. next: bash local-commands.sh report $tag   |   bash local-commands.sh trackio"
   else
     tail -25 "$log"; exit 1
   fi
@@ -101,6 +116,8 @@ Commands:
   list [domain]            domains as small_train sees them, or one domain's entries
   preview <sources>        show converted rows (comma-separated entry ids)
   smoke                    4-step run on UltraChat (~2 min), loss only
+  experiment [flags]       base benchmarks (cached) -> train -> tuned benchmarks -> table
+  baseline [flags]         base-model benchmarks only; cached tasks are not rerun
   train [flags]            full control: domain/sources, student, steps, epochs, lr, ... (see below)
   domain <name> [args]     train + before/after on a catalog domain (general, math, ...)
   sources <ids> [args]     train on specific catalog entries, e.g. math_gsm8k_train
@@ -123,6 +140,8 @@ Env: STUDENT (minicpm5-1b | qwen2.5-0.5b | smollm2-360m), MODE, N_TRAIN, N_EVAL,
      EVAL_POINTS, EVAL_TASKS (e.g. gsm8k, arc_easy), EVAL_LIMIT, TAG, HF_HUB_OFFLINE=0 to allow downloads.
 
 Examples:
+  bash posttrain/local-commands.sh experiment --domain math --steps 100 --eval-tasks gsm8k --eval-limit 50
+  bash posttrain/local-commands.sh baseline --domain math --student qwen2.5-0.5b --tasks gsm8k
   bash posttrain/local-commands.sh train --domain math --student qwen2.5-0.5b --steps 100 --lr 1e-4 --eval-tasks gsm8k --eval-limit 50
   bash posttrain/local-commands.sh train --sources code_python_alpaca --epochs 1 --n-train 400 --lora-r 8 --dry-run
   bash posttrain/local-commands.sh smoke
@@ -130,6 +149,9 @@ Examples:
   EVAL_TASKS=gsm8k EVAL_LIMIT=50 bash posttrain/local-commands.sh domain math
   STUDENT=qwen2.5-0.5b bash posttrain/local-commands.sh sources code_python_alpaca
   bash posttrain/local-commands.sh sweep general,math --seed 1
+
+Base benchmark scores are cached per task in small_train/runs/baselines/<student>/ and reused by
+baseline, experiment and train (delete a task's file to rerun it).
 
 Notes: no --save-model (the disk is small); NLTK blocks the ifeval task until ~/nltk_data is
 private (chmod go-w ~/nltk_data); code evals run model-written code, so EVAL_TASKS stays off for code.
@@ -156,6 +178,14 @@ case "$cmd" in
   preview) "${DATA[@]}" preview --sources "${1:?entry ids}" -n 2 ;;
   smoke) N_TRAIN=40 N_EVAL=20 EVAL_POINTS=2 TAG="${TAG:-smoke}" train --sources chat_ultrachat --max-steps 4 "$@" ;;
   train) train_custom "$@" ;;
+  experiment) EXPERIMENT=1 train_custom "$@" ;;
+  baseline)
+    shift_args=("$@"); has_t=0
+    for a in "${shift_args[@]}"; do [[ "$a" == --domain || "$a" == --sources ]] && has_t=1; done
+    (( has_t )) || { echo "baseline needs --domain <name> or --sources <ids>" >&2; exit 1; }
+    guard
+    "${RUN[@]}" baseline --student "$STUDENT" --eval-batch-size 2 --eval-limit "$EVAL_LIMIT" "$@" 2>&1 \
+      | grep -E '\[lm-eval\] base|^base scores|^  |Error|error' ;;
   domain) train --domain "${1:?domain name}" "${@:2}" ;;
   sources) train --sources "${1:?entry ids}" "${@:2}" ;;
   sweep)

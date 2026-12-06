@@ -144,7 +144,7 @@ tokens, which ran out of memory in the backward.
 | `--mode` | Weights | Default LR | Default GPU | Notes |
 | --- | --- | --- | --- | --- |
 | `lora` | bf16 base + LoRA (`r=16`, all linear layers) | 2e-4 | L4 | closest to the Halo path configs |
-| `qlora` | NF4 4-bit base + LoRA, paged 8-bit AdamW | 2e-4 | L4 | adapter merged into a fresh **bf16** base before lm-eval, so scores compare with the bf16 baseline |
+| `qlora` | NF4 4-bit base + LoRA, paged 8-bit AdamW | 2e-4 | L4 | adapter merged into a fresh **bf16** base only for lm-eval or `--save-model`; a loss-only cell frees the 4-bit weights instead of loading that second copy |
 | `full` | every weight, fp32 master + bf16 autocast | 2e-5 | L40S | ~16 bytes/param: 0.5B fits L4, 1.7B wants `--gpu L40S` or `A100` |
 
 `eval_loss.base` for `qlora` is measured on the 4-bit base (`base_precision: nf4`).
