@@ -1,0 +1,12 @@
+# HLE-Diamond (1,000 questions): the AA v5 constituent. As AA does for text-only models,
+# the 272 image questions get their text only and all 1,000 count.
+include: _hle_template_yaml
+task: hle_diamond
+dataset_path: cais/hle-diamond   # gated: the HF token's account must accept the terms
+metric_list:
+  - metric: accuracy
+    aggregation: mean
+    higher_is_better: true
+  - metric: calibration_error
+    aggregation: !function utils.calibration_error
+    higher_is_better: false

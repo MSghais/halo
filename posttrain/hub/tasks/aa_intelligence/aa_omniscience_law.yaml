@@ -1,0 +1,3 @@
+include: _omniscience_template_yaml
+task: aa_omniscience_law
+process_docs: !function utils.omniscience_law_docs

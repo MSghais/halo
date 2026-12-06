@@ -1,0 +1,32 @@
+# AA-Omniscience public v1.1 (300 questions, 6 domains): AA's answer prompt and grader,
+# graded by an OpenAI-compatible LLM judge (utils.py). Per-domain slices hold 45-60
+# questions: a direction signal, not a reliable per-domain score.
+dataset_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+test_split: test
+output_type: generate_until
+doc_to_text: !function utils.omniscience_text
+doc_to_target: answer
+generation_kwargs:
+  until: []
+  max_gen_toks: 16384
+  do_sample: false
+  temperature: 0.0
+filter_list:
+  - name: judge
+    filter:
+      - function: custom
+        filter_fn: !function utils.judge_omniscience
+      - function: take_first
+process_results: !function utils.omniscience_results
+metric_list:
+  - metric: accuracy
+    aggregation: mean
+    higher_is_better: true
+  - metric: omniscience_index
+    aggregation: mean
+    higher_is_better: true
+  - metric: hallucination_rate
+    aggregation: !function utils.hallucination_rate
+    higher_is_better: false
+metadata:
+  version: 1.0

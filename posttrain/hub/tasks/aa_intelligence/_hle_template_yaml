@@ -1,0 +1,25 @@
+# HLE family: official HLE prompts, graded by an OpenAI-compatible LLM judge (utils.py).
+# AA settings: temperature 0 and 16,384 max output tokens for non-reasoning models.
+dataset_path: cais/hle   # gated: the HF token's account must accept the terms
+test_split: test
+output_type: generate_until
+doc_to_text: !function utils.hle_text
+doc_to_target: answer
+generation_kwargs:
+  until: []
+  max_gen_toks: 16384
+  do_sample: false
+  temperature: 0.0
+filter_list:
+  - name: judge
+    filter:
+      - function: custom
+        filter_fn: !function utils.judge_hle
+      - function: take_first
+process_results: !function utils.hle_results
+metric_list:
+  - metric: accuracy
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

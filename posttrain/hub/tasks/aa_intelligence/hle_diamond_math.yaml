@@ -1,0 +1,5 @@
+# HLE-Diamond slice by category, for the topic domain it belongs to.
+include: _hle_template_yaml
+task: hle_diamond_math
+dataset_path: cais/hle-diamond
+process_docs: !function utils.hle_math_docs

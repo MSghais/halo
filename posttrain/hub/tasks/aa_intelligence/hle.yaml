@@ -1,0 +1,11 @@
+# HLE text-only (2,158 of 2,500 questions): the AA v3 constituent for text-only models.
+include: _hle_template_yaml
+task: hle
+process_docs: !function utils.hle_text_only_docs
+metric_list:
+  - metric: accuracy
+    aggregation: mean
+    higher_is_better: true
+  - metric: calibration_error
+    aggregation: !function utils.calibration_error
+    higher_is_better: false
