@@ -17,6 +17,8 @@ HARBOR_VERSION = "0.28.0"
 MINI_SWE_AGENT_VERSION = "2.4.6"
 REPEATS = 3
 COMMAND_TIMEOUT_SEC = 30
+# Retries a trial whose sandbox or build failed; the agent's own failures are not retried.
+INFRA_RETRIES = 2
 MAX_OUTPUT_TOKENS = 16384
 
 
@@ -69,6 +71,8 @@ def build_harbor_argv(
         "-k", str(REPEATS),
         "-o", str(jobs_dir),
         "--job-name", job_name,
+        "-r", str(INFRA_RETRIES),
+        "--yes",  # no interactive prompt for task-declared host env vars in a container
     ]
     if n_tasks:
         argv += ["-l", str(n_tasks)]

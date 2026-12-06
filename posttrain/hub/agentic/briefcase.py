@@ -94,14 +94,16 @@ def _judge_messages():
     return module.judge_messages
 
 
-def grade(root: Path, submissions: dict[str, dict[str, list[dict]]]) -> dict:
-    """Judge every binary check against the task's submitted files.
+def grade(root: Path, submissions: dict[str, dict[str, list[dict]]], task_ids: list[str]) -> dict:
+    """Judge the binary checks of ``task_ids`` against each task's submitted files.
 
     ``submissions`` maps task id -> deliverable filename -> content blocks. A check whose
     files were all left unsubmitted fails without a judge call.
     """
     tasks = {t["task_id"]: t for t in load_tasks(root)}
-    checks = binary_checks(root)
+    checks = [c for c in binary_checks(root) if c["task_id"] in task_ids]
+    if not checks:
+        raise ValueError(f"no binary rubric checks for tasks {task_ids}")
     judged, conversations, verdicts = [], [], {}
     for check in checks:
         files = submissions.get(check["task_id"], {})

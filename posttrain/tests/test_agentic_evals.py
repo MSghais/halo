@@ -27,6 +27,8 @@ class TerminalBenchTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("-k") + 1], "3")
         self.assertEqual(argv[argv.index("-m") + 1], "openai/student")
         self.assertIn("config_file=/c.yaml", argv)
+        self.assertIn("--yes", argv)  # a container cannot answer harbor's host-env prompt
+        self.assertEqual(argv[argv.index("-r") + 1], "2")
         self.assertNotIn("-l", argv)
         smoke = terminal_bench.build_harbor_argv(
             "terminal_bench", served_model="s", base_url="u", config_file=Path("c"),
@@ -155,7 +157,7 @@ class BriefcaseTests(unittest.TestCase):
 
         submissions = {"t1": {"a.pptx": [{"type": "text", "text": "deck"}], "b.mp4": [{"type": "text", "text": "video"}]}}
         with patch.object(briefcase, "_judge_messages", return_value=fake_judge):
-            got = briefcase.grade(self.root, submissions)
+            got = briefcase.grade(self.root, submissions, ["t1"])
         self.assertEqual(len(seen), 2)  # A2's file was never submitted: no judge call
         self.assertIn({"type": "text", "text": "video"}, seen[1][1]["content"])
         self.assertEqual(got["verdicts"]["A2"]["passed"], False)
@@ -163,6 +165,13 @@ class BriefcaseTests(unittest.TestCase):
         self.assertEqual(got["metrics"]["accuracy_pass_rate,judge"], 0.5)
         self.assertEqual(got["metrics"]["critical_insight_pass_rate,judge"], 0.0)
         self.assertEqual(got["n"], 3)
+
+
+    def test_checks_of_tasks_that_did_not_run_are_left_out(self):
+        with patch.object(briefcase, "_judge_messages") as judge, \
+                self.assertRaisesRegex(ValueError, "no binary rubric checks"):
+            briefcase.grade(self.root, {}, ["other"])
+        judge.assert_not_called()
 
 
 class BenchmarkRowTests(unittest.TestCase):

@@ -83,7 +83,8 @@ serve_image = _with_posttrain(
 )
 harbor_image = _with_posttrain(
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install(f"harbor[modal]=={terminal_bench.HARBOR_VERSION}", *_APP_IMPORT_DEPS)
+    # harbor[modal] pulls a modal client; keep it the one this app is deployed with.
+    .pip_install(f"harbor[modal]=={terminal_bench.HARBOR_VERSION}", f"modal=={modal.__version__}", *_APP_IMPORT_DEPS)
     .env({**_env, "PYTHONPATH": CONTAINER_REPO_ROOT})
 )
 automationbench_image = _with_posttrain(
@@ -123,22 +124,23 @@ app = modal.App(APP_NAME)
 @app.function(image=halo_eval_image, cpu=8, memory=96 * 1024, timeout=2 * 60 * 60,
               volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol}, secrets=[_hf_secret])
 def remote_merge_adapter(run_id: str) -> str:
-    """Merge a run's LoRA adapter into its base once; returns the merged directory on the runs volume."""
+    """Merge a run's newest LoRA adapter into its base once per checkpoint; returns the merged directory."""
     import torch  # noqa: PLC0415 — supplied by the Halo image
     import transformers  # noqa: PLC0415
     from peft import PeftModel  # noqa: PLC0415
 
     runs_vol.reload()
-    merged = Path(RUNS_PATH) / run_id / "merged"
+    adapter_dir = _find_model_dir(Path(RUNS_PATH) / run_id / "output")
+    merged = Path(RUNS_PATH) / run_id / "merged" / adapter_dir.name
     if (merged / "config.json").is_file():
         return str(merged)
-    adapter_dir = _find_model_dir(Path(RUNS_PATH) / run_id / "output")
     base = json.loads((adapter_dir / "adapter_config.json").read_text())["base_model_name_or_path"]
     model_type = transformers.AutoConfig.from_pretrained(base).model_type
     model_cls = transformers.Mistral3ForConditionalGeneration if model_type == "mistral3" else transformers.AutoModelForCausalLM
     model = PeftModel.from_pretrained(model_cls.from_pretrained(base, torch_dtype=torch.bfloat16), str(adapter_dir))
-    staging = merged.with_name("merged.partial")
+    staging = merged.with_name(f"{merged.name}.partial")
     shutil.rmtree(staging, ignore_errors=True)
+    staging.parent.mkdir(parents=True, exist_ok=True)
     model.merge_and_unload().save_pretrained(staging, safe_serialization=True)
     transformers.AutoProcessor.from_pretrained(base).save_pretrained(staging)
     # The run's saved tokenizer carries its trained chat template; it wins over the base's.
@@ -157,7 +159,8 @@ def _serve_args(model_path: str, api_key: str, max_model_len: int, vllm_args: st
         "--host", "0.0.0.0", "--port", str(VLLM_PORT),
         "--max-model-len", str(max_model_len),
         "--enable-auto-tool-choice", "--tool-call-parser", "mistral",
-        # AA's non-reasoning settings for every harness, whatever each client sends.
+        # AA's non-reasoning settings as server defaults; a client's own value wins, and every
+        # harness here sends temperature 0 or none.
         "--override-generation-config", json.dumps({"temperature": 0.0, "max_new_tokens": MAX_OUTPUT_TOKENS}),
         *shlex.split(vllm_args),
     ]
@@ -176,6 +179,32 @@ def _wait_healthy(proc: subprocess.Popen, log: Path) -> None:
             pass
         time.sleep(10)
     raise TimeoutError(f"vLLM not healthy after {VLLM_STARTUP_SEC}s:\n{log.read_text()[-4000:]}")
+
+
+def _verify_tool_calls(api_key: str) -> None:
+    """Every harness drives the model through native tool calls: refuse a server whose parser drops them."""
+    body = {
+        "model": SERVED_MODEL,
+        "messages": [{"role": "user", "content": "Use the get_weather tool to get the weather in Paris."}],
+        "tools": [{"type": "function", "function": {
+            "name": "get_weather", "description": "Current weather for a city.",
+            "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+        }}],
+        "tool_choice": "auto",
+        "max_tokens": 256,
+    }
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{VLLM_PORT}/v1/chat/completions", data=json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=300) as resp:
+        message = json.loads(resp.read())["choices"][0]["message"]
+    if not message.get("tool_calls"):
+        raise RuntimeError(
+            "the served model's tool call came back as text, so no harness can act: "
+            f"{(message.get('content') or '')[:500]!r}. Serve with a parser that reads it, e.g. "
+            "--vllm-args '--tokenizer-mode mistral' when the checkpoint ships tekken.json"
+        )
 
 
 # ---------------------------------------------------------------- harnesses
@@ -233,22 +262,28 @@ def run_briefcase(base_url: str, api_key: str, out_dir: str, n_tasks: int, max_m
     tasks = briefcase.load_tasks(root)[: n_tasks or None]
     out = Path(out_dir) / "briefcase"
 
+    async def run_one(task: dict) -> dict:
+        task_dir = out / task["task_id"]
+        try:
+            return await run_task(
+                root, task, out_dir=task_dir, image=briefcase_image, inputs=hf_cache_vol,
+                inputs_root=inputs_root, served_model=SERVED_MODEL, base_url=base_url, api_key=api_key,
+                # Below the server's limit so Stirrup summarizes before vLLM rejects a request.
+                context_window_tokens=max_model_len - MAX_OUTPUT_TOKENS, max_output_tokens=MAX_OUTPUT_TOKENS,
+                vision=vision,
+            )
+        except Exception as exc:  # an agent crash (token cap, context overflow) fails its task, not the run
+            return {"task_id": task["task_id"], "finished": False, "error": f"{type(exc).__name__}: {exc}"[:2000],
+                    "submitted": []}
+
     async def run_all() -> list[dict]:
-        return await asyncio.gather(*(
-            run_task(root, task, out_dir=out / task["task_id"], image=briefcase_image, inputs=hf_cache_vol,
-                     inputs_root=inputs_root, served_model=SERVED_MODEL, base_url=base_url, api_key=api_key,
-                     # Below the server's limit so Stirrup summarizes before vLLM rejects a request.
-                     context_window_tokens=max_model_len - MAX_OUTPUT_TOKENS, max_output_tokens=MAX_OUTPUT_TOKENS,
-                     vision=vision)
-            for task in tasks
-        ))
+        return await asyncio.gather(*(run_one(task) for task in tasks))
 
     runs = asyncio.run(run_all())
     submissions = {
         r["task_id"]: {name: deliverable_blocks(out / r["task_id"] / name) for name in r["submitted"]} for r in runs
     }
-    graded_ids = {t["task_id"] for t in tasks}
-    result = briefcase.grade(root, {k: v for k, v in submissions.items() if k in graded_ids})
+    result = briefcase.grade(root, submissions, [t["task_id"] for t in tasks])
     (out / "verdicts.json").write_text(json.dumps({"runs": runs, "verdicts": result.pop("verdicts")}, indent=2))
     runs_vol.commit()
     judge_model = resolve_model(os.environ.get("JUDGE_PROVIDER", "openai"), os.environ.get("JUDGE_MODEL"))
@@ -269,7 +304,7 @@ _HARNESS_FUNCTIONS = {
               volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol}, secrets=[_hf_secret])
 def remote_agent_evaluate(
     benchmarks: list[str], run_id: str = "", model: str = "", label: str = "", n_tasks: int = 0,
-    max_model_len: int = 65536, vllm_args: str = "", concurrency: int = 16, vision: bool = True,
+    max_model_len: int = 131072, vllm_args: str = "", concurrency: int = 16, vision: bool = True,
 ) -> dict:
     """Serve one model and run each benchmark's harness against it; writes halo-eval/v1 results."""
     if bool(run_id) == bool(model):
@@ -298,11 +333,17 @@ def remote_agent_evaluate(
                                 stdout=log_file, stderr=subprocess.STDOUT)
     try:
         _wait_healthy(proc, log)
+        _verify_tool_calls(api_key)
         with modal.forward(VLLM_PORT) as tunnel:
             args = {"base_url": f"{tunnel.url}/v1", "api_key": api_key, "out_dir": str(artifacts),
                     "concurrency": concurrency, "n_tasks": n_tasks, "max_model_len": max_model_len, "vision": vision}
             calls = {b: _HARNESS_FUNCTIONS[harness[b]](b, args) for b in benchmarks}
-            scores = {b: call.get() for b, call in calls.items()}
+            scores, failed = {}, {}
+            for b, call in calls.items():
+                try:
+                    scores[b] = call.get()
+                except Exception as exc:  # one harness failing must not discard the others' scores
+                    failed[b] = f"{type(exc).__name__}: {exc}"[:2000]
     finally:
         proc.terminate()
         proc.wait(timeout=120)
@@ -322,6 +363,7 @@ def remote_agent_evaluate(
         "started_at": started.isoformat(),
         "elapsed_sec": round((datetime.now(UTC) - started).total_seconds(), 1),
         "claim": False,
+        "failed": failed,
         "tasks": {
             b: {
                 "metrics": {k: {"value": v, "stderr": None} for k, v in s["metrics"].items()},
@@ -344,7 +386,7 @@ def evaluate(
     benchmarks: str = "",
     label: str = "",
     n_tasks: int = 0,
-    max_model_len: int = 65536,
+    max_model_len: int = 131072,
     vllm_args: str = "",
     concurrency: int = 16,
     no_vision: bool = False,

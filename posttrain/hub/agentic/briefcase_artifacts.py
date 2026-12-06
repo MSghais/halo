@@ -59,9 +59,19 @@ def _pptx_blocks(path: Path) -> list[dict]:
     return [_text("Slide text\n" + "\n".join(lines)), *rendered]
 
 
+def _recalculated(path: Path, tmp: str) -> Path:
+    """A LibreOffice-recalculated copy: openpyxl-written workbooks carry no cached formula values."""
+    subprocess.run(
+        ["soffice", "--headless", "--convert-to", "xlsx", "--outdir", tmp, str(path)],
+        check=True, capture_output=True, timeout=600,
+    )
+    return Path(tmp) / path.name
+
+
 def _xlsx_blocks(path: Path) -> list[dict]:
     formulas = openpyxl.load_workbook(path, data_only=False)
-    values = openpyxl.load_workbook(path, data_only=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        values = openpyxl.load_workbook(_recalculated(path, tmp), data_only=True)
     lines = []
     for sheet in formulas.worksheets:
         lines.append(f"[sheet {sheet.title}]")
@@ -72,10 +82,10 @@ def _xlsx_blocks(path: Path) -> list[dict]:
                     continue
                 value = cached[cell.coordinate].value
                 if isinstance(cell.value, str) and cell.value.startswith("="):
-                    lines.append(f"{cell.coordinate}: {cell.value}  -> cached value {value!r}")
+                    lines.append(f"{cell.coordinate}: {cell.value}  -> value {value!r}")
                 else:
                     lines.append(f"{cell.coordinate}: {cell.value!r}")
-    return [_text("Workbook cells (formulas with their cached values)\n" + "\n".join(lines))]
+    return [_text("Workbook cells (formulas with their recalculated values)\n" + "\n".join(lines))]
 
 
 def _video_blocks(path: Path) -> list[dict]:

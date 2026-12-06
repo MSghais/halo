@@ -30,6 +30,9 @@ from posttrain.hub.agentic.briefcase import (
 
 SANDBOX_APP = "halo-briefcase-sandboxes"
 SANDBOX_LIFETIME_SEC = 8 * 60 * 60
+# TeX, LibreOffice and FFmpeg renders must fit the 20-minute command limit.
+SANDBOX_CPU = 4
+SANDBOX_MEMORY_MB = 8192
 INPUTS_MOUNT = "/inputs"
 # Grace beyond the command timeout before the exec call itself is abandoned.
 EXEC_GRACE_SEC = 60
@@ -60,6 +63,7 @@ class ModalSandboxCodeExecToolProvider(CodeExecToolProvider):
         self._sb = await modal.Sandbox.create.aio(
             app=app, image=self._image, volumes={INPUTS_MOUNT: self._inputs},
             block_network=True, timeout=SANDBOX_LIFETIME_SEC, workdir=HOME,
+            cpu=SANDBOX_CPU, memory=SANDBOX_MEMORY_MB,
         )
         src = shlex.quote(f"{INPUTS_MOUNT}/{self._inputs_root}/source_files")
         setup = (
@@ -80,7 +84,8 @@ class ModalSandboxCodeExecToolProvider(CodeExecToolProvider):
     async def _exec(self, argv: list[str], *, timeout: int, stdin: bytes | None = None) -> CommandResult:
         if self._sb is None:
             raise RuntimeError("Modal sandbox not started")
-        proc = await self._sb.exec.aio(*argv, workdir=HOME, timeout=timeout)
+        # Bytes, not text: a command printing binary must not crash the agent loop.
+        proc = await self._sb.exec.aio(*argv, workdir=HOME, timeout=timeout, text=False)
         if stdin is not None:
             proc.stdin.write(stdin)
             proc.stdin.write_eof()
@@ -88,7 +93,8 @@ class ModalSandboxCodeExecToolProvider(CodeExecToolProvider):
 
         async def collect() -> tuple[str, str, int]:
             out, err = await asyncio.gather(proc.stdout.read.aio(), proc.stderr.read.aio())
-            return out, err, await proc.wait.aio()
+            code = await proc.wait.aio()
+            return out.decode(errors="replace"), err.decode(errors="replace"), code
 
         try:
             stdout, stderr, code = await asyncio.wait_for(collect(), timeout + EXEC_GRACE_SEC)
