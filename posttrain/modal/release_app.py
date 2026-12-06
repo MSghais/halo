@@ -40,12 +40,7 @@ import modal
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from posttrain.datasets.catalog_lib import (  # noqa: E402
-    judge_model_name,
-    judged_tasks,
-    lm_eval_tasks,
-    load_benchmarks,
-)
+from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_benchmarks  # noqa: E402
 from posttrain.experiments import baseline_cache_key, lm_eval_model_name  # noqa: E402
 from posttrain.launch import RUNS_REMOTE  # noqa: E402
 from posttrain.layout import (  # noqa: E402
@@ -57,6 +52,7 @@ from posttrain.layout import (  # noqa: E402
     load_track,
     run_config_path,
 )
+from posttrain.providers import resolve_endpoint  # noqa: E402
 
 TRACK = load_track()
 
@@ -267,13 +263,19 @@ def _evaluate(
     if not task_list:
         raise ValueError("no lm-eval tasks: pass --tasks or run on a composed config")
     judged = judged_tasks(task_list, bench_map)
-    judge_model = judge_model_name(os.environ) if judged else None
-    if judged and not (os.environ.get("JUDGE_API_KEY") and judge_model):
-        raise ValueError(
-            f"tasks {judged} are LLM-judged: run them through remote_evaluate_judged, whose Modal "
-            "secret `llm-judge` must hold JUDGE_API_KEY and JUDGE_MODEL or a JUDGE_PROVIDER "
-            "with a default model (hub/judge_providers.yaml)"
-        )
+    judge_model = None
+    if judged:
+        try:
+            judge_model = resolve_endpoint(
+                os.environ.get("JUDGE_PROVIDER", "openai"),
+                model=os.environ.get("JUDGE_MODEL"),
+                api_key=os.environ.get("JUDGE_API_KEY"),
+            ).model
+        except ValueError as err:
+            raise ValueError(
+                f"tasks {judged} are LLM-judged: run them through remote_evaluate_judged, whose Modal "
+                f"secret `llm-judge` must configure the judge: {err}"
+            ) from err
 
     cache_path = None
     if model and re.fullmatch(r"[0-9a-f]{40}", model_revision or ""):

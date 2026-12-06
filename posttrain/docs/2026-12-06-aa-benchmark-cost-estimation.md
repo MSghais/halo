@@ -109,6 +109,8 @@ Treat the Briefcase row as a bound on a judge that re-reads the whole transcript
 
 ## Judge providers (added 2026-12-06)
 
-`JUDGE_PROVIDER` picks a row of [hub/judge_providers.yaml](../hub/judge_providers.yaml): `openai` (no default model), `baseten` and `nebius` (a DeepSeek default each). `JUDGE_MODEL` and `JUDGE_BASE_URL` override the row; with no `JUDGE_PROVIDER` the behaviour is unchanged (OpenAI URL, `JUDGE_MODEL` required). The judge also logs one line per task with the provider-reported `prompt_tokens`, `completion_tokens`, calls and retries, which is the input step 3 above asked for.
+The [providers](../providers/) package holds the OpenAI-compatible providers in [providers.yaml](../providers/providers.yaml): `openai` (no default model), `baseten` and `nebius` (a DeepSeek default each). Each row names its key variable (`OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`), read from a git-ignored `.env` (copy [.env.example](../.env.example)) or the Modal secret `llm-judge`. The judge picks a row with `JUDGE_PROVIDER`; `JUDGE_MODEL`, `JUDGE_BASE_URL` and `JUDGE_API_KEY` override it. With no `JUDGE_PROVIDER` the judge uses `openai` and needs `JUDGE_MODEL`, as before.
 
-The URLs and DeepSeek ids come from the providers' docs, not from a live model list. Confirm each id and its price before a full run. Check one more thing in the pilot: the HLE judge sends a strict `json_schema` response format, and a provider may reject it for a given model. A 4xx there fails the run at once, not after retries.
+`ChatClient` counts the provider-reported `prompt_tokens` and `completion_tokens`, calls and retries, and the judge logs them once per task. That is the input step 3 above asked for.
+
+The URLs and DeepSeek ids come from the providers' docs, not from a live model list. Confirm each id and its price before a full run. The HLE judge sends a strict `json_schema` response format, and a provider may reject it for a given model: a 4xx fails the run at once, not after retries. Check it in the pilot.

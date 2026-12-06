@@ -1,5 +1,8 @@
-# Local Halo pins / secrets if ever dropped here
+# Local Halo pins / secrets if ever dropped here. Provider keys (NEBIUS_API_KEY, BASETEN_API_KEY,
+# OPENAI_API_KEY, JUDGE_API_KEY) live in .env, never in a tracked file; copy .env.example to start.
 .env
+.env.*
+!.env.example
 *.pem
 
 # Accidental relative output_dir landings

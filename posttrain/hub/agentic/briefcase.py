@@ -112,7 +112,7 @@ def grade(root: Path, submissions: dict[str, dict[str, list[dict]]]) -> dict:
         judged.append(check)
         conversations.append(judge_conversation(root, tasks[check["task_id"]], check, blocks))
     if conversations:
-        for check, reply in zip(judged, _judge_messages()(conversations, JUDGE_RESPONSE_FORMAT)):
+        for check, reply in zip(judged, _judge_messages()(conversations, JUDGE_RESPONSE_FORMAT), strict=True):
             verdicts[check["check_id"]] = json.loads(reply)
     return score(checks, verdicts)
 

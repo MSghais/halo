@@ -2,8 +2,8 @@
 
 HLE / HLE-Diamond (official HLE prompts and judge) and AA-Omniscience public v1.1 (AA's
 answer prompt and grader). The judge is any OpenAI-compatible chat endpoint, read from
-JUDGE_API_KEY plus either JUDGE_PROVIDER (a row of hub/judge_providers.yaml) or JUDGE_MODEL,
-and optional JUDGE_BASE_URL / JUDGE_REASONING_EFFORT / JUDGE_MAX_CONCURRENCY; the `judge_*`
+JUDGE_PROVIDER (a row of providers/providers.yaml, default openai) with JUDGE_API_KEY or the
+provider's own key variable and JUDGE_MODEL unless the provider names one, and optional JUDGE_BASE_URL / JUDGE_REASONING_EFFORT / JUDGE_MAX_CONCURRENCY; the `judge_*`
 filters grade every response of a task in parallel and log the token usage they were billed.
 """
 
@@ -13,16 +13,12 @@ import json
 import logging
 import math
 import os
-import threading
-import time
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
+
+from posttrain.providers import ChatClient, resolve_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -30,80 +26,28 @@ JUDGE_RETRIES = 30
 JUDGE_TIMEOUT_SEC = 600
 JUDGE_DEFAULT_CONCURRENCY = 16
 CALIBRATION_BIN_SIZE = 100
-JUDGE_PROVIDERS_FILE = Path(__file__).resolve().parents[2] / "judge_providers.yaml"
-
-_usage = {"calls": 0, "retries": 0, "prompt_tokens": 0, "completion_tokens": 0}
-_usage_lock = threading.Lock()
 
 # ---------------------------------------------------------------- judge client
 
 
-def _judge_settings() -> dict[str, str]:
-    providers = yaml.safe_load(JUDGE_PROVIDERS_FILE.read_text())["providers"]
-    provider = os.environ.get("JUDGE_PROVIDER", "openai")
-    if provider not in providers:
-        raise RuntimeError(f"JUDGE_PROVIDER {provider!r} is not one of {sorted(providers)}")
-    preset = providers[provider]
-    key = os.environ.get("JUDGE_API_KEY")
-    model = os.environ.get("JUDGE_MODEL") or preset["model"]
-    if not key or not model:
-        raise RuntimeError(
-            "LLM-judge task needs JUDGE_API_KEY and a model: set JUDGE_MODEL, or JUDGE_PROVIDER to a "
-            f"provider with a default model (Modal secret `llm-judge`); providers: {sorted(providers)}"
+def _judge_client() -> ChatClient:
+    try:
+        endpoint = resolve_endpoint(
+            os.environ.get("JUDGE_PROVIDER", "openai"),
+            model=os.environ.get("JUDGE_MODEL"),
+            base_url=os.environ.get("JUDGE_BASE_URL"),
+            api_key=os.environ.get("JUDGE_API_KEY"),
         )
-    return {
-        "key": key,
-        "model": model,
-        "base_url": (os.environ.get("JUDGE_BASE_URL") or preset["base_url"]).rstrip("/"),
-        "effort": os.environ.get("JUDGE_REASONING_EFFORT", ""),
-    }
+    except ValueError as err:
+        raise RuntimeError(f"LLM-judge task (Modal secret `llm-judge`): {err}") from err
+    return ChatClient(endpoint, retries=JUDGE_RETRIES, timeout=JUDGE_TIMEOUT_SEC)
 
 
-def judge_usage() -> dict[str, int]:
-    """Calls, retries and the provider-reported token counts billed so far in this process."""
-    with _usage_lock:
-        return dict(_usage)
-
-
-def _record_usage(**counts: int) -> None:
-    with _usage_lock:
-        for name, count in counts.items():
-            _usage[name] += count
-
-
-def _chat(settings: dict[str, str], prompt: str | list[dict], response_format: dict | None) -> str:
+def _chat(client: ChatClient, prompt: str | list[dict], response_format: dict | None) -> str:
     """One judge reply; ``prompt`` is a single user turn or a full chat message list."""
-    messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
-    body: dict[str, Any] = {"model": settings["model"], "messages": messages}
-    if settings["effort"]:
-        body["reasoning_effort"] = settings["effort"]
-    if response_format:
-        body["response_format"] = response_format
-    req = urllib.request.Request(
-        f"{settings['base_url']}/chat/completions",
-        data=json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {settings['key']}", "Content-Type": "application/json"},
+    return client.complete(
+        prompt, response_format=response_format, reasoning_effort=os.environ.get("JUDGE_REASONING_EFFORT", "")
     )
-    for attempt in range(JUDGE_RETRIES):
-        try:
-            with urllib.request.urlopen(req, timeout=JUDGE_TIMEOUT_SEC) as resp:
-                reply = json.loads(resp.read())
-            usage = reply.get("usage") or {}
-            _record_usage(
-                calls=1,
-                prompt_tokens=usage.get("prompt_tokens", 0),
-                completion_tokens=usage.get("completion_tokens", 0),
-            )
-            return reply["choices"][0]["message"]["content"] or ""
-        except urllib.error.HTTPError as err:
-            # 4xx other than rate limiting is a request the endpoint will never accept.
-            if err.code != 429 and err.code < 500:
-                raise RuntimeError(f"judge HTTP {err.code}: {err.read()[:500]!r}") from err
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            pass
-        _record_usage(retries=1)
-        time.sleep(min(60, 2**attempt))
-    raise RuntimeError(f"judge unreachable after {JUDGE_RETRIES} attempts")
 
 
 def _parallel(fn, items: list) -> list:
@@ -112,19 +56,23 @@ def _parallel(fn, items: list) -> list:
         return list(pool.map(fn, items))
 
 
+def _log_usage(client: ChatClient) -> None:
+    logger.info("judge %s via %s: usage %s", client.endpoint.model, client.endpoint.base_url, client.usage)
+
+
 def _judge_all(resps: list[list[str]], docs: list[dict], grade) -> list[list[str]]:
-    settings = _judge_settings()
+    client = _judge_client()
     jobs = [(doc, r) for doc, rs in zip(docs, resps) for r in rs]
-    verdicts = iter(_parallel(lambda job: grade(settings, *job), jobs))
-    logger.info("judge %s via %s: usage %s", settings["model"], settings["base_url"], judge_usage())
+    verdicts = iter(_parallel(lambda job: grade(client, *job), jobs))
+    _log_usage(client)
     return [[next(verdicts) for _ in rs] for rs in resps]
 
 
 def judge_messages(conversations: list[list[dict]], response_format: dict | None = None) -> list[str]:
     """The configured judge's reply to each chat message list, in order, graded in parallel."""
-    settings = _judge_settings()
-    replies = _parallel(lambda messages: _chat(settings, messages, response_format), conversations)
-    logger.info("judge %s via %s: usage %s", settings["model"], settings["base_url"], judge_usage())
+    client = _judge_client()
+    replies = _parallel(lambda messages: _chat(client, messages, response_format), conversations)
+    _log_usage(client)
     return replies
 
 
@@ -204,9 +152,9 @@ hle_engineering_docs = _hle_category("Engineering")
 hle_humanities_docs = _hle_category("Humanities/Social Science")
 
 
-def _grade_hle(settings: dict, doc: dict, response: str) -> str:
+def _grade_hle(client: ChatClient, doc: dict, response: str) -> str:
     prompt = HLE_JUDGE_PROMPT.format(question=doc["question"], response=response, correct_answer=doc["answer"])
-    verdict = json.loads(_chat(settings, prompt, HLE_RESPONSE_FORMAT))
+    verdict = json.loads(_chat(client, prompt, HLE_RESPONSE_FORMAT))
     return json.dumps(verdict)
 
 
@@ -364,11 +312,11 @@ omniscience_law_docs = _omniscience_domain("Law")
 omniscience_humanities_docs = _omniscience_domain("Humanities and Social Sciences")
 
 
-def _grade_omniscience(settings: dict, doc: dict, response: str) -> str:
+def _grade_omniscience(client: ChatClient, doc: dict, response: str) -> str:
     prompt = OMNISCIENCE_GRADER_TEMPLATE.format(
         question=doc["question"], target=doc["answer"], predicted_answer=response
     )
-    letter = _chat(settings, prompt, None).strip().strip('"').upper()[:1]
+    letter = _chat(client, prompt, None).strip().strip('"').upper()[:1]
     if letter not in OMNISCIENCE_GRADES:
         raise RuntimeError(f"judge returned no grade letter for question {doc['question_id']}: {letter!r}")
     return OMNISCIENCE_GRADES[letter]

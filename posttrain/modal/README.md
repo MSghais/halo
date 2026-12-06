@@ -381,6 +381,40 @@ HALO_HF_PUSH=0 modal run modal/halo_app.py::launch --method sft --config path_sm
 A failed push does not fail the run: see `hf_push` in `meta.json`. Evaluation and the full
 model card are still done with `release_app.py`.
 
+### 7.1 Artificial Analysis Intelligence Index evals
+
+Catalog domains `aa_intelligence_v3` and `aa_intelligence_v5` hold the public parts of AA's
+v3 and v5.0.2 eval sets. The topic domains reference the matching ones (and their topic
+slices) with role `stretch`, which runs only when asked for (`roles: [stretch]`).
+Scores use our harness and judge model: never cite them as an AA Index score.
+
+| Kind | Benchmarks | Runs in | Needs |
+| --- | --- | --- | --- |
+| lm-eval | MMLU-Pro, GPQA Diamond, AIME 2025 | `release_app.py::evaluate` | — |
+| LLM-judged lm-eval | HLE, HLE-Diamond, AA-Omniscience (+ topic slices) | `release_app.py::evaluate` | secret `llm-judge` |
+| Agentic | Terminal-Bench 4.1, Terminal-Bench-Science 0.1, AutomationBench, AA-Briefcase-Lite | `agent_eval_app.py::evaluate` | secret `llm-judge` (Briefcase) |
+
+The `llm-judge` secret holds `JUDGE_API_KEY` and either `JUDGE_MODEL` or a
+`JUDGE_PROVIDER` with a default model (`providers/providers.yaml`). HLE and HLE-Diamond are
+gated: the `huggingface` secret's account must accept their terms.
+
+```bash
+modal secret create llm-judge JUDGE_PROVIDER=openai JUDGE_MODEL=<model> JUDGE_API_KEY=<key>
+POSTTRAIN_TRACK=mistral modal run modal/release_app.py::evaluate \
+    --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --tasks hle_diamond,aa_omniscience --limit 5
+POSTTRAIN_TRACK=mistral modal run modal/agent_eval_app.py::evaluate \
+    --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --benchmarks terminal_bench --n-tasks 2 --label smoke
+```
+
+`agent_eval_app.py` serves the model with Halo's `vllm-0.32.0` image (a run's adapter is
+merged first, into `/runs/<id>/merged`) behind an API-keyed Modal tunnel, at temperature 0
+and 16,384 output tokens. Terminal-Bench runs through harbor's mini-swe-agent on Modal
+Sandboxes, AutomationBench on its simulated apps, and Briefcase through Stirrup in an offline
+Sandbox per task with LaTeX, LibreOffice and FFmpeg. Results land beside lm-eval's under
+`eval/<label>/results.json`; harness artifacts (harbor jobs, exports, deliverables,
+transcripts, verdicts) under `eval/<label>/artifacts/`. `--n-tasks` > 0 is a smoke the card
+marks limited. `--vllm-args` appends serve flags; the tool parser is `mistral`.
+
 ---
 
 ## 8. GPU / scope

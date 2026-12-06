@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import modal
@@ -48,6 +48,7 @@ from posttrain.modal.release_app import (  # noqa: E402
     runs_vol,
 )
 from posttrain.modal.release_app import image as halo_eval_image  # noqa: E402
+from posttrain.providers import resolve_model  # noqa: E402
 
 APP_NAME = "halo-competition-agent-eval"
 VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0"
@@ -250,7 +251,8 @@ def run_briefcase(base_url: str, api_key: str, out_dir: str, n_tasks: int, max_m
     result = briefcase.grade(root, {k: v for k, v in submissions.items() if k in graded_ids})
     (out / "verdicts.json").write_text(json.dumps({"runs": runs, "verdicts": result.pop("verdicts")}, indent=2))
     runs_vol.commit()
-    return result
+    judge_model = resolve_model(os.environ.get("JUDGE_PROVIDER", "openai"), os.environ.get("JUDGE_MODEL"))
+    return {**result, "judge_model": judge_model}
 
 
 _HARNESS_FUNCTIONS = {
@@ -282,7 +284,7 @@ def remote_agent_evaluate(
     else:
         model_path = model
         out_root = Path(RUNS_PATH) / "baselines" / _slug(model) / "eval"
-    started = datetime.now(timezone.utc)
+    started = datetime.now(UTC)
     label = label or started.strftime("%Y%m%dT%H%M%SZ")
     out_dir = out_root / _slug(label)
     artifacts = out_dir / "artifacts"
@@ -318,12 +320,12 @@ def remote_agent_evaluate(
         "max_model_len": max_model_len,
         "vllm_args": vllm_args,
         "started_at": started.isoformat(),
-        "elapsed_sec": round((datetime.now(timezone.utc) - started).total_seconds(), 1),
+        "elapsed_sec": round((datetime.now(UTC) - started).total_seconds(), 1),
         "claim": False,
         "tasks": {
             b: {
                 "metrics": {k: {"value": v, "stderr": None} for k, v in s["metrics"].items()},
-                "n": s["n"], "n_errored": s.get("n_errored"), "harness": harness[b],
+                "n": s["n"], "n_errored": s.get("n_errored"), "harness": harness[b], "judge_model": s.get("judge_model"),
                 "n_original": None, "num_fewshot": None, "version": None, "parent": None, "subtasks": None,
             }
             for b, s in scores.items()
