@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from posttrain.experiments import compare_evaluations, lm_eval_model_name, load_eval_spec
 
@@ -107,6 +108,26 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(compare_evaluations([before], [after])["settings"][key], "pinned")
 
 
+CATALOG = {
+    "entries": [
+        {"id": "gsm8k_test", "eval": [{"benchmark": "gsm8k", "tool": "lm-eval"}]},
+        {"id": "math500", "eval": [{"benchmark": "math_500", "tool": "slm-benchmark"}]},
+        {"id": "mmlu_guard", "eval": [{"benchmark": "mmlu", "tool": "lm-eval"}]},
+    ],
+    "domains": {
+        "math": {"eval_benchmarks": [
+            {"ref": "gsm8k_test", "role": "primary"},
+            {"ref": "math500", "role": "secondary"},
+            {"ref": "mmlu_guard", "role": "guard"},
+        ]},
+        "unmapped": {"eval_benchmarks": [{"ref": "math500", "role": "primary"}]},
+    },
+}
+BENCHMARKS = {"gsm8k": {"metric": "exact_match,strict-match"}, "math_500": {"task": None}}
+
+
+@patch("posttrain.experiments.load_benchmarks", return_value=BENCHMARKS)
+@patch("posttrain.experiments.load_catalog", return_value=CATALOG)
 class SpecificationTests(unittest.TestCase):
     def load(self, text):
         with tempfile.TemporaryDirectory() as directory:
@@ -114,19 +135,43 @@ class SpecificationTests(unittest.TestCase):
             path.write_text(text)
             return load_eval_spec(path)
 
-    def test_defaults(self):
-        spec = self.load("name: math\ntasks: [gsm8k]\nseeds: [1, 2, 3]\n")
+    def test_defaults(self, *_):
+        spec = self.load("name: math\ndomain: math\ntasks: [gsm8k]\nseeds: [1, 2, 3]\n")
         self.assertEqual(spec["limit"], 0)
         self.assertEqual(spec["batch_size"], "auto")
+        self.assertEqual(spec["tasks"], ["gsm8k"])
 
-    def test_rejects_typo_boolean_seed_and_duplicate_seed(self):
-        valid = "name: math\ntasks: [gsm8k]\nseeds: [1]\n"
+    def test_rejects_typo_boolean_seed_and_duplicate_seed(self, *_):
+        valid = "name: math\ndomain: math\ntasks: [gsm8k]\nseeds: [1]\n"
         for text in (
             valid + "limti: 50\n", valid.replace("[1]", "[true]"),
             valid.replace("[1]", "[1, 1]"), valid + "limit: -1\n",
+            valid.replace("domain: math\n", ""), valid + "roles: [primary]\n",
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 self.load(text)
+
+    def test_tasks_come_from_the_domain_catalog_and_skip_unmapped(self, *_):
+        with self.assertLogs("posttrain.experiments", "WARNING") as logs:
+            spec = self.load("name: m\ndomain: math\nseeds: [1]\n")
+        self.assertEqual(spec["tasks"], ["gsm8k", "mmlu"])
+        self.assertIn("math_500", "".join(logs.output))
+        spec = self.load("name: m\ndomain: math\nroles: [guard]\nseeds: [1]\n")
+        self.assertEqual(spec["tasks"], ["mmlu"])
+
+    def test_refuses_tasks_without_the_primary_benchmark(self, *_):
+        with self.assertRaisesRegex(ValueError, "primary tasks \\['gsm8k'\\]"):
+            self.load("name: m\ndomain: math\ntasks: [mmlu]\nseeds: [1]\n")
+
+    def test_refuses_unknown_domain_and_unmapped_primary(self, *_):
+        with self.assertRaisesRegex(ValueError, "unknown catalog domain"):
+            self.load("name: m\ndomain: nope\nseeds: [1]\n")
+        with self.assertRaisesRegex(ValueError, "primary benchmark has no lm-eval task"):
+            self.load("name: m\ndomain: unmapped\nseeds: [1]\n")
+
+    def test_roles_without_a_task_is_refused(self, *_):
+        with self.assertRaisesRegex(ValueError, "no lm-eval task for roles"):
+            self.load("name: m\ndomain: math\nroles: [secondary]\nseeds: [1]\n")
 
 
 if __name__ == "__main__":

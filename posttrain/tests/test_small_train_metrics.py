@@ -28,7 +28,18 @@ class MetricTests(unittest.TestCase):
 
     def test_source_runs_are_named_by_domain_and_student(self):
         run = cells.run_id({"sources": ["math_gsm8k_train"], "student": "minicpm5-1b", "mode": "qlora"})
-        self.assertIn("_math_src-math_gsm8k_train_minicpm5-1b_qlora", run)
+        self.assertTrue(run.startswith("minicpm5-1b_math_src-math_gsm8k_train_qlora_"), run)
+
+    def test_eval_arms_share_metric_names_and_drop_counts(self):
+        result = {"eval_loss": {"base": 1.0, "tuned": 0.5},
+                  "lm_eval": {"tasks": {"gsm8k": data.compare_scores(
+                      {"gsm8k": scores(0.1, 0.4)}, {"gsm8k": scores(0.4, 0.5)})["gsm8k"],
+                      "arc_easy": {"metric": "sample_len", "base": 50.0, "tuned": 50.0}}}}
+        arms = cells.eval_arms(result)
+        self.assertEqual(set(arms["base"]), set(arms["tuned"]))
+        self.assertEqual(set(arms["base"]), {"score/loss/heldout", "score/gsm8k/exact_match_strict-match",
+                                             "score/gsm8k/exact_match_flexible-extract"})
+        self.assertEqual(arms["tuned"]["score/gsm8k/exact_match_flexible-extract"], 0.5)
 
 
 if __name__ == "__main__":

@@ -204,6 +204,8 @@ def run(
         model = training.get("model_name_or_path")
         if not isinstance(model, str) or not model:
             raise ValueError("training config must name a Hub model")
+        if training.get("eval_strategy", "no") != "no" and not training.get("eval_on_start"):
+            raise ValueError("a held-out eval needs eval_on_start: true, so step 0 scores the base model")
         training["model_revision"] = resolve_model_revision.remote(model, training.get("model_revision") or "main")
         training["seed"] = training.get("seed", 42)
         training["report_to"] = "none"
@@ -248,7 +250,11 @@ def run(
         before = [state["results"][f"baseline-{seed}"] for seed in spec["seeds"]]
         after = [state["results"][f"trained-{seed}"] for seed in spec["seeds"]]
         comparison = compare_evaluations(before, after)
-        comparison.update({"experiment_id": experiment_id, "run_id": state["results"]["train"]["run_id"]})
+        heldout = state["results"]["train"].get("heldout_loss")
+        if heldout is None and YAML(typ="safe").load(state["training_config"]).get("eval_strategy", "no") != "no":
+            raise ValueError("training config evaluates a held-out split, but the run recorded no held-out loss")
+        comparison.update({"experiment_id": experiment_id, "run_id": state["results"]["train"]["run_id"],
+                           "heldout_loss": heldout})
         state["comparison"] = comparison
         _save(root, state)
         sys.stdout.write(json.dumps(comparison, indent=2) + "\n")

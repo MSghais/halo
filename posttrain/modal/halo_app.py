@@ -54,6 +54,7 @@ from ruamel.yaml import YAML
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from posttrain.experiments import heldout_loss  # noqa: E402
 from posttrain.launch import (  # noqa: E402
     RUNS_REMOTE,
     build_halo_argv,
@@ -190,6 +191,20 @@ def _find_model_dir(output: Path) -> Path:
         if any((d / m).is_file() for m in markers):
             return d
     raise FileNotFoundError(f"no adapter_config.json / config.json under {output}")
+
+
+def _read_heldout_loss(output: Path) -> dict | None:
+    """Held-out loss from the newest ``trainer_state.json`` under output/; None when the run saved none."""
+    states = sorted(
+        output.glob("checkpoint-*/trainer_state.json"),
+        key=lambda p: int(p.parent.name.split("-")[-1]) if p.parent.name.split("-")[-1].isdigit() else -1,
+    )
+    if (output / "trainer_state.json").is_file():
+        states.append(output / "trainer_state.json")
+    if not states:
+        return None
+    state = json.loads(states[-1].read_text(encoding="utf-8"))
+    return heldout_loss(state.get("log_history") or [], state.get("global_step"))
 
 
 def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
@@ -492,6 +507,7 @@ def remote_launch(
             f"halo launch failed ({proc.returncode}); see {log_path}\n{tail}"
         )
 
+    meta["heldout_loss"] = _read_heldout_loss(run_dir / "output")
     if push_settings and push_settings["push"]:
         # A failed upload must not fail a finished training run; the model is on the volume.
         try:

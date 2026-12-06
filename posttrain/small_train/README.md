@@ -48,11 +48,11 @@ What the Trainer records, and where to see it:
 | --- | --- | --- |
 | `loss`, `learning_rate`, `grad_norm`, `epoch` | every `--logging-steps` (default ≈ 50 points per run) | `modal run` stdout, TensorBoard, Trackio, `trainer_log.jsonl` |
 | `eval_heldout_loss` + `eval_<source>_loss` for each source in a mix | step 0 (base model), every `total_steps / --eval-points`, end | same |
-| lm-eval tasks base → tuned | before / after training | `result.json`, `::report`, Trackio `bench/<task>` (base at step 0, tuned after the last logged point) and `bench_delta/<task>` |
+| lm-eval tasks base → tuned | before / after training | `result.json`, `::report`, Trackio bar charts `score/...` from the `<run>_base` and `<run>_tuned` arms |
 
 ```bash
 # step table for one run (any unique substring of the run id)
-uv run modal run small_train/modal_app.py::logs --run-id math_qwen2.5-0.5b_lora
+uv run modal run small_train/modal_app.py::logs --run-id qwen2.5-0.5b_math_lora
 
 # TensorBoard
 modal volume get halo-small-train <run_id>/tb ./tb && tensorboard --logdir ./tb
@@ -190,7 +190,7 @@ uv run modal run small_train/modal_app.py::report --tag dec02-a
 ## Reading results
 
 - **Benchmarks:** each task keeps every score base → tuned (`lm_eval.tasks.<task>.metrics`
-  in `result.json`, `bench/<task>/<metric>` in Trackio); `*` in the table marks the
+  in `result.json`, `score/<task>/<metric>` bars in Trackio); `*` in the table marks the
   headline from [`../hub/benchmarks.yaml`](../hub/benchmarks.yaml). GSM8K `strict-match`
   needs the `####` answer line, so read it beside `flexible-extract`.
 

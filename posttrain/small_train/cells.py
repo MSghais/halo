@@ -23,7 +23,8 @@ def csv_list(s: str) -> list[str]:
 
 
 def run_id(cfg: dict) -> str:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")[:-4]
+    """``<student>_<domain>[_src-<ids>]_<mode>_<UTC stamp>``: model and domain lead."""
+    stamp = datetime.now(timezone.utc).strftime("%m%d-%H%M%S%f")[:-4]
     what = cfg.get("domain") or ""
     if cfg.get("sources"):
         if not what:
@@ -32,7 +33,7 @@ def run_id(cfg: dict) -> str:
                                     for s in cfg["sources"]}))
         what += "_src-" + "+".join(cfg["sources"])[:60]
     student = cfg.get("student") or "default"
-    return f"{stamp}_{what}_{student}_{cfg['mode']}"
+    return f"{student}_{what}_{cfg['mode']}_{stamp}"
 
 
 def base_cfg(**kw) -> dict:
@@ -102,6 +103,24 @@ def fmt(v, nd=3) -> str:
 def _scores(row: dict) -> dict:
     """Every score of one lm-eval row; a result that saved only its headline yields that one."""
     return row.get("metrics") or {row.get("metric"): row}
+
+
+def eval_arms(result: dict) -> dict[str, dict[str, float]]:
+    """``base`` and ``tuned`` evaluation values of one result, under the same metric names.
+
+    ``score/loss/<set>`` is held-out loss; ``score/<task>/<metric>`` is each lm-eval score.
+    """
+    rows = {}
+    if result.get("eval_loss"):
+        rows["loss/heldout"] = result["eval_loss"]
+    for name, row in (result.get("heldout_by_source") or {}).items():
+        rows[f"loss/{name}"] = row
+    for task, row in ((result.get("lm_eval") or {}).get("tasks") or {}).items():
+        for metric, score in _scores(row).items():
+            if metric and catalog_data.is_score(metric, score.get("base")):
+                rows[f"{task}/{metric.replace(',', '_')}"] = score
+    return {arm: {f"score/{k}": r[arm] for k, r in rows.items() if r.get(arm) is not None}
+            for arm in ("base", "tuned")}
 
 
 def table(results: list[dict]) -> tuple[str, list[dict]]:

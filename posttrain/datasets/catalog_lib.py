@@ -1,6 +1,8 @@
 """Shared catalog load / resolve helpers for Halo competition datasets.
 
-Used by ``list_catalog.py`` and ``scripts/compose_config.py``.
+Used by ``list_catalog.py``, ``scripts/compose_config.py``, ``experiments.py``, the Modal
+release app and ``small_train/``. Also the one mapping from a domain's eval benchmarks to
+lm-eval task names (through ``hub/benchmarks.yaml``).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ except ImportError:  # pragma: no cover
     yaml = None  # type: ignore[assignment]
 
 CATALOG_PATH = Path(__file__).resolve().parent / "catalog.yaml"
+BENCHMARKS_PATH = Path(__file__).resolve().parent.parent / "hub" / "benchmarks.yaml"
 
 
 def require_yaml() -> None:
@@ -24,6 +27,13 @@ def load_catalog(path: Path | None = None) -> dict:
     require_yaml()
     target = path or CATALOG_PATH
     return yaml.safe_load(target.read_text(encoding="utf-8"))
+
+
+def load_benchmarks(path: Path | None = None) -> dict:
+    """Catalog benchmark id -> ``hub/benchmarks.yaml`` row (lm-eval task, headline metric)."""
+    require_yaml()
+    data = yaml.safe_load((path or BENCHMARKS_PATH).read_text(encoding="utf-8")) or {}
+    return data.get("benchmarks") or {}
 
 
 def as_list(val: object) -> list:
@@ -70,15 +80,20 @@ def resolve_domain_halo_dataset(catalog: dict, domain_id: str) -> list:
 
 
 def domain_eval_benchmarks(catalog: dict, domain_id: str) -> list[dict]:
-    """Resolve domain eval_benchmarks refs to entry metadata (never for dataset:)."""
+    """Resolve domain eval_benchmarks refs to entry metadata (never for dataset:).
+
+    Raises ValueError on an unknown domain or a ref no catalog entry carries.
+    """
     domains = catalog.get("domains") or {}
     if domain_id not in domains:
-        return []
+        raise ValueError(f"unknown catalog domain {domain_id!r} (have: {', '.join(sorted(domains))})")
     by_id = {e["id"]: e for e in catalog.get("entries") or [] if e.get("id")}
     out: list[dict] = []
     for row in domains[domain_id].get("eval_benchmarks") or []:
         ref = row.get("ref")
-        ent = by_id.get(ref) or {}
+        if ref not in by_id:
+            raise ValueError(f"domain {domain_id!r} eval_benchmarks ref {ref!r} has no catalog entry")
+        ent = by_id[ref]
         out.append(
             {
                 "ref": ref,
@@ -88,3 +103,28 @@ def domain_eval_benchmarks(catalog: dict, domain_id: str) -> list[dict]:
             }
         )
     return out
+
+
+def lm_eval_tasks(
+    eval_benchmarks: list[dict], benchmarks: dict, roles: tuple[str, ...] = ()
+) -> tuple[list[str], list[str]]:
+    """lm-eval task names for ``domain_eval_benchmarks`` rows, and one reason per benchmark skipped.
+
+    ``roles`` keeps only rows whose domain role is listed (empty keeps all). A benchmark is
+    skipped when its tool is not lm-eval and ``benchmarks`` maps it to no task.
+    """
+    tasks: list[str] = []
+    skipped: list[str] = []
+    for row in eval_benchmarks:
+        if roles and row.get("role") not in roles:
+            continue
+        for ev in row.get("eval") or []:
+            bid = ev.get("benchmark")
+            spec = benchmarks.get(bid) or {}
+            task = spec.get("task", bid) if spec else bid
+            if not task or (ev.get("tool") != "lm-eval" and not spec.get("task")):
+                skipped.append(f"{bid}: tool={ev.get('tool')} (no lm-eval task)")
+                continue
+            if task not in tasks:
+                tasks.append(task)
+    return tasks, skipped

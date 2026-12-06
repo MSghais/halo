@@ -40,6 +40,7 @@ import modal
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from posttrain.datasets.catalog_lib import lm_eval_tasks, load_benchmarks  # noqa: E402
 from posttrain.experiments import lm_eval_model_name  # noqa: E402
 from posttrain.launch import RUNS_REMOTE  # noqa: E402
 from posttrain.layout import (  # noqa: E402
@@ -88,29 +89,6 @@ _SKIP_UPLOAD = ("optimizer.pt", "scheduler.pt", "rng_state", ".env", "run.log")
 
 
 # ---------------------------------------------------------------- helpers
-
-
-def _load_benchmarks() -> dict:
-    import yaml
-
-    data = yaml.safe_load((HUB_DIR / "benchmarks.yaml").read_text())
-    return data.get("benchmarks") or {}
-
-
-def _tasks_from_meta(meta: dict, bench_map: dict) -> list[str]:
-    """lm-eval task names for every eval benchmark the run's domain lists."""
-    tasks: list[str] = []
-    for ref in meta.get("eval_benchmarks") or []:
-        for ev in ref.get("eval") or []:
-            bid = ev.get("benchmark")
-            spec = bench_map.get(bid, {})
-            task = spec.get("task", bid) if spec else bid
-            if ev.get("tool") != "lm-eval" and not spec.get("task"):
-                print(f"skip {bid}: tool={ev.get('tool')} and no lm-eval task mapped")
-                continue
-            if task and task not in tasks:
-                tasks.append(task)
-    return tasks
 
 
 def _find_model_dir(output: Path) -> Path:
@@ -255,7 +233,7 @@ def remote_evaluate(
     if bool(run_id) == bool(model):
         raise ValueError("pass exactly one of --run-id (trained run) or --model (Hub baseline)")
 
-    bench_map = _load_benchmarks()
+    bench_map = load_benchmarks()
     meta: dict = {}
     model_dir: Path | None = None
     if run_id:
@@ -266,9 +244,11 @@ def remote_evaluate(
     else:
         out_root = Path(RUNS_PATH) / "baselines" / _slug(model) / "eval"
 
-    task_list = [t.strip() for t in tasks.split(",") if t.strip()] or _tasks_from_meta(
-        meta, bench_map
-    )
+    task_list = [t.strip() for t in tasks.split(",") if t.strip()]
+    if not task_list:
+        task_list, skipped = lm_eval_tasks(meta.get("eval_benchmarks") or [], bench_map)
+        for reason in skipped:
+            print(f"skip {reason}")
     if not task_list:
         raise ValueError("no lm-eval tasks: pass --tasks or run on a composed config")
 

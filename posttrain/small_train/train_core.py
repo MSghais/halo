@@ -31,6 +31,7 @@ from pathlib import Path
 
 import yaml
 
+import cells
 import data as catalog_data
 
 HERE = Path(__file__).resolve().parent
@@ -344,28 +345,18 @@ def baseline(student: str | None, tasks: list[str], *, limit: int, batch_size: i
     return scores
 
 
-def _log_benchmarks_to_trackio(cfg: dict, result: dict) -> None:
-    """Append lm-eval base → tuned to the Trainer's Trackio run (same project and name).
-
-    ``bench/<task>`` (headline) and ``bench/<task>/<metric>`` (every score) get the base
-    value at step 0 and the tuned value after the last logged point (the Trainer logs with
-    Trackio's own step counter, not global_step), so each plots as one segment.
-    """
+def log_eval_arms_to_trackio(cfg: dict, result: dict) -> None:
+    """Log base and tuned evals as two one-point runs, which Trackio draws as bars."""
     import trackio
 
-    trackio.init(project=cfg.get("project", "halo-small-train"), name=cfg["run_id"],
-                 resume="allow")
-    tasks = result["lm_eval"]["tasks"]
-    series = {}
-    for task, row in tasks.items():
-        series[task] = row
-        for metric, score in row["metrics"].items():
-            series[f"{task}/{metric.replace(',', '_')}"] = score
-    trackio.log({f"bench/{k}": r["base"] for k, r in series.items() if r["base"] is not None},
-                step=0)
-    trackio.log({**{f"bench/{k}": r["tuned"] for k, r in series.items() if r["tuned"] is not None},
-                 **{f"bench_delta/{k}": r["delta"] for k, r in series.items() if "delta" in r}})
-    trackio.finish()
+    for arm, values in cells.eval_arms(result).items():
+        if not values:
+            continue
+        trackio.init(project=cfg.get("project", "halo-small-train"), name=f"{cfg['run_id']}_{arm}",
+                     config={"student": result.get("student"), "domain": cfg.get("domain"),
+                             "mode": cfg["mode"], "arm": arm})
+        trackio.log(values, step=0)
+        trackio.finish()
 
 
 def _cuda_gc() -> None:
@@ -379,7 +370,7 @@ def _cuda_gc() -> None:
 
 
 def resolve_cell(cfg: dict) -> tuple[list, list[str], list[str]]:
-    """(sources, skipped, lm-eval tasks) for a cell config."""
+    """(sources, skipped, lm-eval tasks) for a cell config; logs the domain benchmarks with no lm-eval task."""
     if cfg.get("sources"):
         sources = catalog_data.sources_by_ids(cfg["sources"])
         skipped: list[str] = []
@@ -387,7 +378,9 @@ def resolve_cell(cfg: dict) -> tuple[list, list[str], list[str]]:
         sources, skipped = catalog_data.domain_sources(cfg["domain"], halo_only=cfg.get("halo_only", False))
     tasks = list(cfg.get("tasks") or [])
     if not tasks and cfg.get("domain"):
-        tasks, _ = catalog_data.domain_tasks(cfg["domain"])
+        tasks, skipped_benchmarks = catalog_data.domain_tasks(cfg["domain"])
+        for reason in skipped_benchmarks:
+            catalog_data.log(f"[lm-eval] skip benchmark {reason}")
     for t in cfg.get("extra_tasks") or []:
         if t not in tasks:
             tasks.append(t)
@@ -654,7 +647,7 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
             "limit": cfg["eval_limit"],
             "tasks": catalog_data.compare_scores(base_scores, tuned_scores),
         }
-        if "trackio" in report_to:
-            _log_benchmarks_to_trackio(cfg, result)
     del model
     _cuda_gc()
+    if "trackio" in report_to:
+        log_eval_arms_to_trackio(cfg, result)

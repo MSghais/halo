@@ -40,7 +40,10 @@ CHECKOUT_ROOT = ROOT.parent
 DATASETS_DIR = ROOT / "datasets"
 CATALOG_PATH = DATASETS_DIR / "catalog.yaml"
 INVENTORY_DIR = DATASETS_DIR / "candidates"
-BENCHMARKS_PATH = ROOT / "hub" / "benchmarks.yaml"
+if str(DATASETS_DIR) not in sys.path:
+    sys.path.insert(0, str(DATASETS_DIR))
+
+from catalog_lib import domain_eval_benchmarks, lm_eval_tasks, load_benchmarks  # noqa: E402
 
 # (prompt column, response column) pairs tried in order for format: prompt rows.
 PROMPT_PAIRS = (
@@ -560,33 +563,9 @@ def load_mix(
 # ---------------------------------------------------------------- eval tasks
 
 
-def load_benchmarks() -> dict:
-    if not BENCHMARKS_PATH.is_file():
-        return {}
-    return _load_yaml(BENCHMARKS_PATH).get("benchmarks") or {}
-
-
 def domain_tasks(domain: str, *, roles: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
-    """lm-eval task names for a domain's eval_benchmarks (same mapping as release_app)."""
-    catalog = load_catalog()
-    dom = (catalog.get("domains") or {}).get(domain) or {}
-    entries = all_entries()
-    bench = load_benchmarks()
-    tasks: list[str] = []
-    skipped: list[str] = []
-    for ref in dom.get("eval_benchmarks") or []:
-        if roles and ref.get("role") not in roles:
-            continue
-        for ev in (entries.get(ref.get("ref")) or {}).get("eval") or []:
-            bid = ev.get("benchmark")
-            spec = bench.get(bid) or {}
-            task = spec.get("task", bid) if spec else bid
-            if not task or (ev.get("tool") != "lm-eval" and not spec.get("task")):
-                skipped.append(f"{bid}: tool={ev.get('tool')} (no lm-eval task)")
-                continue
-            if task not in tasks:
-                tasks.append(task)
-    return tasks, skipped
+    """lm-eval task names for a domain's eval_benchmarks, and the benchmarks skipped (no lm-eval task)."""
+    return lm_eval_tasks(domain_eval_benchmarks(load_catalog(), domain), load_benchmarks(), roles)
 
 
 def is_score(key: str, value: object) -> bool:
