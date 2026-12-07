@@ -30,6 +30,7 @@ import itertools
 import json
 import re
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -369,35 +370,151 @@ def _builder(path: str) -> str:
     return "json"
 
 
-def download_files(src: Source, limits: DataLimits) -> list[Path]:
-    """Fetch up to max_shards data files of src into the hub cache (checks free disk)."""
-    import shutil
+_OFFLINE_ENV = ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE")
 
-    from huggingface_hub import HfApi, hf_hub_download
 
-    api = HfApi()
-    tree = {f.path: getattr(f, "size", 0) or 0
-            for f in api.list_repo_tree(src.hf_path, repo_type="dataset", recursive=True)
-            if hasattr(f, "size")}
-    files = split_files(list(tree), src.subset, src.split)
-    if not files:
-        raise ValueError(f"{src.entry_id}: no data files for {src.subset}/{src.split} on the Hub")
-    if limits.max_shards > 0:
-        files = files[: limits.max_shards]
-    need = sum(tree[f] for f in files) / 2**30
-    free = shutil.disk_usage(hub_cache() if hub_cache().exists() else Path.home()).free / 2**30
-    if free - need < limits.min_free_gb:
-        raise ValueError(f"{src.entry_id}: download needs {need:.2f} GB, {free:.2f} GB free "
-                         f"(keeps ≥ {limits.min_free_gb} GB); lower --max-shards or free disk")
-    log(f"[data] {src.entry_id}: downloading {len(files)} file(s), {need:.2f} GB → hub cache")
-    return [Path(hf_hub_download(src.hf_path, f, repo_type="dataset")) for f in files]
+def dataset_cache_bytes(hf_path: str) -> int:
+    """Bytes of a dataset repo already in the hub cache (0 when nothing is stored)."""
+    if not hf_path:
+        return 0
+    blobs = hub_cache() / f"datasets--{hf_path.replace('/', '--')}" / "blobs"
+    if not blobs.is_dir():
+        return 0
+    return sum(p.stat().st_size for p in blobs.iterdir() if p.is_file())
+
+
+def format_mb(n_bytes: int) -> str:
+    return f"{n_bytes / 2**20:.1f} MB"
+
+
+def describe_dataset(spec: dict) -> str:
+    """``org/name [subset] split=...`` from a benchmark or catalog row. Empty when it names no Hub set."""
+    path = spec.get("hf_dataset") or spec.get("hf_path") or ""
+    if not path:
+        return ""
+    parts = [str(path)]
+    subset = spec.get("config") or spec.get("subset")
+    if subset:
+        parts.append(f"[{subset}]")
+    if spec.get("split"):
+        parts.append(f"split={spec['split']}")
+    return " ".join(parts)
+
+
+def load_logged_dataset(name: str, hf_path: str, subset: str | None, split: str) -> int:
+    """Read one Hub split, downloading it when it is not cached, and log size and time.
+
+    Returns the number of rows. The caller keeps going when this raises: one dataset
+    must not stop the others.
+    """
+    import time
+
+    from datasets import load_dataset
+
+    cached = dataset_cache_bytes(hf_path)
+    label = describe_dataset({"hf_path": hf_path, "subset": subset, "split": split})
+    state = f"cache {format_mb(cached)}" if cached else "not cached, downloading"
+    log(f"[data] {name}: {label} — {state}")
+    started = time.time()
+    with allow_hub_download():
+        ds = load_dataset(hf_path, subset, split=_strip_slice(split))
+    n_rows = len(ds)
+    del ds
+    gc.collect()
+    log(f"[data] {name}: {n_rows} rows in {time.time() - started:.1f}s, "
+        f"cache {format_mb(dataset_cache_bytes(hf_path))}")
+    return n_rows
 
 
 def _hub_offline() -> bool:
     import os
 
-    flags = ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE")
-    return any(os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"} for name in flags)
+    return any(os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"} for name in _OFFLINE_ENV)
+
+
+def _env_offline(saved: dict[str, str | None]) -> bool:
+    return any((value or "").strip().lower() in {"1", "true", "yes", "on"} for value in saved.values())
+
+
+@contextmanager
+def allow_hub_download():
+    """Reach the Hub for this block, then restore the caller's offline flags.
+
+    ``huggingface_hub`` copies ``HF_HUB_OFFLINE`` into a constant at import, so clearing
+    the environment variable alone does not reopen the Hub.
+    """
+    import os
+    import sys
+
+    saved_env = {name: os.environ.get(name) for name in _OFFLINE_ENV}
+    for name in _OFFLINE_ENV:
+        os.environ[name] = "0"
+    touched: list[tuple[Any, str, Any]] = []
+
+    def _open(module: Any, names: tuple[str, ...]) -> None:
+        for attr in names:
+            if hasattr(module, attr):
+                touched.append((module, attr, getattr(module, attr)))
+                setattr(module, attr, False)
+
+    hub = sys.modules.get("huggingface_hub.constants")
+    if hub is not None:
+        _open(hub, ("HF_HUB_OFFLINE",))
+    datasets_config = sys.modules.get("datasets.config")
+    if datasets_config is not None:
+        _open(datasets_config, ("HF_DATASETS_OFFLINE", "HF_HUB_OFFLINE"))
+    try:
+        yield
+    finally:
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        for module, attr, value in touched:
+            setattr(module, attr, value)
+        # A library first imported inside the block captured offline=False.
+        if _env_offline(saved_env):
+            hub = sys.modules.get("huggingface_hub.constants")
+            if hub is not None and not any(module is hub for module, _, _ in touched):
+                hub.HF_HUB_OFFLINE = True
+            datasets_config = sys.modules.get("datasets.config")
+            if datasets_config is not None and not any(module is datasets_config for module, _, _ in touched):
+                for attr in ("HF_DATASETS_OFFLINE", "HF_HUB_OFFLINE"):
+                    if hasattr(datasets_config, attr):
+                        setattr(datasets_config, attr, True)
+
+
+def download_files(src: Source, limits: DataLimits) -> list[Path]:
+    """Fetch up to max_shards data files of src into the hub cache (checks free disk)."""
+    import shutil
+    import time
+
+    from huggingface_hub import HfApi, hf_hub_download
+
+    with allow_hub_download():
+        api = HfApi()
+        tree = {f.path: getattr(f, "size", 0) or 0
+                for f in api.list_repo_tree(src.hf_path, repo_type="dataset", recursive=True)
+                if hasattr(f, "size")}
+        files = split_files(list(tree), src.subset, src.split)
+        if not files:
+            raise ValueError(f"{src.entry_id}: no data files for {src.subset}/{src.split} on the Hub")
+        if limits.max_shards > 0:
+            files = files[: limits.max_shards]
+        need = sum(tree[f] for f in files) / 2**30
+        free = shutil.disk_usage(hub_cache() if hub_cache().exists() else Path.home()).free / 2**30
+        if free - need < limits.min_free_gb:
+            raise ValueError(f"{src.entry_id}: download needs {need:.2f} GB, {free:.2f} GB free "
+                             f"(keeps ≥ {limits.min_free_gb} GB); lower --max-shards or free disk")
+        log(f"[data] {src.entry_id}: downloading {len(files)} file(s), {need:.2f} GB "
+            f"({src.hf_path}{(' [' + src.subset + ']') if src.subset else ''} @{src.split}), "
+            f"cache {format_mb(dataset_cache_bytes(src.hf_path))}")
+        started = time.time()
+        got = [Path(hf_hub_download(src.hf_path, f, repo_type="dataset")) for f in files]
+        log(f"[data] {src.entry_id}: downloaded {len(got)} file(s) in {time.time() - started:.1f}s, "
+            f"cache {format_mb(dataset_cache_bytes(src.hf_path))}")
+        return got
 
 
 def _slice_path(src: Source, want: int, seed: int, buffer: int) -> Path:
@@ -531,23 +648,25 @@ def load_rows(
             for row in rows:
                 row.setdefault("source", src.entry_id)
     if rows is None:
-        if _hub_offline():
-            raise ValueError(
-                f"{src.entry_id}: not in the local cache or saved slices, and the Hub is offline. "
-                f"Rerun with HF_HUB_OFFLINE=0, or download first: "
-                f"HF_HUB_OFFLINE=0 python small_train/data.py download --sources {src.entry_id}"
-            )
         path = _slice_path(src, want, seed, buffer)
-        log(f"[data] {src.entry_id}: streaming {want} rows from the Hub "
-            f"(shuffle buffer {buffer}, timeout {limits.stream_timeout:.0f}s)")
+        cached = dataset_cache_bytes(src.hf_path)
+        where = "not cached, downloading" if cached == 0 else "streaming"
+        log(f"[data] {src.entry_id}: {where} {want} rows from {src.hf_path}"
+            f"{(' [' + src.subset + ']') if src.subset else ''} @{src.split} "
+            f"(cache {format_mb(cached)}, shuffle buffer {buffer}, "
+            f"timeout {limits.stream_timeout:.0f}s)")
         kw: dict[str, Any] = {"path": src.hf_path, "split": src.split, "streaming": True}
         if src.subset:
             kw["name"] = src.subset
-        ds = load_dataset(**kw)
-        if buffer:
-            ds = ds.shuffle(seed=seed, buffer_size=buffer)
-        rows, origin = take(ds, limits.stream_timeout), "hub-stream"
-        del ds
+        started = time.time()
+        with allow_hub_download():
+            ds = load_dataset(**kw)
+            if buffer:
+                ds = ds.shuffle(seed=seed, buffer_size=buffer)
+            rows, origin = take(ds, limits.stream_timeout), "hub-stream"
+            del ds
+        log(f"[data] {src.entry_id}: hub read {len(rows)} rows in {time.time() - started:.1f}s, "
+            f"cache {format_mb(dataset_cache_bytes(src.hf_path))}")
         if rows and not timed_out:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
@@ -608,8 +727,7 @@ def load_mix(
         evals += ev
         stats.append(st)
     if not train:
-        offline = " Hub is offline and nothing usable is cached." if _hub_offline() else ""
-        raise SystemExit(f"every source failed to load; see stats.{offline}")
+        raise SystemExit("every source failed to load; see stats")
     random.Random(seed).shuffle(train)
     return train, evals, stats
 
@@ -650,6 +768,8 @@ def build_benchmark_index(domains: list[str]) -> tuple[BenchmarkIndex, dict]:
     A benchmark whose set cannot be loaded is recorded with its error, not raised: the report
     then says which items were never checked.
     """
+    import time
+
     from datasets import load_dataset
 
     index = BenchmarkIndex()
@@ -664,15 +784,27 @@ def build_benchmark_index(domains: list[str]) -> tuple[BenchmarkIndex, dict]:
                 if not ev.get("hf_path"):
                     stats[bid] = {"error": "no hf_path in the catalog"}
                     continue
+                label = describe_dataset({"hf_path": ev["hf_path"], "subset": ev.get("subset"),
+                                           "split": ev.get("split") or "test"})
+                cached = dataset_cache_bytes(ev["hf_path"])
+                log(f"[data] {bid}: loading {label} "
+                    f"({'cache ' + format_mb(cached) if cached else 'not cached, downloading'})")
+                started = time.time()
                 try:
-                    ds = load_dataset(ev["hf_path"], ev.get("subset"), split=_strip_slice(ev.get("split") or "test"))
+                    with allow_hub_download():
+                        ds = load_dataset(
+                            ev["hf_path"], ev.get("subset"), split=_strip_slice(ev.get("split") or "test"),
+                        )
                 except Exception as exc:  # noqa: BLE001 — record, keep checking the other benchmarks
                     stats[bid] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+                    log(f"[data] {bid}: failed in {time.time() - started:.1f}s — {type(exc).__name__}: {exc}")
                     continue
                 kept = sum(index.add(bid, i, item_text(dict(item))) for i, item in enumerate(ds))
                 n_items = len(ds)
                 del ds
                 stats[bid] = {"items": n_items, "indexed": kept}
+                log(f"[data] {bid}: {n_items} items, {kept} indexed in {time.time() - started:.1f}s, "
+                    f"cache {format_mb(dataset_cache_bytes(ev['hf_path']))}")
     gc.collect()
     unchecked = [bid for bid, st in stats.items() if "error" in st]
     if unchecked:

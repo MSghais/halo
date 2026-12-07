@@ -88,11 +88,16 @@ def short(res: dict) -> str:
     cfg = res.get("config") or {}
     if res.get("status") != "ok":
         return f"{cfg.get('run_id')}: {res.get('status')} — {res.get('error')}"
-    el = res["eval_loss"]
-    parts = [f"{cfg['run_id']}: eval_loss {el['base']:.3f}→{el['tuned']:.3f} ({el['delta_pct']:+.1f}%)"]
+    el = res.get("eval_loss")
+    if el:
+        parts = [f"{cfg['run_id']}: eval_loss {el['base']:.3f}→{el['tuned']:.3f} ({el['delta_pct']:+.1f}%)"]
+    else:
+        parts = [f"{cfg['run_id']}: eval only (no train sources)"]
     for task, row in ((res.get("lm_eval") or {}).get("tasks") or {}).items():
         if row.get("delta") is not None:
             parts.append(f"{task} {row['base']:.3f}→{row['tuned']:.3f} ({row['delta']:+.3f})")
+        elif row.get("base") is not None:
+            parts.append(f"{task} {row['base']:.3f}")
     return "  |  ".join(parts)
 
 

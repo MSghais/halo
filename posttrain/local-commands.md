@@ -16,8 +16,8 @@ bash local-commands.sh help
 bash local-commands.sh check          # GPU, free disk, cached models, which data is local
 ```
 
-Needs about 1.5 GB of free disk and a free GPU. Runs read cached data only (`HF_HUB_OFFLINE=1`);
-set `HF_HUB_OFFLINE=0` to allow downloads. Never use `--save-model` on this disk.
+Needs about 1.5 GB of free disk and a free GPU. A dataset that is not already cached is
+downloaded. Never use `--save-model` on this disk.
 
 ## 2. List models, domains and tracks
 
@@ -149,7 +149,7 @@ bash local-commands.sh domain math --seed 1                           # extra fl
 Equivalent raw command (what the script runs):
 
 ```bash
-export HF_HUB_OFFLINE=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 .venv/bin/python small_train/local_run.py train --student minicpm5-1b --mode qlora --domain math \
   --n-train 200 --n-eval 50 --max-length 384 --batch-size 1 --grad-accum 4 --eval-batch-size 2 \
   --eval-points 4 --skip-lm-eval --tag my-tag

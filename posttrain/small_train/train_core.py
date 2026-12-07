@@ -26,6 +26,7 @@ import math
 import os
 import time
 import traceback
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -265,12 +266,81 @@ def usable_lm_tasks(tasks: list[str]) -> list[str]:
     ok: list[str] = []
     for task in tasks:
         try:
-            manager.load([task])
+            with catalog_data.allow_hub_download():
+                manager.load([task])
         except Exception as exc:  # noqa: BLE001 — one broken task must not abort the cell
             catalog_data.log(f"[lm-eval] skip {task}: {type(exc).__name__}: {exc}")
             continue
         ok.append(task)
     return ok
+
+
+def logging_tqdm(base, task: str, *, min_interval: float = 5.0):
+    """A tqdm that writes an ``[lm-eval]`` line instead of redrawing one bar.
+
+    The launcher keeps only those lines. A bar that rewrites itself with a carriage
+    return never reaches the terminal.
+    """
+
+    class LoggingTqdm(base):
+        def __init__(self, iterable=None, *args, **kwargs):
+            # A disabled bar returns from update() without counting, so the count lives here.
+            self._desc = kwargs.get("desc") or "eval"
+            self._task = task
+            self._min_interval = min_interval
+            kwargs["disable"] = True
+            super().__init__(iterable, *args, **kwargs)
+            self._count = self.n
+            self._total = self.total or 0
+            self._t0 = time.time()
+            self._logged_at = 0.0
+            self._report(force=True)
+
+        def __iter__(self):
+            # A disabled bar walks the iterable and never calls update().
+            if self.iterable is None:
+                return super().__iter__()
+            for obj in self.iterable:
+                yield obj
+                self.update(1)
+
+        def update(self, n=1):
+            super().update(n)
+            self._count += n
+            self._report(force=bool(self._total) and self._count >= self._total)
+            return True
+
+        def _report(self, force: bool = False) -> None:
+            now = time.time()
+            if not force and now - self._logged_at < self._min_interval:
+                return
+            self._logged_at = now
+            elapsed = now - self._t0
+            rate = self._count / elapsed if elapsed > 0 and self._count else 0
+            pace = ""
+            if rate > 0:
+                pace = f" {1 / rate:.1f}s/it" if rate < 1 else f" {rate:.1f}/s"
+            denom = str(self._total) if self._total else "?"
+            catalog_data.log(
+                f"[lm-eval] {self._task}: {self._desc} {self._count}/{denom}{pace}")
+
+    return LoggingTqdm
+
+
+@contextmanager
+def _eval_progress(task: str):
+    """Route this task's lm-eval bars through ``logging_tqdm``, then restore them."""
+    import lm_eval.api.model as model_api
+    import lm_eval.models.huggingface as hf_model
+
+    saved = [(mod, mod.tqdm) for mod in (model_api, hf_model)]
+    for mod, base in saved:
+        mod.tqdm = logging_tqdm(base, task)
+    try:
+        yield
+    finally:
+        for mod, base in saved:
+            mod.tqdm = base
 
 
 def lm_eval_model(model, tok, tasks: list[str], *, limit: int, batch_size: int, seed: int) -> dict:
@@ -297,20 +367,38 @@ def lm_eval_model(model, tok, tasks: list[str], *, limit: int, batch_size: int, 
     out: dict = {}
     try:
         for task in tasks:
-            res = lm_eval.simple_evaluate(
-                model=lm,
-                tasks=[task],
-                task_manager=manager,
-                limit=limit or None,
-                apply_chat_template=True,
-                fewshot_as_multiturn=True,
-                random_seed=seed,
-                numpy_random_seed=seed,
-                torch_random_seed=seed,
-                fewshot_random_seed=seed,
-                confirm_run_unsafe_code=bool((bench.get(task) or {}).get("unsafe_code")),
-                log_samples=False,
-            )
+            spec = bench.get(task) or {}
+            started = time.time()
+            try:
+                hf_path = spec.get("hf_dataset")
+                if hf_path:
+                    catalog_data.load_logged_dataset(
+                        task, hf_path, spec.get("config"), spec.get("split") or "test",
+                    )
+                else:
+                    catalog_data.log(f"[data] {task}: no Hub id in benchmarks.yaml; "
+                                     "lm-eval will load it")
+                catalog_data.log(f"[lm-eval] {task}: scoring"
+                                 + (f" {limit} rows" if limit else ""))
+                with catalog_data.allow_hub_download(), _eval_progress(task):
+                    res = lm_eval.simple_evaluate(
+                        model=lm,
+                        tasks=[task],
+                        task_manager=manager,
+                        limit=limit or None,
+                        apply_chat_template=True,
+                        fewshot_as_multiturn=True,
+                        random_seed=seed,
+                        numpy_random_seed=seed,
+                        torch_random_seed=seed,
+                        fewshot_random_seed=seed,
+                        confirm_run_unsafe_code=bool((bench.get(task) or {}).get("unsafe_code")),
+                        log_samples=False,
+                    )
+            except Exception as exc:  # noqa: BLE001 — one missing dataset must not abort the other tasks
+                catalog_data.log(f"[lm-eval] skip {task} after {time.time() - started:.1f}s: "
+                                 f"{type(exc).__name__}: {exc}")
+                continue
             for name, metrics in (res.get("results") or {}).items():
                 key, val = catalog_data.headline_metric(name, metrics)
                 out[name] = {
@@ -318,6 +406,8 @@ def lm_eval_model(model, tok, tasks: list[str], *, limit: int, batch_size: int, 
                     "value": val,
                     "metrics": {k: v for k, v in metrics.items() if isinstance(v, (int, float))},
                 }
+                shown = f"{val:.3f}" if isinstance(val, float) else val
+                catalog_data.log(f"[lm-eval] {name} {key}={shown} in {time.time() - started:.1f}s")
             # One task's logits are not the next task's problem. Weights stay; the cache goes.
             _cuda_gc()
     finally:
@@ -363,6 +453,13 @@ def baseline(student: str | None, tasks: list[str], *, limit: int, batch_size: i
             missing.append(task)
     catalog_data.log(f"[lm-eval] base {student}: {len(tasks) - len(missing)} task(s) cached, "
                      f"evaluating {missing or 'none'}")
+    bench = catalog_data.load_benchmarks()
+    for task in missing:
+        row = bench.get(task) or {}
+        label = catalog_data.describe_dataset(row) or "lm-eval built-in"
+        nbytes = catalog_data.dataset_cache_bytes(row.get("hf_dataset") or "")
+        state = f"cache {catalog_data.format_mb(nbytes)}" if nbytes else "not cached"
+        catalog_data.log(f"[data] {task}: {label} — {state}")
     if not missing:
         return scores
     tok = load_tokenizer(spec)
@@ -565,9 +662,31 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
 
     progress = bool(cfg.get("progress"))
     log = catalog_data.log
+    eval_only = not sources and bool(tasks)
+    run_lm_eval = bool(tasks) and (eval_only or not cfg.get("skip_lm_eval"))
+    if eval_only:
+        shown = "eval only (no train sources)"
+    elif run_lm_eval:
+        shown = str(tasks)
+    else:
+        shown = "skipped"
     log(f"[cell] {cfg['run_id']}: student {student} ({spec['model_name_or_path']}), mode {mode}, "
-        f"{len(sources)} source(s), lm-eval "
-        f"{'skipped' if cfg.get('skip_lm_eval') else (tasks or 'none')}")
+        f"{len(sources)} source(s), lm-eval {shown}")
+    if eval_only:
+        log(f"[cell] {cfg.get('domain') or 'this cell'} has no train sources; "
+            "scoring the base model. A benchmark that is not cached is downloaded.")
+        base_scores = baseline(student, tasks, limit=cfg["eval_limit"],
+                               batch_size=cfg.get("eval_batch_size", 16), seed=seed,
+                               runs_dir=runs_dir)
+        result["note"] = "no train sources; base-model benchmarks only"
+        result["lm_eval"] = {
+            "limit": cfg["eval_limit"],
+            "eval_only": True,
+            "tasks": catalog_data.compare_scores(base_scores, {}),
+        }
+        return
+    if not sources:
+        raise SystemExit("no trainable sources resolved and no eval tasks")
 
     # ---- data
     log(f"[data] loading {cfg['n_train']} train + {cfg['n_eval']} held-out rows "
@@ -611,7 +730,6 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
     gc.collect()
 
     # ---- lm-eval baseline (cached; sweep pre-warms it)
-    run_lm_eval = bool(tasks) and not cfg.get("skip_lm_eval")
     base_scores = {}
     if run_lm_eval:
         log(f"[lm-eval] base model on {tasks} (limit {cfg['eval_limit']}; cached after first run)")

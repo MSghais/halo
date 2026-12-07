@@ -2,8 +2,8 @@
 # Local small-train commands for a 4 GB GPU (plain Transformers + PEFT, NOT Halo).
 # Run from anywhere:  bash posttrain/local-commands.sh help
 #
-# Defaults fit an RTX 3050 4 GB with minicpm5-1b (QLoRA, 384 tokens, batch 1) and read
-# only cached data (HF_HUB_OFFLINE=1). Override with env vars, e.g.
+# Defaults fit an RTX 3050 4 GB with minicpm5-1b (QLoRA, 384 tokens, batch 1).
+# A dataset that is not already on disk is downloaded. Override with env vars, e.g.
 #   STUDENT=qwen2.5-0.5b N_TRAIN=400 bash posttrain/local-commands.sh domain math
 # Extra arguments after a command go to small_train/local_run.py, e.g. --seed 1.
 set -euo pipefail
@@ -46,6 +46,17 @@ guard() {
   free=$(df --output=avail -k "$HERE" | tail -1)
   (( free > MIN_FREE_KB )) || { echo "only $((free / 1024)) MB free; need $((MIN_FREE_KB / 1024)) MB" >&2; exit 1; }
   nvidia-smi --query-gpu=name,memory.free --format=csv,noheader || { echo "no GPU" >&2; exit 1; }
+}
+
+# Stream the lines a person watches. The full output, including carriage-return bars, stays in the log.
+stream_lines() {  # <logfile> <command...>
+  local log="$1"; shift
+  set +e
+  "$@" 2>&1 | tee "$log" | grep --line-buffered -E \
+    '\[(data|lm-eval|cell|local|eval|mem|model|train)\]|Error|SystemExit'
+  local status=${PIPESTATUS[0]}
+  set -e
+  return "$status"
 }
 
 train() {  # train <--domain|--sources> <value> [extra args]
@@ -91,19 +102,30 @@ train_custom() {  # train [--domain D | --sources IDS] [--student S] [--steps N]
   local log="$HERE/small_train/runs/last-train.log"
   mkdir -p "$(dirname "$log")"
   echo "log: $log"
+  echo "data lines stream below; the full output stays in the log."
+  export PYTHONUNBUFFERED=1
   if (( experiment )); then
     echo "== 1/3 base model benchmarks (only tasks with no cached score run)"
-    "${base_cmd[@]}" >"$HERE/small_train/runs/last-baseline.log" 2>&1 \
-      || { tail -25 "$HERE/small_train/runs/last-baseline.log"; exit 1; }
-    grep -E '\[lm-eval\] base|^base scores|^  ' "$HERE/small_train/runs/last-baseline.log" | tail -14
+    local base_log="$HERE/small_train/runs/last-baseline.log"
+    if ! stream_lines "$base_log" "${base_cmd[@]}"; then
+      echo "baseline failed. last lines:"
+      tail -25 "$base_log"
+      exit 1
+    fi
     echo "== 2/3 training, 3/3 tuned benchmarks"
   fi
-  if "${cmd[@]}" >"$log" 2>&1; then
-    grep -E '^\[(local|eval)\]|^\[lm-eval' "$log" | tail -12
+  if ! stream_lines "$log" "${cmd[@]}"; then
+    status=1
+  else
+    status=0
+  fi
+  if (( status == 0 )); then
     (( experiment )) && "${RUN[@]}" report --tag "$tag" | grep -E '^\| `|wrote'
     echo "done. next: bash local-commands.sh report $tag   |   bash local-commands.sh trackio"
   else
-    tail -25 "$log"; exit 1
+    echo "failed (exit $status). last lines:"
+    tail -25 "$log"
+    exit "$status"
   fi
 }
 
@@ -137,7 +159,8 @@ train flags (all optional except --domain or --sources; any local_run.py flag al
   --eval-points 4  --seed 0  --tag NAME  --mode qlora  --dry-run (print the command only)
 
 Env: STUDENT (minicpm5-1b | qwen2.5-0.5b | smollm2-360m), MODE, N_TRAIN, N_EVAL, MAX_LENGTH,
-     EVAL_POINTS, EVAL_TASKS (e.g. gsm8k, arc_easy), EVAL_LIMIT, TAG, HF_HUB_OFFLINE=0 to allow downloads.
+     EVAL_POINTS, EVAL_TASKS (e.g. gsm8k, arc_easy), EVAL_LIMIT, TAG.
+     A dataset that is not already cached is downloaded (a gated set still needs HF_TOKEN).
 
 Examples:
   bash posttrain/local-commands.sh experiment --domain math --steps 100 --eval-tasks gsm8k --eval-limit 50
