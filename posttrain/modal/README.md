@@ -346,18 +346,20 @@ checkout-relative paths resolve as in a local Halo container. Add new YAMLs ther
 | `/root/.cache/huggingface` | `hf-cache` |
 | `/runs/<run_id>/config.trackio.yaml` | The YAML a Trackio run launched |
 | `/runs/<run_id>/trackio/` | That run's Trackio SQLite (`TRACKIO_DIR`) |
+| `/runs/trackio/` | Shared Trackio DB (domain-stamped copy of every finished run) |
 
 `<run_id>` is `<arm>@<UTC stamp>`. `meta.json` records arm, variant, overrides, method,
 config, image tag, cmd, exit code and the Trackio project/run. Treat it as a **path
-result**, not a claim. One database per run means parallel runs never commit over each
-other; merging them into one view is a separate step.
+result**, not a claim. Each run still writes its own SQLite first; after the job, the
+run is stamped with `domain` and copied into `/runs/trackio` under a file lock so
+Group by `domain` covers every Halo launch.
 
 Inspect volume (Modal CLI):
 
 ```bash
 modal volume ls halo-competition-runs
 modal volume get halo-competition-runs <run_id>/meta.json ./meta.json
-modal volume get halo-competition-runs '<run_id>/trackio' ./trackio
+modal volume get halo-competition-runs trackio ./trackio
 TRACKIO_DIR=./trackio uv run --group local trackio show --project ft-mistral
 ```
 

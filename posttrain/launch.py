@@ -5,13 +5,19 @@ Also owns a run's arm name and the Trackio copy of its YAML.
 
 from __future__ import annotations
 
+import fcntl
+import json
 import re
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Sequence
+from typing import Iterator, Sequence
 
 from ruamel.yaml import YAML
 
 RUNS_REMOTE = "/runs"
+SHARED_TRACKIO_DIR = f"{RUNS_REMOTE}/trackio"
 _VARIANT_RE = re.compile(r"[a-z0-9][a-z0-9.-]*")
 
 
@@ -79,3 +85,158 @@ def write_trackio_config(config: Path, dest: Path, *, project: str, run_name: st
     data["trackio_static_space_id"] = False
     dest.parent.mkdir(parents=True, exist_ok=True)
     yaml.dump(data, dest)
+
+
+@contextmanager
+def _trackio_dir(directory: Path) -> Iterator[Path]:
+    """Point Trackio's module-level ``TRACKIO_DIR`` at ``directory`` for the block."""
+    import trackio.sqlite_storage as store
+
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    previous = store.TRACKIO_DIR
+    store.TRACKIO_DIR = directory
+    try:
+        yield directory
+    finally:
+        store.TRACKIO_DIR = previous
+
+
+def _merge_trackio_config(existing: dict | None, updates: dict) -> dict:
+    merged = dict(existing or {})
+    for key, value in updates.items():
+        if value is not None:
+            merged[key] = value
+    return merged
+
+
+def _stamp_trackio_config_sql(db_path: Path, run_name: str, updates: dict) -> dict | None:
+    """Merge ``updates`` into the run's configs row. Returns the merged config, or None."""
+    if not db_path.is_file() or not updates:
+        return None
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(configs)")}
+        if "config" not in cols:
+            return None
+        row = conn.execute(
+            "SELECT * FROM configs WHERE run_name = ? ORDER BY id DESC LIMIT 1",
+            (run_name,),
+        ).fetchone()
+        if row is None and "run_id" in cols:
+            row = conn.execute(
+                "SELECT * FROM configs WHERE run_id = ? ORDER BY id DESC LIMIT 1",
+                (run_name,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            existing = json.loads(row["config"])
+        except (TypeError, json.JSONDecodeError):
+            existing = {}
+        if not isinstance(existing, dict):
+            existing = {}
+        merged = _merge_trackio_config(existing, updates)
+        payload = json.dumps(merged)
+        created = datetime.now(timezone.utc).isoformat()
+        if "run_id" in cols:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO configs (run_id, run_name, config, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (row["run_id"] if "run_id" in row.keys() else run_name, run_name, payload, created),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO configs (run_name, config, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (run_name, payload, created),
+            )
+        conn.commit()
+        return merged
+    finally:
+        conn.close()
+
+
+def publish_trackio_run(
+    run_trackio_dir: Path,
+    *,
+    project: str,
+    run_name: str,
+    config_updates: dict,
+    shared_trackio_dir: Path | str = SHARED_TRACKIO_DIR,
+) -> dict | None:
+    """Stamp domain keys on a per-run Trackio DB, then copy the run into the shared DB.
+
+    The per-run directory stays the crash copy. The shared directory is what
+    ``trackio show`` Group-by domain reads across Halo launches. A file lock keeps
+    parallel jobs from committing over each other.
+    """
+    from trackio.sqlite_storage import SQLiteStorage
+
+    run_trackio_dir = Path(run_trackio_dir)
+    shared_trackio_dir = Path(shared_trackio_dir)
+    if not run_trackio_dir.is_dir():
+        return None
+
+    with _trackio_dir(run_trackio_dir):
+        db_path = SQLiteStorage.get_project_db_path(project)
+        logs = SQLiteStorage.get_logs(project, run_name)
+        existing = SQLiteStorage.get_run_config(project, run_name)
+        if existing is None and not logs:
+            return None
+        merged = _stamp_trackio_config_sql(db_path, run_name, config_updates)
+        if merged is None:
+            merged = _merge_trackio_config(existing, config_updates)
+
+    shared_trackio_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = shared_trackio_dir / ".publish.lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            with _trackio_dir(shared_trackio_dir):
+                SQLiteStorage.init_db(project)
+                if SQLiteStorage.get_run_config(project, run_name) is not None or SQLiteStorage.get_logs(
+                    project, run_name
+                ):
+                    SQLiteStorage.delete_run(project, run_name)
+                if logs:
+                    metrics_list = []
+                    steps = []
+                    timestamps = []
+                    for row in logs:
+                        step = row.get("step")
+                        ts = row.get("timestamp")
+                        metrics = {
+                            k: v
+                            for k, v in row.items()
+                            if k not in ("step", "timestamp", "run_name", "run_id")
+                        }
+                        metrics_list.append(metrics)
+                        steps.append(step)
+                        timestamps.append(
+                            ts.isoformat() if hasattr(ts, "isoformat") else (ts or datetime.now(timezone.utc).isoformat())
+                        )
+                    SQLiteStorage.bulk_log(
+                        project,
+                        run_name,
+                        metrics_list,
+                        steps=steps,
+                        timestamps=timestamps,
+                        config=merged,
+                    )
+                else:
+                    SQLiteStorage.bulk_log(
+                        project,
+                        run_name,
+                        [{"_placeholder": 0}],
+                        steps=[0],
+                        config=merged,
+                    )
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+    return merged

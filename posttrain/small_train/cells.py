@@ -22,15 +22,37 @@ def csv_list(s: str) -> list[str]:
     return [x.strip() for x in (s or "").split(",") if x.strip()]
 
 
+def resolve_domain(cfg: dict) -> str | None:
+    """Catalog domain for Trackio Group-by: ``cfg['domain']``, else sources' domains."""
+    if cfg.get("domain"):
+        return cfg["domain"]
+    sources = cfg.get("sources") or []
+    if not sources:
+        return None
+    entries = catalog_data.all_entries()
+    return "+".join(sorted({(entries.get(s) or {}).get("domain") or "nodomain" for s in sources}))
+
+
+def trackio_run_config(cfg: dict, *, arm: str, student: str | None = None) -> dict:
+    """Keys Trackio Group-by reads: ``domain``, ``student``, ``mode``, ``arm``.
+
+    ``arm`` is ``train`` on the Trainer run, ``base`` / ``tuned`` on the score arms.
+    """
+    return {
+        "domain": resolve_domain(cfg),
+        "student": student if student is not None else cfg.get("student"),
+        "mode": cfg.get("mode"),
+        "arm": arm,
+    }
+
+
 def run_id(cfg: dict) -> str:
     """``<student>_<domain>[_src-<ids>]_<mode>_<UTC stamp>``: model and domain lead."""
     stamp = datetime.now(timezone.utc).strftime("%m%d-%H%M%S%f")[:-4]
     what = cfg.get("domain") or ""
     if cfg.get("sources"):
         if not what:
-            entries = catalog_data.all_entries()
-            what = "+".join(sorted({(entries.get(s) or {}).get("domain") or "nodomain"
-                                    for s in cfg["sources"]}))
+            what = resolve_domain(cfg) or ""
         what += "_src-" + "+".join(cfg["sources"])[:60]
     student = cfg.get("student") or "default"
     return f"{student}_{what}_{cfg['mode']}_{stamp}"

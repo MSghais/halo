@@ -28,6 +28,7 @@ base-model scores under ``/runs/baselines/<student>/``.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -120,6 +121,12 @@ def _core():
 
 @app.function(gpu="L4", timeout=6 * 60 * 60, volumes=_VOLUMES, secrets=[_hf_secret])
 def remote_train(cfg: dict) -> dict:
+    # Same SQLite the README pulls (`modal volume get hf-cache trackio`); no Space.
+    trackio_dir = Path(HF_CACHE_PATH) / "trackio"
+    trackio_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["TRACKIO_DIR"] = str(trackio_dir)
+    os.environ.pop("TRACKIO_SPACE_ID", None)
+    os.environ.pop("TRACKIO_SERVER_URL", None)
     core = _core()
     runs_vol.reload()  # see baselines another container just wrote
     result = core.run(cfg, Path(RUNS_PATH))

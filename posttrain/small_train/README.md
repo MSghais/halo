@@ -77,6 +77,10 @@ modal volume get hf-cache trackio ./trackio
 TRACKIO_DIR=./trackio uvx 'trackio<0.21' show --project halo-small-train
 ```
 
+Group by `domain` in the Trackio sidebar includes the training run (loss / held-out
+curves) and the `_base` / `_tuned` score arms. Local GPU runs use the same keys under
+`small_train/runs/trackio`.
+
 How to read it: a source whose `eval_<source>_loss` falls steadily is being learned; a
 flat curve means the model already knows it (or it is noise); a rising curve on another
 source in the same mix is interference. Training `loss` dropping while every held-out
@@ -125,6 +129,7 @@ $R logs <run id substring>
 $R report --tag local-a
 tensorboard --logdir small_train/runs/<run_id>/tb
 # local Trackio (default --report-to tensorboard,trackio). Project halo-small-train.
+# Group by domain covers train curves and _base/_tuned score arms.
 TRACKIO_DIR=small_train/runs/trackio uv run --group local trackio show --project halo-small-train
 ```
 

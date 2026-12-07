@@ -172,7 +172,8 @@ latest logs `small_train/runs/last-baseline.log` and `last-train.log`.
 **Trackio.** Runs are named `<model>_<domain>[_src-<sources>]_<mode>_<MMDD-HHMMSS>`. Each finished
 run also adds `<name>_base` and `<name>_tuned`; select those two for bar charts under `score/`
 (held-out loss, benchmark scores). Select the plain run name for training curves. Use **Group by**
-in the sidebar: `domain`, `student` and `arm` work on the `_base`/`_tuned` entries.
+`domain` in the sidebar: it covers the training run and the `_base` / `_tuned` arms
+(`student` and `arm` work the same way).
 
 How to read a run:
 

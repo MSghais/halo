@@ -484,16 +484,53 @@ def baseline(student: str | None, tasks: list[str], *, limit: int, batch_size: i
 
 def log_eval_arms_to_trackio(cfg: dict, result: dict) -> None:
     """Log base and tuned evals as two one-point runs, which Trackio draws as bars."""
+    import inspect
+
     import trackio
 
+    init_kw = {
+        "project": cfg.get("project", "halo-small-train"),
+        "name": None,  # filled per arm
+        "config": None,  # filled per arm
+        "space_id": None,
+        "embed": False,
+        "auto_log_gpu": False,
+        "auto_log_cpu": False,
+    }
+    accepted = inspect.signature(trackio.init).parameters
     for arm, values in cells.eval_arms(result).items():
         if not values:
             continue
-        trackio.init(project=cfg.get("project", "halo-small-train"), name=f"{cfg['run_id']}_{arm}",
-                     config={"student": result.get("student"), "domain": cfg.get("domain"),
-                             "mode": cfg["mode"], "arm": arm})
+        init_kw["name"] = f"{cfg['run_id']}_{arm}"
+        init_kw["config"] = cells.trackio_run_config(cfg, arm=arm, student=result.get("student"))
+        trackio.init(**{k: v for k, v in init_kw.items() if k in accepted})
         trackio.log(values, step=0)
         trackio.finish()
+
+
+def _install_domain_trackio(trainer, cfg: dict, student: str | None) -> None:
+    """Stamp ``domain`` / ``student`` / ``mode`` / ``arm=train`` onto the Trainer Trackio run.
+
+    Transformers' TrackioCallback writes config on the first ``log``; a subclass updates
+    the run config in ``setup`` so Group-by domain includes train and held-out curves.
+    """
+    try:
+        from transformers.integrations import TrackioCallback
+    except ImportError:
+        return
+
+    run_config = cells.trackio_run_config(cfg, arm="train", student=student)
+
+    class DomainTrackioCallback(TrackioCallback):
+        def setup(self, args, state, model, **kwargs):
+            super().setup(args, state, model, **kwargs)
+            if state.is_world_process_zero:
+                self._trackio.config.update(run_config)
+
+    for cb in list(trainer.callback_handler.callbacks):
+        if isinstance(cb, TrackioCallback):
+            trainer.remove_callback(cb)
+    trainer.add_callback(DomainTrackioCallback())
 
 
 def _cuda_gc() -> None:
@@ -831,6 +868,8 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
     trainer.remove_callback(PrinterCallback)
     trainer.remove_callback(ProgressCallback)
     trainer.add_callback(step_log_callback(progress, list(eval_sets)))
+    if "trackio" in report_to:
+        _install_domain_trackio(trainer, cfg, result.get("student") or cfg.get("student"))
     log(f"[train] {len(train_ds)} rows, {total_steps} steps × batch {bs * ga}, lr {lr}, "
         f"trainable {trainable / 1e6:.1f}M / {total / 1e6:.0f}M params; held-out sets "
         f"{', '.join(f'{k}={len(v)}' for k, v in eval_sets.items())} every {eval_steps} steps")

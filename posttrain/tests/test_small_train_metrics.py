@@ -41,6 +41,20 @@ class MetricTests(unittest.TestCase):
                                              "score/gsm8k/exact_match_flexible-extract"})
         self.assertEqual(arms["tuned"]["score/gsm8k/exact_match_flexible-extract"], 0.5)
 
+    def test_trackio_run_config_stamps_train_and_eval_arms(self):
+        cfg = {"domain": "math", "student": "minicpm5-1b", "mode": "qlora"}
+        train = cells.trackio_run_config(cfg, arm="train")
+        self.assertEqual(train, {"domain": "math", "student": "minicpm5-1b", "mode": "qlora", "arm": "train"})
+        tuned = cells.trackio_run_config(cfg, arm="tuned", student="other")
+        self.assertEqual(tuned["arm"], "tuned")
+        self.assertEqual(tuned["student"], "other")
+        source_only = cells.trackio_run_config(
+            {"domain": None, "sources": ["math_gsm8k_train"], "student": "qwen2.5-0.5b", "mode": "lora"},
+            arm="base",
+        )
+        self.assertEqual(source_only["domain"], "math")
+        self.assertEqual(source_only["arm"], "base")
+
 
 if __name__ == "__main__":
     unittest.main()

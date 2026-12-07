@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import json
 import os
 import sys
 from datetime import datetime, timezone
@@ -52,6 +53,18 @@ def load_cfg(config: str, track: str | None) -> tuple[dict, Path]:
     except (FileNotFoundError, ValueError) as e:
         sys.exit(str(e))
     return yaml.safe_load(path.read_text()), path
+
+
+def load_sidecar_meta(cfg_path: Path) -> dict:
+    """compose_config.py sidecar beside the YAML, when present (domain / student_id)."""
+    meta_path = cfg_path.with_suffix(".meta.json")
+    if not meta_path.is_file():
+        return {}
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def resolve_chat_template_path(raw: str | None) -> Path | None:
@@ -321,6 +334,7 @@ def main() -> int:
     run_name = f"{cfg_path.stem}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
     tracker = None
     if not args.no_trackio:
+        sidecar = load_sidecar_meta(cfg_path)
         tracker = open_local_trackio(
             run_name,
             {
@@ -334,6 +348,10 @@ def main() -> int:
                 "test_n": len(test_ex),
                 "load_4bit": args.load_4bit,
                 "learning_rate": lr,
+                "domain": sidecar.get("domain"),
+                "student": sidecar.get("student_id"),
+                "mode": "sft",
+                "arm": "train",
             },
         )
         print(f"trackio: {TRACKIO_LOCAL_DIR}  project={TRACKIO_PROJECT}  run={run_name}")

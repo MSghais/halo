@@ -18,7 +18,8 @@ From repo root:
 A run's arm is its config stem, plus `__<variant>` when `--overrides` change the recipe
 (`--variant` is then required); its run id is `<arm>@<UTC stamp>`. Each run logs to a
 Trackio SQLite under `/runs/<run id>/trackio` (project = the track id, run = the run id)
-unless `--no-trackio` or `--report-to-none`.
+unless `--no-trackio` or `--report-to-none`. After the run, domain keys are stamped and
+the run is copied into `/runs/trackio` so Group-by domain covers every Halo launch.
 
 `--config` is relative to the track's configs/ (e.g. generated/<stem>.yaml) or
 checkout-relative. A successful ::launch pushes the model to a PRIVATE Hugging Face
@@ -57,7 +58,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from posttrain.experiments import heldout_loss  # noqa: E402
 from posttrain.launch import (  # noqa: E402
     RUNS_REMOTE,
+    SHARED_TRACKIO_DIR,
     build_halo_argv,
+    publish_trackio_run,
     resolve_arm,
     write_trackio_config,
 )
@@ -492,6 +495,28 @@ def remote_launch(
         }
     )
     _write_meta(run_dir, meta)
+    if trackio and tracking:
+        try:
+            published = publish_trackio_run(
+                run_dir / "trackio",
+                project=TRACK.track_id,
+                run_name=rid,
+                config_updates={
+                    "domain": sidecar.get("domain"),
+                    "student": sidecar.get("student_id"),
+                    "mode": method,
+                    "arm": "train",
+                },
+                shared_trackio_dir=SHARED_TRACKIO_DIR,
+            )
+            tracking = {**tracking, "shared_dir": SHARED_TRACKIO_DIR, "domain": sidecar.get("domain")}
+            if published is not None:
+                tracking["config_keys"] = sorted(k for k in ("domain", "student", "mode", "arm") if k in published)
+            meta["trackio"] = tracking
+            _write_meta(run_dir, meta)
+        except Exception as exc:  # noqa: BLE001 — training result stands; Trackio share is best-effort
+            meta["trackio_publish_error"] = f"{type(exc).__name__}: {exc}"
+            _write_meta(run_dir, meta)
     # Persist run artifacts (Trackio SQLite included) and downloaded weights even on failure.
     runs_vol.commit()
     hf_cache_vol.commit()
@@ -578,8 +603,9 @@ def launch(
     """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
 
     Logs to a per-run Trackio SQLite unless ``--no-trackio`` (YAML ``report_to`` stands) or
-    ``--report-to-none`` (forces ``--report_to=none``, and wins over Trackio). ``--variant``
-    names the arm when ``--overrides`` change the recipe.
+    ``--report-to-none`` (forces ``--report_to=none``, and wins over Trackio). Finished runs
+    are stamped with ``domain`` and copied into ``/runs/trackio`` for Group-by domain.
+    ``--variant`` names the arm when ``--overrides`` change the recipe.
     """
     trackio = trackio and not report_to_none
     try:
