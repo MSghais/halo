@@ -96,6 +96,7 @@ Atomic Hub rows stay in `entries[]` (one train and/or one eval role). Domains co
 | finance | 1 | 1 (MMLU finance bundle) | no |
 | language | 0 | 1 (FrenchBench suite) | eval-only |
 | physics / engineering / biology | 2 each (filter + convert) | 2–3 (SuperGPQA field + MMLU-Pro + guards) | no (convert first) |
+| medicine | 3 (MedMCQA train, MedQA train, FrenchMedMCQA train) | 5 (MedQA primary, MedMCQA + MMLU-Pro health + FrenchMedMCQA secondary, MMLU clinical guard) | no (multiple-choice; convert first) |
 | science (umbrella) | 6 | 6 (incl. sub-domains, WMDP-bio monitor, TB-Science stretch) | no (MoT science: licence + length filter) |
 | insurance / banking / health_docs / admin / utilities | 1 each (local JSONL) | 1 domain + FR guard | yes (`posttrain/datasets/out/fr_regulated/…`) |
 | fr_regulated | 5 (insurance-weighted pilot mix) | 5 domain + FR guard | yes (`pilot_mix_train.jsonl`) |

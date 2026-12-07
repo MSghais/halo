@@ -686,6 +686,68 @@ benchmarks:
     monitor: true
     task_type: multiple-choice
 
+  # ---------------- medicine (clinical exams). mmlu_* are lm-eval 0.4.13 built-ins.
+  # medqa_usmle / medmcqa / frenchmedmcqa need hub/tasks/medicine/ before they run.
+  medqa_usmle:
+    display: MedQA (USMLE 4-option)
+    hf_dataset: GBaker/MedQA-USMLE-4-options
+    split: test
+    task: null
+    reason: "no lm-eval task yet (1273-row test). ::evaluate skips until hub/tasks/medicine/medqa_usmle.yaml"
+    metric: null
+    task_type: multiple-choice
+  medmcqa:
+    display: MedMCQA (validation)
+    hf_dataset: openlifescienceai/medmcqa
+    split: validation
+    task: null
+    reason: "no lm-eval task yet. Score validation (4183); the public test split has no labels (cop -1)"
+    metric: null
+    task_type: multiple-choice
+  frenchmedmcqa:
+    display: FrenchMedMCQA
+    hf_dataset: DrBenchmark/FrenchMedMCQA
+    split: test
+    task: null
+    reason: "no lm-eval task yet (622-row test). Some items have several correct answers"
+    metric: null
+    task_type: multiple-choice
+  mmlu_professional_medicine:
+    display: MMLU (professional medicine)
+    hf_dataset: cais/mmlu
+    config: professional_medicine
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_clinical_knowledge:
+    display: MMLU (clinical knowledge)
+    hf_dataset: cais/mmlu
+    config: clinical_knowledge
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_college_medicine:
+    display: MMLU (college medicine)
+    hf_dataset: cais/mmlu
+    config: college_medicine
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_medical_genetics:
+    display: MMLU (medical genetics)
+    hf_dataset: cais/mmlu
+    config: medical_genetics
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+  mmlu_anatomy:
+    display: MMLU (anatomy)
+    hf_dataset: cais/mmlu
+    config: anatomy
+    split: test
+    metric: acc,none
+    task_type: multiple-choice
+
   # ---------------- French regulated-document (custom: hub/tasks/fr_regulated)
   insurance_fr:
     display: Insurance-FR (open-book)
