@@ -145,6 +145,8 @@ def _run_cells(cfgs: list[dict], runs_dir: Path) -> list[dict]:
             if res.get("traceback"):
                 print(res["traceback"], file=sys.stderr)
             print("[local] " + cells.short(res), flush=True)
+            if res.get("gpu_after"):
+                print(f"[local] gpu after cell: {res['gpu_after']}", flush=True)
             results.append(res)
     return results
 
@@ -165,6 +167,30 @@ def cmd_train(args: argparse.Namespace) -> int:
             f"uv run --group local trackio show --project {LOCAL_TRACKIO_PROJECT}"
         )
     return 0 if res.get("status") == "ok" else 1
+
+
+def cmd_baseline(args: argparse.Namespace) -> int:
+    """Base-model benchmark scores for the cell's tasks; only tasks with no cached score run."""
+    sources = cells.csv_list(args.sources)
+    if not args.domain and not sources:
+        raise SystemExit("pass --domain or --sources")
+    cfg = _cfg(args, domain=args.domain, sources=sources, mode=args.mode, tasks=args.tasks)
+    import train_core
+
+    _, _, tasks = train_core.resolve_cell(cfg)
+    if not tasks:
+        raise SystemExit("no benchmark tasks for this cell; pass --tasks (e.g. gsm8k)")
+    _gpu_check()
+    scores = train_core.baseline(args.student, tasks, limit=args.eval_limit,
+                                 batch_size=args.eval_batch_size, seed=args.seed,
+                                 runs_dir=args.runs_dir)
+    print(f"\nbase scores: {args.student}, limit {args.eval_limit}, seed {args.seed}")
+    for task, row in scores.items():
+        print(f"  {task:32s} {row['metric']}: {row['value']:.3f}")
+        for name, value in sorted(row["metrics"].items()):
+            if catalog_data.is_score(name, value) and name != row["metric"]:
+                print(f"  {'':32s} {name}: {value:.3f}")
+    return 0
 
 
 def cmd_sweep(args: argparse.Namespace) -> int:
@@ -256,6 +282,13 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--per-source", action="store_true")
     _add_train_flags(sp)
 
+    bp = sub.add_parser("baseline", help="base-model benchmark scores only (cached per task)")
+    bp.add_argument("--domain", default="")
+    bp.add_argument("--sources", default="")
+    bp.add_argument("--mode", default="qlora", choices=cells.MODES)
+    bp.add_argument("--tasks", default="", help="lm-eval tasks (default: domain evals)")
+    _add_train_flags(bp)
+
     lp = sub.add_parser("logs", help="step table for one run")
     lp.add_argument("run_id")
     lp.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
@@ -265,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
 
     args = p.parse_args(argv)
-    return {"train": cmd_train, "sweep": cmd_sweep, "logs": cmd_logs, "report": cmd_report}[args.cmd](args)
+    return {"train": cmd_train, "baseline": cmd_baseline, "sweep": cmd_sweep, "logs": cmd_logs, "report": cmd_report}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ EVAL_TASKS="${EVAL_TASKS:-}"      # lm-eval task names; empty = loss only
 EVAL_LIMIT="${EVAL_LIMIT:-50}"
 MIN_FREE_KB="${MIN_FREE_KB:-1500000}"
 
-export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
+export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-0}"
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 export TRACKIO_DIR="${TRACKIO_DIR:-$HERE/small_train/runs/trackio}"
 

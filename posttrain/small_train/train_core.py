@@ -295,28 +295,35 @@ def lm_eval_model(model, tok, tasks: list[str], *, limit: int, batch_size: int, 
     lm = HFLM(pretrained=model, tokenizer=tok, batch_size=batch_size)
     manager = TaskManager(include_path=str(catalog_data.ROOT / "hub" / "tasks"))
     out: dict = {}
-    for task in tasks:
-        res = lm_eval.simple_evaluate(
-            model=lm,
-            tasks=[task],
-            task_manager=manager,
-            limit=limit or None,
-            apply_chat_template=True,
-            fewshot_as_multiturn=True,
-            random_seed=seed,
-            numpy_random_seed=seed,
-            torch_random_seed=seed,
-            fewshot_random_seed=seed,
-            confirm_run_unsafe_code=bool((bench.get(task) or {}).get("unsafe_code")),
-            log_samples=False,
-        )
-        for name, metrics in (res.get("results") or {}).items():
-            key, val = catalog_data.headline_metric(name, metrics)
-            out[name] = {
-                "metric": key,
-                "value": val,
-                "metrics": {k: v for k, v in metrics.items() if isinstance(v, (int, float))},
-            }
+    try:
+        for task in tasks:
+            res = lm_eval.simple_evaluate(
+                model=lm,
+                tasks=[task],
+                task_manager=manager,
+                limit=limit or None,
+                apply_chat_template=True,
+                fewshot_as_multiturn=True,
+                random_seed=seed,
+                numpy_random_seed=seed,
+                torch_random_seed=seed,
+                fewshot_random_seed=seed,
+                confirm_run_unsafe_code=bool((bench.get(task) or {}).get("unsafe_code")),
+                log_samples=False,
+            )
+            for name, metrics in (res.get("results") or {}).items():
+                key, val = catalog_data.headline_metric(name, metrics)
+                out[name] = {
+                    "metric": key,
+                    "value": val,
+                    "metrics": {k: v for k, v in metrics.items() if isinstance(v, (int, float))},
+                }
+            # One task's logits are not the next task's problem. Weights stay; the cache goes.
+            _cuda_gc()
+    finally:
+        del lm
+        model.config.use_cache = False
+        _cuda_gc()
     return out
 
 
@@ -360,17 +367,22 @@ def baseline(student: str | None, tasks: list[str], *, limit: int, batch_size: i
         return scores
     tok = load_tokenizer(spec)
     model = load_model(spec, "lora")  # plain bf16 load
-    root.mkdir(parents=True, exist_ok=True)
-    for task in missing:
-        results = lm_eval_model(model, tok, [task], limit=limit, batch_size=batch_size, seed=seed)
-        if results:  # a task that failed to load is retried next time, not cached as empty
-            (root / f"{task}.json").write_text(json.dumps(
-                {"student": student, "task": task, "limit": limit, "seed": seed, "results": results},
-                indent=2) + "\n")
-        scores.update(results)
-    del model
-    _cuda_gc()
-    return scores
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        for task in missing:
+            results = lm_eval_model(model, tok, [task], limit=limit, batch_size=batch_size, seed=seed)
+            if results:  # a task that failed to load is retried next time, not cached as empty
+                (root / f"{task}.json").write_text(json.dumps(
+                    {"student": student, "task": task, "limit": limit, "seed": seed, "results": results},
+                    indent=2) + "\n")
+            scores.update(results)
+        return scores
+    finally:
+        # The training load must not sit on top of this base-model copy.
+        detach_model(model)
+        model = None
+        del tok
+        _cuda_gc()
 
 
 def log_eval_arms_to_trackio(cfg: dict, result: dict) -> None:
@@ -388,10 +400,83 @@ def log_eval_arms_to_trackio(cfg: dict, result: dict) -> None:
 
 
 def _cuda_gc() -> None:
-    import torch
-
+    """Two collects: the first breaks cycles, the second frees tensors those cycles owned."""
     gc.collect()
+    gc.collect()
+    try:
+        import torch
+    except ImportError:
+        return
+    if not torch.cuda.is_available():
+        return
+    torch.cuda.synchronize()
     torch.cuda.empty_cache()
+    torch.cuda.ipc_collect()
+
+
+def _gpu_mem() -> str:
+    try:
+        import torch
+    except ImportError:
+        return "no torch"
+    if not torch.cuda.is_available():
+        return "no cuda"
+    free, total = torch.cuda.mem_get_info()
+    alloc = torch.cuda.memory_allocated()
+    return f"alloc {alloc / 2**30:.2f} GiB, free {free / 2**30:.2f}/{total / 2**30:.2f} GiB"
+
+
+def log_mem(where: str) -> None:
+    catalog_data.log(f"[mem] {where}: {_gpu_mem()}")
+
+
+def release_cuda() -> str:
+    """Drop cyclic leftovers and return the caching allocator to the driver. Call between cells."""
+    _cuda_gc()
+    return _gpu_mem()
+
+
+def needs_merged_model(cfg: dict, run_lm_eval: bool) -> bool:
+    """The fresh bf16 copy is loaded only when a later step reads the tuned weights."""
+    return bool(cfg.get("save_model")) or run_lm_eval
+
+
+def detach_model(model) -> None:
+    """Remove dispatch hooks and grads so the next `model = None` can free the weights."""
+    try:
+        import torch
+    except ImportError:
+        return
+    if not isinstance(model, torch.nn.Module):
+        return
+    from accelerate.hooks import remove_hook_from_submodules
+
+    remove_hook_from_submodules(model)
+    model.zero_grad(set_to_none=True)
+
+
+def detach_trainer(trainer):
+    """Drop the optimizer, dataloaders and accelerator copies. Returns the live model.
+
+    The caller still holds `trainer` until it assigns that name to None; this only
+    clears the fields that would keep GPU memory alive afterwards.
+    """
+    model = getattr(trainer, "model", None)
+    trainer.model = None
+    trainer.model_wrapped = None
+    opt = getattr(trainer, "optimizer", None)
+    trainer.optimizer = None
+    trainer.lr_scheduler = None
+    if opt is not None:
+        opt.state.clear()
+    trainer.train_dataset = None
+    trainer.eval_dataset = None
+    if getattr(trainer, "_eval_dataloaders", None) is not None:
+        trainer._eval_dataloaders = None
+    accel = getattr(trainer, "accelerator", None)
+    if accel is not None:
+        accel.free_memory()
+    return model
 
 
 # ---------------------------------------------------------------- one cell
@@ -423,20 +508,48 @@ def run(cfg: dict, runs_dir: Path) -> dict:
         "started_at": datetime.now(timezone.utc).isoformat(),
     }
     t0 = time.time()
+    # Survives the traceback of a failed cell, so the finally below can still free the GPU
+    # after that frame is gone.
+    gpu: dict = {"model": None, "trainer": None}
     try:
-        _run(cfg, runs_dir, result)
+        _run(cfg, runs_dir, result, gpu)
         result["status"] = "ok"
     except BaseException as exc:  # noqa: BLE001 — record, then let the caller decide
         result["status"] = "error"
         result["error"] = f"{type(exc).__name__}: {exc}"
-        result["traceback"] = traceback.format_exc()[-4000:]
+        # SystemExit is the data loader refusing a cell; the message is the whole report.
+        if not isinstance(exc, SystemExit):
+            result["traceback"] = traceback.format_exc()[-4000:]
+    finally:
+        release_gpu(gpu)
+        result["gpu_after"] = _gpu_mem()
+        catalog_data.log(f"[mem] cell done: {result['gpu_after']}")
     result["elapsed_sec"] = round(time.time() - t0, 1)
     result["finished_at"] = datetime.now(timezone.utc).isoformat()
     (run_dir / "result.json").write_text(json.dumps(result, indent=2, default=str) + "\n")
     return result
 
 
-def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
+def release_gpu(gpu: dict) -> None:
+    """Free a cell's trainer and model. Safe to call again once the dict is cleared."""
+    trainer = gpu.get("trainer")
+    model = gpu.get("model")
+    gpu["trainer"] = None
+    gpu["model"] = None
+    if trainer is not None:
+        extra = detach_trainer(trainer)
+        trainer = None
+        if model is None:
+            model = extra
+        else:
+            extra = None
+    if model is not None:
+        detach_model(model)
+        model = None
+    _cuda_gc()
+
+
+def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
     import torch
     from transformers import DataCollatorForSeq2Seq, Trainer, TrainingArguments
 
@@ -471,6 +584,8 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
     )
     result["overlap"] = catalog_data.check_overlap(
         catalog_data.eval_domains(cfg.get("domain"), sources), train_rows + eval_rows)
+    # Benchmark tables are copied into the report; drop the datasets before tokenising.
+    gc.collect()
     log(f"[data] tokenizer {spec['model_name_or_path']}")
     tok = load_tokenizer(spec)
     tok.padding_side = "right"
@@ -492,6 +607,8 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
             )
             if part:
                 eval_sets[src.entry_id] = part
+    del train_rows, eval_rows
+    gc.collect()
 
     # ---- lm-eval baseline (cached; sweep pre-warms it)
     run_lm_eval = bool(tasks) and not cfg.get("skip_lm_eval")
@@ -505,11 +622,16 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
     # ---- model
     log(f"[model] loading {spec['model_name_or_path']} for {mode}"
         + (" (4-bit NF4)" if mode == "qlora" else ""))
+    log_mem("before model load")
     torch.manual_seed(seed)
     torch.cuda.reset_peak_memory_stats()
+    model = None
+    trainer = None
     # Full FT keeps fp32 master weights (bf16 autocast); adapters train on a bf16/4-bit base.
     full_fp32 = mode == "full" and not cfg.get("full_bf16")
     model = load_model(spec, mode, dtype_name="float32" if full_fp32 else "bfloat16")
+    gpu["model"] = model
+    log_mem("model loaded")
     if mode in ("lora", "qlora"):
         from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 
@@ -522,6 +644,7 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
             r=cfg["lora_r"], lora_alpha=cfg["lora_alpha"], lora_dropout=0.05,
             target_modules=spec.get("lora_target_modules", "all-linear"), task_type="CAUSAL_LM",
         ))
+        gpu["model"] = model
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
 
@@ -584,6 +707,7 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
                                              pad_to_multiple_of=8),
         processing_class=tok,
     )
+    gpu["trainer"] = trainer
     from transformers.trainer_callback import PrinterCallback, ProgressCallback
 
     trainer.remove_callback(PrinterCallback)
@@ -594,11 +718,18 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
         f"{', '.join(f'{k}={len(v)}' for k, v in eval_sets.items())} every {eval_steps} steps")
     log("[eval] held-out loss before training")
     base_metrics = trainer.evaluate()  # step 0 point on every curve
+    # Eval logits (the 130k-vocab head on MiniCPM) stay in the caching allocator until asked back.
+    _cuda_gc()
+    log_mem("after base eval")
     t_train = time.time()
     train_out = trainer.train()
     train_sec = time.time() - t_train
+    _cuda_gc()
+    log_mem("after train")
     log("[eval] held-out loss after training")
     tuned_metrics = trainer.evaluate()
+    _cuda_gc()
+    log_mem("after tuned eval")
     # train() resets log_history, so the pre-training eval is re-added as step 0.
     with (run_dir / "trainer_log.jsonl").open("w") as f:
         for h in [{**base_metrics, "step": 0}, *trainer.state.log_history]:
@@ -638,42 +769,53 @@ def _run(cfg: dict, runs_dir: Path, result: dict) -> None:
 
     el = result["eval_loss"]
     log(f"[eval] held-out loss {el['base']:.4f} → {el['tuned']:.4f} ({el['delta_pct']:+.1f}%)")
-    # ---- tuned model for lm-eval (and optional save): bf16, adapters merged
-    model = trainer.model
-    del trainer
+    # Optimizer state and the eval dataloaders are done. Weights stay in gpu["model"].
+    detach_trainer(trainer)
+    gpu["trainer"] = None
+    trainer = None
     _cuda_gc()
-    if mode == "lora":
-        model = model.merge_and_unload()
-    elif mode == "qlora":
-        # Merging into nf4 weights is lossy; merge into a fresh bf16 base instead so the
-        # tuned score is comparable with the bf16 baseline.
-        from peft import PeftModel
+    log_mem("trainer released")
+    # A second full-weight copy is only needed when something still reads the tuned model.
+    # Loading it on a 4 GB GPU, on top of the training weights, is what OOMs the next cell.
+    if needs_merged_model(cfg, run_lm_eval):
+        if mode == "lora":
+            model = model.merge_and_unload()
+            gpu["model"] = model
+        elif mode == "qlora":
+            # Merging into nf4 weights is lossy; merge into a fresh bf16 base instead so the
+            # tuned score is comparable with the bf16 baseline. The 4-bit copy goes first.
+            from peft import PeftModel
 
-        adapter_dir = Path(cfg.get("tmp_dir") or "/tmp") / cfg["run_id"] / "adapter"
-        model.save_pretrained(adapter_dir)
-        del model
-        _cuda_gc()
-        model = PeftModel.from_pretrained(load_model(spec, "lora"), adapter_dir).merge_and_unload()
+            adapter_dir = Path(cfg.get("tmp_dir") or "/tmp") / cfg["run_id"] / "adapter"
+            model.save_pretrained(adapter_dir)
+            detach_model(model)
+            model = None
+            gpu["model"] = None
+            _cuda_gc()
+            log_mem("4-bit weights released")
+            model = PeftModel.from_pretrained(load_model(spec, "lora"), adapter_dir).merge_and_unload()
+            gpu["model"] = model
+            log_mem("merged bf16 loaded")
+        else:
+            model = model.to(torch.bfloat16)
+            gpu["model"] = model
+        if hasattr(model, "gradient_checkpointing_disable"):
+            model.gradient_checkpointing_disable()
+        if cfg.get("save_model"):
+            out = runs_dir / cfg["run_id"] / "model"
+            model.save_pretrained(out)
+            tok.save_pretrained(out)
+            result["model_dir"] = str(out)
+        if run_lm_eval:
+            log(f"[lm-eval] tuned model on {tasks} (limit {cfg['eval_limit']})")
+            tuned_scores = lm_eval_model(model, tok, tasks, limit=cfg["eval_limit"],
+                                         batch_size=cfg.get("eval_batch_size", 16), seed=seed)
+            result["lm_eval"] = {
+                "limit": cfg["eval_limit"],
+                "tasks": catalog_data.compare_scores(base_scores, tuned_scores),
+            }
     else:
-        model = model.to(torch.bfloat16)
-    if hasattr(model, "gradient_checkpointing_disable"):
-        model.gradient_checkpointing_disable()
-
-    if cfg.get("save_model"):
-        out = runs_dir / cfg["run_id"] / "model"
-        model.save_pretrained(out)
-        tok.save_pretrained(out)
-        result["model_dir"] = str(out)
-
-    if run_lm_eval:
-        log(f"[lm-eval] tuned model on {tasks} (limit {cfg['eval_limit']})")
-        tuned_scores = lm_eval_model(model, tok, tasks, limit=cfg["eval_limit"],
-                                     batch_size=cfg.get("eval_batch_size", 16), seed=seed)
-        result["lm_eval"] = {
-            "limit": cfg["eval_limit"],
-            "tasks": catalog_data.compare_scores(base_scores, tuned_scores),
-        }
-    del model
-    _cuda_gc()
+        log("[model] no lm-eval and no save; training weights released with the cell")
+    del train_ds, eval_ds, eval_sets, tok
     if "trackio" in report_to:
         log_eval_arms_to_trackio(cfg, result)

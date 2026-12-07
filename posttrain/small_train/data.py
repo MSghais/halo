@@ -24,6 +24,7 @@ CPU preview (needs ``uv sync --group local``)::
 from __future__ import annotations
 
 import argparse
+import gc
 import importlib.util
 import itertools
 import json
@@ -392,6 +393,13 @@ def download_files(src: Source, limits: DataLimits) -> list[Path]:
     return [Path(hf_hub_download(src.hf_path, f, repo_type="dataset")) for f in files]
 
 
+def _hub_offline() -> bool:
+    import os
+
+    flags = ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE")
+    return any(os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"} for name in flags)
+
+
 def _slice_path(src: Source, want: int, seed: int, buffer: int) -> Path:
     import hashlib
 
@@ -402,6 +410,32 @@ def _slice_path(src: Source, want: int, seed: int, buffer: int) -> Path:
         parts.append(src.row_filter)
     key = json.dumps(parts)
     return slices_dir() / f"{src.entry_id}__{hashlib.sha1(key.encode()).hexdigest()[:12]}.jsonl"
+
+
+def _read_slice(path: Path) -> list[dict]:
+    with path.open() as handle:
+        return [json.loads(x) for x in handle if x.strip()]
+
+
+def _offline_slice(src: Source, want: int) -> Path | None:
+    """A saved slice for this source when the exact sample is not on disk.
+
+    The smallest file that still has ``want`` rows, else the largest. Only for an offline run:
+    an online run streams a fresh sample instead of reusing a different seed or size.
+    """
+    root = slices_dir()
+    if not root.is_dir():
+        return None
+
+    def n_lines(path: Path) -> int:
+        with path.open() as handle:
+            return sum(1 for line in handle if line.strip())
+
+    counted = [(n_lines(p), p) for p in root.glob(f"{src.entry_id}__*.jsonl") if p.is_file()]
+    if not counted:
+        return None
+    enough = [item for item in counted if item[0] >= want]
+    return min(enough)[1] if enough else max(counted)[1]
 
 
 def load_rows(
@@ -479,28 +513,44 @@ def load_rows(
         # Local reads are cheap: a large buffer gives a near-uniform sample.
         ds = ds.shuffle(seed=seed, buffer_size=max(1000, 10 * want))
         rows, origin = take(ds, 0), "hf-cache"
+        del ds
 
-    # 2) saved slice, 3) Hub stream
+    # 2) saved slice, 3) Hub stream. Offline, a slice from another sample size is used
+    # rather than failing the cell: the exact key includes the row count and seed.
     buffer = min(limits.shuffle_buffer, max(100, 4 * want)) if limits.shuffle_buffer > 0 else 0
-    if rows is None:
+    if rows is None and not limits.refresh:
         path = _slice_path(src, want, seed, buffer)
-        if path.is_file() and not limits.refresh:
-            rows = [json.loads(x) for x in path.read_text().splitlines()]
-            origin = "saved-slice"
+        if path.is_file():
+            rows, origin = _read_slice(path), "saved-slice"
             log(f"[data] {src.entry_id}: saved slice {path.name}")
-        else:
-            log(f"[data] {src.entry_id}: streaming {want} rows from the Hub "
-                f"(shuffle buffer {buffer}, timeout {limits.stream_timeout:.0f}s)")
-            kw: dict[str, Any] = {"path": src.hf_path, "split": src.split, "streaming": True}
-            if src.subset:
-                kw["name"] = src.subset
-            ds = load_dataset(**kw)
-            if buffer:
-                ds = ds.shuffle(seed=seed, buffer_size=buffer)
-            rows, origin = take(ds, limits.stream_timeout), "hub-stream"
-            if rows and not timed_out:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        elif _hub_offline() and (alt := _offline_slice(src, want)):
+            rows, origin = _read_slice(alt), "saved-slice"
+            log(f"[data] {src.entry_id}: offline, exact sample not cached; "
+                f"using saved slice {alt.name} ({len(rows)} rows, need {want})")
+        if rows is not None:
+            for row in rows:
+                row.setdefault("source", src.entry_id)
+    if rows is None:
+        if _hub_offline():
+            raise ValueError(
+                f"{src.entry_id}: not in the local cache or saved slices, and the Hub is offline. "
+                f"Rerun with HF_HUB_OFFLINE=0, or download first: "
+                f"HF_HUB_OFFLINE=0 python small_train/data.py download --sources {src.entry_id}"
+            )
+        path = _slice_path(src, want, seed, buffer)
+        log(f"[data] {src.entry_id}: streaming {want} rows from the Hub "
+            f"(shuffle buffer {buffer}, timeout {limits.stream_timeout:.0f}s)")
+        kw: dict[str, Any] = {"path": src.hf_path, "split": src.split, "streaming": True}
+        if src.subset:
+            kw["name"] = src.subset
+        ds = load_dataset(**kw)
+        if buffer:
+            ds = ds.shuffle(seed=seed, buffer_size=buffer)
+        rows, origin = take(ds, limits.stream_timeout), "hub-stream"
+        del ds
+        if rows and not timed_out:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
     if not rows:
         raise ValueError(f"{src.entry_id}: 0 rows converted out of {seen} read ({origin})")
@@ -518,6 +568,7 @@ def load_rows(
     }
     log(f"[data] {src.entry_id}: {k} train + {len(rows) - k} eval rows from {origin} "
         f"({bad} unconvertible) in {time.time() - t0:.1f}s")
+    gc.collect()
     return rows[:k], rows[k:], stats
 
 
@@ -557,7 +608,8 @@ def load_mix(
         evals += ev
         stats.append(st)
     if not train:
-        raise SystemExit("every source failed to load; see stats")
+        offline = " Hub is offline and nothing usable is cached." if _hub_offline() else ""
+        raise SystemExit(f"every source failed to load; see stats.{offline}")
     random.Random(seed).shuffle(train)
     return train, evals, stats
 
@@ -618,7 +670,10 @@ def build_benchmark_index(domains: list[str]) -> tuple[BenchmarkIndex, dict]:
                     stats[bid] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
                     continue
                 kept = sum(index.add(bid, i, item_text(dict(item))) for i, item in enumerate(ds))
-                stats[bid] = {"items": len(ds), "indexed": kept}
+                n_items = len(ds)
+                del ds
+                stats[bid] = {"items": n_items, "indexed": kept}
+    gc.collect()
     unchecked = [bid for bid, st in stats.items() if "error" in st]
     if unchecked:
         log(f"[overlap] benchmarks not checked (load failed): {', '.join(unchecked)}")
