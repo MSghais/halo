@@ -20,6 +20,7 @@ Agent traces (train.format: claude_code_events) — one Hub session file per row
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -90,11 +91,52 @@ def gsm8k_to_messages(row: dict) -> dict[str, Any]:
     }
 
 
+def _medicine_tasks():
+    path = DATASETS_DIR.parent / "hub" / "tasks" / "medicine" / "utils.py"
+    spec = importlib.util.spec_from_file_location("medicine_task_utils", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+_MEDICINE = None
+
+
+def medicine_tasks():
+    global _MEDICINE
+    if _MEDICINE is None:
+        _MEDICINE = _medicine_tasks()
+    return _MEDICINE
+
+
+def _mcq_messages(builder, row: dict) -> dict[str, Any]:
+    messages = builder(row)
+    if not messages:
+        return {"messages": [{"role": "user", "content": ""}, {"role": "assistant", "content": ""}]}
+    return {"messages": messages}
+
+
+def med_medmcqa_to_messages(row: dict) -> dict[str, Any]:
+    return _mcq_messages(medicine_tasks().medmcqa_messages, row)
+
+
+def med_medqa_to_messages(row: dict) -> dict[str, Any]:
+    return _mcq_messages(medicine_tasks().medqa_messages, row)
+
+
+def med_frenchmedmcqa_to_messages(row: dict) -> dict[str, Any]:
+    return _mcq_messages(medicine_tasks().french_messages, row)
+
+
 CONVERTERS: dict[str, Callable[[dict], dict[str, Any]]] = {
     "instruct_alpaca": alpaca_to_messages,
     "code_python_alpaca": alpaca_to_messages,
     "math_metamath": metamath_to_messages,
     "math_gsm8k_train": gsm8k_to_messages,
+    "med_medmcqa": med_medmcqa_to_messages,
+    "med_medqa": med_medqa_to_messages,
+    "med_frenchmedmcqa": med_frenchmedmcqa_to_messages,
 }
 
 

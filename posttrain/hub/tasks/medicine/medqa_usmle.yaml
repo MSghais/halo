@@ -1,0 +1,16 @@
+# MedQA USMLE 4-option (GBaker/MedQA-USMLE-4-options). n_test=1273. CC-BY-4.0.
+# Log-likelihood over A-D. The train split is the SFT source; this task is test only.
+task: medqa_usmle
+dataset_path: GBaker/MedQA-USMLE-4-options
+test_split: test
+process_docs: !function utils.medqa_docs
+output_type: multiple_choice
+doc_to_text: !function utils.medqa_text
+doc_to_choice: ["A", "B", "C", "D"]
+doc_to_target: !function utils.medqa_target
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

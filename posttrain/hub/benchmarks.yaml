@@ -686,31 +686,27 @@ benchmarks:
     monitor: true
     task_type: multiple-choice
 
-  # ---------------- medicine (clinical exams). mmlu_* are lm-eval 0.4.13 built-ins.
-  # medqa_usmle / medmcqa / frenchmedmcqa need hub/tasks/medicine/ before they run.
+  # ---------------- medicine (custom: hub/tasks/medicine). mmlu_* are lm-eval built-ins.
   medqa_usmle:
     display: MedQA (USMLE 4-option)
     hf_dataset: GBaker/MedQA-USMLE-4-options
     split: test
-    task: null
-    reason: "no lm-eval task yet (1273-row test). ::evaluate skips until hub/tasks/medicine/medqa_usmle.yaml"
-    metric: null
+    metric: acc,none
+    custom: true
     task_type: multiple-choice
   medmcqa:
     display: MedMCQA (validation)
     hf_dataset: openlifescienceai/medmcqa
     split: validation
-    task: null
-    reason: "no lm-eval task yet. Score validation (4183); the public test split has no labels (cop -1)"
-    metric: null
+    metric: acc,none
+    custom: true
     task_type: multiple-choice
   frenchmedmcqa:
     display: FrenchMedMCQA
     hf_dataset: DrBenchmark/FrenchMedMCQA
     split: test
-    task: null
-    reason: "no lm-eval task yet (622-row test). Some items have several correct answers"
-    metric: null
+    metric: acc,none
+    custom: true
     task_type: multiple-choice
   mmlu_professional_medicine:
     display: MMLU (professional medicine)

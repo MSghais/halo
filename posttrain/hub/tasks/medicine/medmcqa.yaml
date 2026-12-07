@@ -1,0 +1,16 @@
+# MedMCQA (openlifescienceai/medmcqa). Score validation (n=4183), where cop is 0-3.
+# The public test split has cop -1 and is dropped by medmcqa_docs. Apache-2.0.
+task: medmcqa
+dataset_path: openlifescienceai/medmcqa
+test_split: validation
+process_docs: !function utils.medmcqa_docs
+output_type: multiple_choice
+doc_to_text: !function utils.medmcqa_text
+doc_to_choice: ["A", "B", "C", "D"]
+doc_to_target: !function utils.medmcqa_target
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

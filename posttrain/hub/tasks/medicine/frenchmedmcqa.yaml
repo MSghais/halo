@@ -1,0 +1,17 @@
+# FrenchMedMCQA test (DrBenchmark/FrenchMedMCQA), n=622. correct_answers is a–e.
+# 321 items have one answer; 301 have several. french_results scores the top-k set.
+task: frenchmedmcqa
+dataset_path: DrBenchmark/FrenchMedMCQA
+test_split: test
+process_docs: !function utils.french_docs
+output_type: multiple_choice
+doc_to_text: !function utils.french_text
+doc_to_choice: ["A", "B", "C", "D", "E"]
+doc_to_target: !function utils.french_target
+process_results: !function utils.french_results
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

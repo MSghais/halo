@@ -2089,8 +2089,8 @@ entries:
         role: primary
         n_nominal: 1273
     notes: >
-      Primary medicine eval. No lm-eval task yet (hub/benchmarks.yaml task: null);
-      ::evaluate skips it until hub/tasks/medicine/medqa_usmle.yaml exists.
+      Primary medicine eval. Log-likelihood over A-D on the 1273-row test split
+      (hub/tasks/medicine/medqa_usmle.yaml). Never train on this split.
 
   - id: eval_medmcqa
     domain: medicine
@@ -2113,8 +2113,8 @@ entries:
         role: secondary
         n_nominal: 4183
     notes: >
-      Secondary medicine eval. Score validation, not test: the public test split has
-      cop -1 and no answers. No lm-eval task yet; ::evaluate skips it.
+      Secondary medicine eval. Score validation (cop 0-3). The public test split has
+      cop -1 and medmcqa_docs drops it.
 
   - id: eval_frenchmedmcqa
     domain: medicine
@@ -2137,8 +2137,8 @@ entries:
         role: secondary
         n_nominal: 622
     notes: >
-      French pharmacy-exam secondary. Items can have more than one correct answer,
-      so a single-letter accuracy task would mis-score them. No lm-eval task yet.
+      French pharmacy-exam secondary. 321 test items have one answer and 301 have
+      several. The score is a top-k set match, k = the number of correct letters.
 
   - id: eval_mmlu_medicine
     domain: medicine
@@ -2584,8 +2584,7 @@ domains:
     notes: >
       Multiple-choice columns, not messages. Convert before Halo. MedQA test, MedMCQA
       validation and test, and FrenchMedMCQA validation and test are never train rows.
-      medqa_usmle, medmcqa and frenchmedmcqa have no lm-eval task yet; mmlu_pro_health
-      and the MMLU clinical subjects do.
+      Tasks live in hub/tasks/medicine. MedMCQA scores validation, not its unlabeled test.
 
   health_docs:
     sector: healthcare

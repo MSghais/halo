@@ -38,7 +38,7 @@ catalog domain mixes).
 | **finance** | finance | 1 | 1 (MMLU finance bundle) | No — prepare messages first |
 | **language** | europe | 0 | 1 (FrenchBench suite) | Eval-only |
 | **physics** / **engineering** / **biology** | science | 2 each | 2–3 (SuperGPQA per field, `hub/tasks/science`) | No — filter + convert first |
-| **medicine** | healthcare | 3 (MedMCQA, MedQA, FrenchMedMCQA train) | 5 (MedQA primary; MedMCQA, MMLU-Pro health, FrenchMedMCQA secondary; MMLU clinical guard) | No — multiple-choice columns; MedQA/MedMCQA/FrenchMedMCQA tasks not wired |
+| **medicine** | healthcare | 3 (MedMCQA, MedQA, FrenchMedMCQA train) | 5 (MedQA primary; MedMCQA, MMLU-Pro health, FrenchMedMCQA secondary; MMLU clinical guard) | No — multiple-choice columns; small_train converts them at load |
 | **science** (umbrella) | science | 6 | 6 | No — MoT science needs licence check + num_tokens filter |
 | **fr_regulated** | europe | 5 (insurance-weighted) | 5 domain + FR guard | Yes — `datasets/out/fr_regulated/pilot_mix_train.jsonl` |
 | **insurance** / **banking** / **health_docs** / **admin** / **utilities** | regulated FR | 1 each | 1 + FR guard | Yes — per-domain JSONL under `datasets/out/fr_regulated/` |
