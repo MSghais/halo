@@ -45,6 +45,10 @@ class Limits:
     temperature: float = 0.7
     max_tokens: int = 1024
     max_pages: int = 3
+    seed: int = 0
+    offset: int = 0
+    sample_all: bool = False
+    judge: bool = True
 
 
 @dataclass(frozen=True)
@@ -171,6 +175,10 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
             temperature=float(lim.get("temperature", 0.7)),
             max_tokens=int(lim.get("max_tokens", 1024)),
             max_pages=int(lim.get("max_pages", 3)),
+            seed=int(lim.get("seed", 0)),
+            offset=int(lim.get("offset", 0)),
+            sample_all=bool(lim.get("sample_all", False)),
+            judge=bool(lim.get("judge", True)),
         ),
         publish=PublishSettings(
             enabled=bool(pub.get("enabled", True)),
@@ -209,6 +217,10 @@ def apply_cli_overrides(
     private: bool | None = None,
     public: bool = False,
     replace: bool = False,
+    seed: int | None = None,
+    offset: int | None = None,
+    sample_all: bool | None = None,
+    no_judge: bool = False,
 ) -> SynthConfig:
     """A copy of ``cfg`` with CLI flags applied. Unknown model names raise ValueError."""
     roles = dict(cfg.roles)
@@ -235,6 +247,14 @@ def apply_cli_overrides(
         lim = replace_fields(lim, max_tokens=max_tokens)
     if max_pages is not None:
         lim = replace_fields(lim, max_pages=max_pages)
+    if seed is not None:
+        lim = replace_fields(lim, seed=seed)
+    if offset is not None:
+        lim = replace_fields(lim, offset=offset)
+    if sample_all is not None:
+        lim = replace_fields(lim, sample_all=sample_all)
+    if no_judge:
+        lim = replace_fields(lim, judge=False)
     pub = cfg.publish
     if no_publish:
         pub = replace_fields(pub, enabled=False)

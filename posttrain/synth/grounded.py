@@ -18,12 +18,12 @@ from posttrain.datasets.fr_regulated.build_examples import (
     slim_row,
 )
 from posttrain.datasets.fr_regulated.verify import check_row
+from posttrain.synth.check import check_refuse_or_abstain
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
 from posttrain.synth.teachers import RoleClients, run_grounded_chain
 from posttrain.synth.writer import RunWriter
 from posttrain.websearch import open_client
-from posttrain.websearch.licensing import load_policy
 
 QUESTIONS_FILE = (
     Path(__file__).resolve().parent.parent
@@ -135,7 +135,6 @@ def fetch_web_seeds(
 ) -> list[dict[str, Any]]:
     """Allowed pages as excerpt seeds. Requires a Tavily key when ``search_client`` is None."""
     client = search_client or open_client()
-    policy = load_policy()
     pages = client.search_pages(query, max_results=max_pages, domains=list(web_domains))
     seeds: list[dict[str, Any]] = []
     for i, page in enumerate(pages):
@@ -170,7 +169,6 @@ def fetch_web_seeds(
                 mode="grounded",
             )
         )
-        _ = policy  # policy already applied by SearchClient.extract
     return seeds
 
 
@@ -225,12 +223,16 @@ def generate_grounded(
     else:
         seed_list = list(seeds)
 
+    pack = load_pack(domain)
+    holdout_ids = {d["doc_id"] for d in pack.get("holdout") or []}
     teacher_names: set[str] = set()
     source_bits: set[str] = set()
+    sample_all = bool(cfg.limits.sample_all)
     for raw in seed_list:
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="grounded")
-        if seed.get("doc_id") and str(seed["doc_id"]).startswith("franchise"):
-            raise ValueError(f"holdout doc_id refused: {seed['doc_id']}")
+        doc_key = str(seed.get("doc_id") or "")
+        if doc_key in holdout_ids:
+            raise ValueError(f"holdout doc_id refused: {doc_key}")
         rid = seed["id"]
         label = seed["label_type"]
         persona = seed["persona"]
@@ -245,7 +247,7 @@ def generate_grounded(
         elif source.get("doc_id"):
             source_bits.add(str(source["doc_id"]))
 
-        kept = False
+        wrote_train = False
         for sample_i in range(max(1, cfg.limits.samples)):
             question, assistant, teachers, phash = run_grounded_chain(
                 roles,
@@ -275,7 +277,13 @@ def generate_grounded(
                 answer=assistant,
             )
             errs = check_row(row, 0, "synth")
-            ok = not errs
+            behavior = check_refuse_or_abstain(assistant, label)
+            ok = not errs and bool(behavior.get("ok"))
+            detail_parts = []
+            if errs:
+                detail_parts.append("; ".join(errs))
+            if not behavior.get("ok"):
+                detail_parts.append(str(behavior.get("detail")))
             side = {
                 "id": rid,
                 "mode": "grounded",
@@ -283,9 +291,10 @@ def generate_grounded(
                 "kept": ok,
                 "sample": sample_i,
                 "check": {
-                    "method": "fr_regulated.check_row",
+                    "method": "fr_regulated.check_row+label_behavior",
                     "ok": ok,
-                    "detail": "; ".join(errs) if errs else "pass",
+                    "detail": "; ".join(detail_parts) if detail_parts else "pass",
+                    "behavior": behavior,
                 },
                 "teachers": teachers,
                 "source": source,
@@ -299,12 +308,13 @@ def generate_grounded(
                 "citation_id": cid,
                 **flatten_meta_for_sidecar(meta),
             }
-            if ok:
+            if ok and not wrote_train:
                 writer.write(train_row=row, sidecar=side)
-                kept = True
-                break
-            writer.write(train_row=None, sidecar=side)
-        _ = kept
+                wrote_train = True
+                if not sample_all:
+                    break
+            else:
+                writer.write(train_row=None, sidecar=side)
 
     return {
         "domain": domain,

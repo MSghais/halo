@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from posttrain.synth.export import read_jsonl, write_jsonl
-from posttrain.synth.log import log
 
 _ID_TAIL_RE = re.compile(r"^(?P<prefix>.*?)(?P<num>\d+)$")
 
@@ -40,6 +40,14 @@ def sidecar_fingerprint(row: Mapping[str, Any]) -> str:
     return f"{_fp(q)}::{sample}"
 
 
+def question_key(row: Mapping[str, Any]) -> str:
+    """Content key used to share one remapped id across train and sidecar rows."""
+    q = (row.get("question") or "").strip()
+    if q:
+        return _fp(q)
+    return user_fingerprint(row)
+
+
 def _fp(text: str) -> str:
     return hashlib.sha256(text.strip().encode()).hexdigest()[:24]
 
@@ -69,17 +77,27 @@ def merge_rows_by_fingerprint(
     *,
     fingerprint,
     remap_ids: bool = True,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    id_map: dict[str, str] | None = None,
+    used_ids: set[str] | None = None,
+    content_to_id: dict[str, str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, str]]:
     """Keep existing rows, append new fingerprints; optionally remapping colliding ids.
 
-    Returns ``(merged, stats)`` where stats has ``kept_existing``, ``appended``, ``skipped_dupes``,
-    ``remapped_ids``.
+    When ``content_to_id`` is provided, rows that share ``question_key`` reuse the same
+    remapped id (train + sidecar stay aligned).
+
+    Returns ``(merged, stats, id_map)``.
     """
     merged: list[dict[str, Any]] = [dict(r) for r in existing]
     seen = {fingerprint(r) for r in merged}
-    used_ids = {str(r.get("id") or "") for r in merged if r.get("id")}
-    # Map old new-id → remapped id when the same local id means a different fingerprint.
-    id_map: dict[str, str] = {}
+    used = used_ids if used_ids is not None else {str(r.get("id") or "") for r in merged if r.get("id")}
+    id_map = id_map if id_map is not None else {}
+    content_to_id = content_to_id if content_to_id is not None else {}
+    for r in merged:
+        ck = question_key(r)
+        rid = str(r.get("id") or "")
+        if ck and rid and ck not in content_to_id:
+            content_to_id[ck] = rid
     appended = 0
     skipped = 0
     remapped = 0
@@ -90,33 +108,33 @@ def merge_rows_by_fingerprint(
             skipped += 1
             continue
         rid = str(row.get("id") or "")
+        ck = question_key(row)
         if remap_ids and rid:
-            # Same preferred id already used for a different fingerprint → new id.
-            if rid in used_ids and rid not in id_map:
-                # Only remap if this id is already bound to a different content.
-                existing_same_id = next((r for r in merged if str(r.get("id")) == rid), None)
-                if existing_same_id is not None and fingerprint(existing_same_id) != fp:
-                    new_id = _next_id(used_ids, rid)
-                    id_map[rid] = new_id
-                    remapped += 1
-            if rid in id_map:
+            if ck and ck in content_to_id:
+                row["id"] = content_to_id[ck]
+            elif rid in id_map:
                 row["id"] = id_map[rid]
-            elif rid in used_ids:
-                # Id taken by identical fingerprint already handled by seen; otherwise allocate.
-                new_id = _next_id(used_ids, rid)
-                row["id"] = new_id
+            elif rid in used:
+                new_id = _next_id(used, rid)
                 id_map[rid] = new_id
                 remapped += 1
-            used_ids.add(str(row["id"]))
+                row["id"] = new_id
+            used.add(str(row["id"]))
+            if ck:
+                content_to_id.setdefault(ck, str(row["id"]))
         seen.add(fp)
         merged.append(row)
         appended += 1
-    return merged, {
-        "kept_existing": len(existing),
-        "appended": appended,
-        "skipped_dupes": skipped,
-        "remapped_ids": remapped,
-    }
+    return (
+        merged,
+        {
+            "kept_existing": len(existing),
+            "appended": appended,
+            "skipped_dupes": skipped,
+            "remapped_ids": remapped,
+        },
+        id_map,
+    )
 
 
 def merge_train_and_sidecar(
@@ -126,31 +144,52 @@ def merge_train_and_sidecar(
     new_train: Sequence[Mapping[str, Any]],
     new_sidecar: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """Append-dedupe train by user text and sidecar by question+sample."""
-    train, train_stats = merge_rows_by_fingerprint(
-        existing_train, new_train, fingerprint=user_fingerprint, remap_ids=True
+    """Append-dedupe train by user text and sidecar by question+sample with a shared id map."""
+    used_ids = {
+        str(r.get("id") or "")
+        for r in list(existing_train) + list(existing_sidecar)
+        if r.get("id")
+    }
+    content_to_id: dict[str, str] = {}
+    for r in list(existing_train) + list(existing_sidecar):
+        ck = question_key(r)
+        rid = str(r.get("id") or "")
+        if ck and rid and ck not in content_to_id:
+            content_to_id[ck] = rid
+    id_map: dict[str, str] = {}
+    train, train_stats, id_map = merge_rows_by_fingerprint(
+        existing_train,
+        new_train,
+        fingerprint=user_fingerprint,
+        remap_ids=True,
+        id_map=id_map,
+        used_ids=used_ids,
+        content_to_id=content_to_id,
     )
-    # Sidecar: first build id remaps from train merge so attempts follow train ids when possible.
-    # Fingerprint-dedupe is enough; remap colliding ids the same way.
-    side, side_stats = merge_rows_by_fingerprint(
-        existing_sidecar, new_sidecar, fingerprint=sidecar_fingerprint, remap_ids=True
+    side, side_stats, id_map = merge_rows_by_fingerprint(
+        existing_sidecar,
+        new_sidecar,
+        fingerprint=sidecar_fingerprint,
+        remap_ids=True,
+        id_map=id_map,
+        used_ids=used_ids,
+        content_to_id=content_to_id,
     )
     return {
         "train": train,
         "sidecar": side,
         "train_stats": train_stats,
         "sidecar_stats": side_stats,
+        "id_map": id_map,
     }
 
 
 def write_merged_domain(
-    out_dir,
+    out_dir: Path | str,
     *,
     train: Sequence[Mapping[str, Any]],
     sidecar: Sequence[Mapping[str, Any]],
 ) -> dict[str, int]:
-    from pathlib import Path
-
     out = Path(out_dir)
     n_train = write_jsonl(out / "train.jsonl", train)
     n_side = write_jsonl(out / "sidecar.jsonl", sidecar)

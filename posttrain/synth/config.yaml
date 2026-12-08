@@ -43,6 +43,10 @@ limits:
   temperature: 0.4
   max_tokens: 4096
   max_pages: 3
+  seed: 0
+  offset: 0
+  sample_all: false
+  judge: true
 
 publish:
   enabled: true

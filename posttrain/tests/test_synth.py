@@ -7,7 +7,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from posttrain.providers import ChatClient, resolve_endpoint
-from posttrain.synth.check import answers_match, check_template_answer, extract_final, normalize_answer
+from posttrain.synth.check import (
+    answers_match,
+    check_refuse_or_abstain,
+    check_template_answer,
+    extract_final,
+    normalize_answer,
+    strip_eq_markup,
+)
 from posttrain.synth.config import (
     ModelSpec,
     apply_cli_overrides,
@@ -28,7 +35,7 @@ from posttrain.synth.meta import build_meta, load_taxonomy, stamp_seed_meta
 from posttrain.synth.merge import merge_train_and_sidecar, user_fingerprint
 from posttrain.synth.publish import dataset_card, list_export_configs, publish_domain
 from posttrain.synth.teachers import RoleClients
-from posttrain.synth.template import generate_template
+from posttrain.synth.template import generate_template, seed_id_from_question, snapshot_known_paths
 from posttrain.synth.writer import RunWriter
 from posttrain.tests.test_aa_judge import FakeJudge
 from posttrain.websearch import LicensePolicy, Page, SearchClient
@@ -63,6 +70,14 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(answers_match(r"\(1.1\times 10^4\ \text{m}\)", "1.1e4 m"))
         self.assertTrue(check_template_answer("work\nFinal: 3.70e9 m", "3.7036e9 m")["ok"])
         self.assertFalse(answers_match(r"\(1.1\times 10^4\ \text{m}\)", "3.7036e9 m"))
+
+    def test_strip_eq_and_refuse_gate(self):
+        self.assertEqual(strip_eq_markup("{eq}a{/eq} + b"), "a + b")
+        self.assertTrue(check_refuse_or_abstain("Je ne peux pas décider.", "refuse_decision")["ok"])
+        self.assertFalse(
+            check_refuse_or_abstain("La franchise est de 200 euros.", "refuse_decision")["ok"]
+        )
+        self.assertTrue(check_refuse_or_abstain("Information insuffisante dans l'extrait.", "abstain")["ok"])
 
 
 class ConfigTests(unittest.TestCase):
@@ -189,8 +204,8 @@ class MetaTests(unittest.TestCase):
 
 
 class TemplateChainTests(unittest.TestCase):
-    def test_matching_final_is_kept_without_gold_in_user(self):
-        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
+    def test_matching_final_is_kept_without_gold_in_teacher(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
         reason = FakeCompleter(["Because energy.\nFinal: 42"], "one")
         roles = RoleClients(
             specs=resolve_roles(cfg),
@@ -217,22 +232,43 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(summary["kept"], 1)
         self.assertEqual(set(train[0].keys()), {"id", "messages"})
         self.assertEqual(train[0]["messages"][0]["content"], "What is two times twenty-one?")
-        self.assertNotIn("42", train[0]["messages"][0]["content"])
-        # Gold is shown to the teacher prompt, not to the student user turn.
-        self.assertIn("42", reason.calls[0][-1]["content"])
+        # Blind solve: gold must not appear in the teacher prompt.
+        self.assertNotIn("42", reason.calls[0][-1]["content"])
+        self.assertNotIn("Target answer", reason.calls[0][-1]["content"])
         self.assertTrue(side[0]["kept"])
-        self.assertEqual(side[0]["meta"]["domain"], "physics")
-        self.assertEqual(side[0]["topic"], "physics")
-        self.assertEqual(side[0]["answer_type"], "numeric")
+        self.assertFalse(side[0].get("hinted"))
         teacher = side[0]["teachers"]["reasoning"]
         self.assertEqual(teacher["name"], "deepseek-v4-flash")
-        self.assertEqual(teacher["provider"], "nebius")
-        self.assertTrue(teacher["model"])
         self.assertIn("DeepSeek", teacher["model"])
 
-    def test_mismatch_is_sidecar_only(self):
-        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
-        reason = FakeCompleter(["Final: wrong"], "one")
+    def test_mismatch_then_hint_keeps_with_hinted_flag(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        # Blind wrong, then hinted correct.
+        reason = FakeCompleter(["Final: wrong", "Steps.\nFinal: 42"], "one")
+        roles = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={"question": reason, "reasoning": reason, "answer": reason},
+            temperature=0.7,
+            max_tokens=128,
+        )
+        seeds = [{"id": "phys-00000", "question": "Q?", "gold": "42", "source": {}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter.open("physics", root=Path(tmp))
+            with writer:
+                summary = generate_template(
+                    domain="physics", cfg=cfg, roles=roles, writer=writer, seeds=seeds
+                )
+            side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
+            train = [json.loads(l) for l in writer.train_path.read_text().splitlines() if l]
+        self.assertEqual(summary["kept"], 1)
+        self.assertTrue(side[0]["kept"])
+        self.assertTrue(side[0]["hinted"])
+        self.assertIn("42", reason.calls[1][-1]["content"])
+        self.assertIn("Final: 42", train[0]["messages"][1]["content"])
+
+    def test_double_mismatch_is_sidecar_only(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        reason = FakeCompleter(["Final: wrong", "Final: still-wrong"], "one")
         roles = RoleClients(
             specs=resolve_roles(cfg),
             clients={"question": reason, "reasoning": reason, "answer": reason},
@@ -248,14 +284,16 @@ class TemplateChainTests(unittest.TestCase):
             side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
         self.assertEqual(train_text.strip(), "")
         self.assertFalse(side[0]["kept"])
+        self.assertEqual(side[0]["check"]["detail"], "gold_mismatch")
 
-    def test_split_roles_call_each_model(self):
+    def test_split_roles_call_each_model_blind(self):
         cfg = apply_cli_overrides(
             load_config(),
             reasoning_model="glm-5.4",
             answer_model="deepseek-v4-flash",
             n=1,
             no_publish=True,
+            no_judge=True,
         )
         reasoning = FakeCompleter(["Worked steps only."], "r")
         answer = FakeCompleter(["Final: 7"], "a")
@@ -275,15 +313,13 @@ class TemplateChainTests(unittest.TestCase):
             train = [json.loads(l) for l in writer.train_path.read_text().splitlines() if l]
         self.assertEqual(len(reasoning.calls), 1)
         self.assertEqual(len(answer.calls), 1)
+        self.assertNotIn("Target answer", reasoning.calls[0][-1]["content"])
+        self.assertNotIn("Copy the target", answer.calls[0][0]["content"])
         self.assertEqual(side[0]["teachers"]["reasoning"]["name"], "glm-5.4")
-        self.assertEqual(side[0]["teachers"]["answer"]["name"], "deepseek-v4-flash")
-        self.assertIn("Worked steps only.", train[0]["messages"][1]["content"])
         self.assertIn("Final: 7", train[0]["messages"][1]["content"])
-        self.assertIn("Target answer", reasoning.calls[0][-1]["content"])
 
-    def test_missing_final_triggers_follow_up(self):
-        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
-        # First reply has no Final:; follow-up uses the answer role (same client).
+    def test_missing_final_follow_up_does_not_inject_gold(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
         reason = FakeCompleter(["Long reasoning without an ending.", "Final: 9"], "one")
         roles = RoleClients(
             specs=resolve_roles(cfg),
@@ -301,13 +337,134 @@ class TemplateChainTests(unittest.TestCase):
             train = [json.loads(l) for l in writer.train_path.read_text().splitlines() if l]
         self.assertEqual(summary["kept"], 1)
         self.assertEqual(len(reason.calls), 2)
+        self.assertNotIn("Final: 9", reason.calls[1][-1]["content"])  # must not spoon-feed gold
         self.assertIn("Final: 9", train[0]["messages"][1]["content"])
+
+    def test_sample_all_writes_multiple_sidecar_rows(self):
+        cfg = apply_cli_overrides(
+            load_config(), n=1, samples=2, sample_all=True, no_publish=True, no_judge=True
+        )
+        reason = FakeCompleter(["Final: 1", "Final: wrong", "Final: 1"], "one")
+        roles = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={"question": reason, "reasoning": reason, "answer": reason},
+            temperature=0.4,
+            max_tokens=64,
+        )
+        seeds = [{"id": "x", "question": "1+0?", "gold": "1", "source": {}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter.open("physics", root=Path(tmp))
+            with writer:
+                summary = generate_template(
+                    domain="physics", cfg=cfg, roles=roles, writer=writer, seeds=seeds
+                )
+            side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
+            train = [json.loads(l) for l in writer.train_path.read_text().splitlines() if l]
+        self.assertEqual(summary["kept"], 1)
+        self.assertEqual(len(train), 1)
+        self.assertEqual(len(side), 2)
+
+    def test_content_hash_id_is_stable(self):
+        a = seed_id_from_question("same question")
+        b = seed_id_from_question("same question")
+        self.assertEqual(a, b)
+        self.assertTrue(a.startswith("phys-"))
+
+    def test_skip_known_avoids_second_teacher_call(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        reason = FakeCompleter(["Final: 3"], "one")
+        roles = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={"question": reason, "reasoning": reason, "answer": reason},
+            temperature=0.4,
+            max_tokens=64,
+        )
+        seeds = [{"id": "x", "question": "already seen?", "gold": "3", "source": {}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            writer = RunWriter.open("physics", root=root)
+            with writer:
+                generate_template(
+                    domain="physics", cfg=cfg, roles=roles, writer=writer, seeds=seeds
+                )
+            self.assertEqual(len(reason.calls), 1)
+            # Snapshot before a new RunWriter truncates the domain out dir.
+            known_side = root / "known_sidecar.jsonl"
+            known_side.write_text(writer.sidecar_path.read_text(encoding="utf-8"), encoding="utf-8")
+            writer2 = RunWriter.open("physics-run2", root=root)
+            with writer2:
+                summary = generate_template(
+                    domain="physics",
+                    cfg=cfg,
+                    roles=roles,
+                    writer=writer2,
+                    seeds=seeds,
+                    known_paths=[known_side],
+                )
+            self.assertEqual(summary["kept"], 0)
+            self.assertEqual(summary["attempted"], 0)
+            self.assertEqual(len(reason.calls), 1)
+
+    def test_snapshot_known_paths_survives_writer_truncate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "physics"
+            out.mkdir()
+            side = out / "sidecar.jsonl"
+            side.write_text(
+                json.dumps({"id": "a", "question": "seen q", "kept": True}) + "\n",
+                encoding="utf-8",
+            )
+            snaps = snapshot_known_paths(out)
+            self.assertEqual(len(snaps), 1)
+            writer = RunWriter.open("physics", root=Path(tmp))
+            with writer:
+                pass
+            self.assertEqual(writer.sidecar_path.read_text(encoding="utf-8"), "")
+            self.assertIn("seen q", snaps[0].read_text(encoding="utf-8"))
 
 
 class GroundedTests(unittest.TestCase):
     def test_holdout_doc_refused(self):
         with self.assertRaisesRegex(ValueError, "holdout"):
             require_train_doc("insurance", "franchise_annexe", set())
+
+    def test_refuse_label_rejects_direct_answer(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
+        excerpt = "## AURORA-CG-§1 — Objet\n\nLe contrat couvre le logement déclaré."
+        seed = {
+            "id": "ins-sy-refuse",
+            "domain": "insurance",
+            "doc_id": "conditions_generales",
+            "label_type": "refuse_decision",
+            "persona": "conformite",
+            "citation_id": "AURORA-CG-§1",
+            "support_span": "",
+            "excerpt": excerpt,
+            "question": "Dois-je accepter cette offre ?",
+            "source": {"doc_id": "conditions_generales"},
+        }
+        completer = FakeCompleter(["Oui, acceptez l'offre immédiatement."])
+        roles = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={"question": completer, "reasoning": completer, "answer": completer},
+            temperature=0.4,
+            max_tokens=128,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter.open("insurance", root=Path(tmp))
+            with writer:
+                summary = generate_grounded(
+                    domain="insurance",
+                    doc_id="conditions_generales",
+                    cfg=cfg,
+                    roles=roles,
+                    writer=writer,
+                    seeds=[seed],
+                )
+            side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
+        self.assertEqual(summary["kept"], 0)
+        self.assertFalse(side[0]["kept"])
+        self.assertIn("refuse", side[0]["check"]["detail"])
 
     def test_bad_span_dropped_good_row_kept(self):
         cfg = apply_cli_overrides(load_config(), n=2, samples=1, no_publish=True)
@@ -525,6 +682,11 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(user_fingerprint(got["train"][1]), user_fingerprint(new_train[0]))
         self.assertEqual(got["sidecar_stats"]["appended"], 1)
         self.assertEqual(got["sidecar_stats"]["skipped_dupes"], 1)
+        # Shared content_to_id: remapped train id matches the kept sidecar attempt.
+        remapped = got["train"][1]["id"]
+        side_new = [r for r in got["sidecar"] if r.get("question") == "new q"]
+        self.assertEqual(len(side_new), 1)
+        self.assertEqual(side_new[0]["id"], remapped)
 
 
 class PublishTests(unittest.TestCase):

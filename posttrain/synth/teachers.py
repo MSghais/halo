@@ -105,91 +105,136 @@ def run_template_chain(
     roles: RoleClients,
     *,
     question: str,
-    gold: str,
+    gold: str | None = None,
 ) -> tuple[str, dict[str, dict[str, Any]], str]:
-    """Worked solution that must end on ``gold``. Gold is for the teacher only, never the student row."""
+    """Blind worked solution (no gold). If ``gold`` is set, this is a hinted retry that may see gold."""
     from posttrain.synth.check import extract_final
     from posttrain.synth.log import log
 
     teachers: dict[str, dict[str, Any]] = {}
+    hinted = gold is not None and str(gold).strip() != ""
     split = roles.split_answer()
     if split:
+        reason_system = (
+            "You write a short worked solution for a STEM problem. At most 20 lines. "
+            "Do not write a Final: line."
+        )
+        if hinted:
+            reason_user = (
+                f"Question:\n{question}\n\n"
+                f"Hint (use only if your own solve is stuck; still show real steps):\n{gold}"
+            )
+        else:
+            reason_user = f"Question:\n{question}"
         reason_msgs = [
-            {
-                "role": "system",
-                "content": (
-                    "You write a short worked solution for a physics problem that arrives at "
-                    "a known answer. At most 20 lines. Do not write a Final: line."
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Question:\n{question}\n\n"
-                    f"Target answer (do not contradict this):\n{gold}"
-                ),
-            },
+            {"role": "system", "content": reason_system},
+            {"role": "user", "content": reason_user},
         ]
         reasoning, teachers["reasoning"] = roles.call("reasoning", reason_msgs)
         answer_msgs = [
             {
                 "role": "system",
                 "content": (
-                    "Reply with exactly one line: Final: <answer>. "
-                    "Copy the target answer in plain text (no LaTeX)."
+                    "From the worked solution only, reply with exactly one line: "
+                    "Final: <answer> in plain text (no LaTeX). Do not invent a new answer "
+                    "that the solution does not support."
                 ),
             },
             {
                 "role": "user",
-                "content": (
-                    f"Question:\n{question}\n\nWorked solution:\n{reasoning}\n\n"
-                    f"Target answer:\n{gold}"
-                ),
+                "content": f"Question:\n{question}\n\nWorked solution:\n{reasoning}",
             },
         ]
         answer_line, teachers["answer"] = roles.call("answer", answer_msgs)
         assistant = assemble_assistant(reasoning=reasoning, answer_line=answer_line, split=True)
         return assistant, teachers, prompt_hash(reason_msgs)
 
+    if hinted:
+        user_content = (
+            f"Question:\n{question}\n\n"
+            f"A reference answer is {gold}. Solve the problem with real steps; "
+            f"your Final: line should match only if your solve agrees."
+        )
+    else:
+        user_content = f"Question:\n{question}"
     msgs = [
         {
             "role": "system",
             "content": (
-                "You write a short worked solution for a physics problem that arrives at "
-                "a known answer. At most 20 lines of reasoning. "
+                "You write a short worked solution for a STEM problem. "
+                "At most 20 lines of reasoning. "
                 "The last line MUST be exactly: Final: <answer> "
                 "using plain text only (digits, e-notation, units; no LaTeX)."
+            ),
+        },
+        {"role": "user", "content": user_content},
+    ]
+    text, teachers["reasoning"] = roles.call("reasoning", msgs)
+    if extract_final(text) is None:
+        log(f"no Final: in reply ({len(text)} chars); asking teacher for its own Final: line")
+        follow = [
+            {
+                "role": "system",
+                "content": (
+                    "Reply with exactly one line: Final: <answer>. "
+                    "Use only the answer supported by your previous reasoning. Plain text, no LaTeX."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    "Previous reply was missing Final:. "
+                    f"Here was your reasoning:\n{text}\n\n"
+                    "Emit only Final: <your answer from that reasoning>."
+                ),
+            },
+        ]
+        line, teachers["answer"] = roles.call("answer", follow)
+        if not (line or "").strip():
+            # No rescue with gold — leave without Final: so the check fails.
+            teachers["answer"] = dict(teachers["reasoning"])
+        else:
+            text = assemble_assistant(reasoning=text, answer_line=line, split=True)
+    else:
+        teachers["answer"] = dict(teachers["reasoning"])
+    return text, teachers, prompt_hash(msgs)
+
+
+def judge_reasoning_supports_final(
+    roles: RoleClients,
+    *,
+    question: str,
+    assistant: str,
+) -> dict[str, Any]:
+    """LLM yes/no: does the reasoning support the Final: line?"""
+    from posttrain.synth.check import extract_final, parse_judge_verdict
+
+    final = extract_final(assistant) or ""
+    msgs = [
+        {
+            "role": "system",
+            "content": (
+                "You are a strict grader. Reply with exactly one word: yes or no. "
+                "Say yes only if the worked steps actually support the Final answer "
+                "(no reverse-engineering, no invented constants to force a match)."
             ),
         },
         {
             "role": "user",
             "content": (
-                f"Question:\n{question}\n\n"
-                f"Target answer (your Final: line must match this):\n{gold}"
+                f"Question:\n{question}\n\nAssistant:\n{assistant}\n\n"
+                f"Does the reasoning support Final: {final}?"
             ),
         },
     ]
-    text, teachers["reasoning"] = roles.call("reasoning", msgs)
-    if extract_final(text) is None:
-        log(f"no Final: in first reply ({len(text)} chars); forcing Final: line")
-        follow = [
-            {
-                "role": "system",
-                "content": "Reply with exactly one line: Final: <answer>. Plain text, no LaTeX.",
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Previous reply was missing Final:. "
-                    f"Emit only: Final: {gold}"
-                ),
-            },
-        ]
-        line, teachers["answer"] = roles.call("answer", follow)
-        text = assemble_assistant(reasoning=text, answer_line=line or f"Final: {gold}", split=True)
-    else:
-        teachers["answer"] = dict(teachers["reasoning"])
-    return text, teachers, prompt_hash(msgs)
+    reply, teacher = roles.call("answer", msgs)
+    ok = parse_judge_verdict(reply)
+    return {
+        "method": "llm_judge",
+        "ok": ok,
+        "detail": (reply or "").strip()[:200],
+        "teacher": teacher,
+    }
 
 
 def run_grounded_chain(
@@ -226,17 +271,22 @@ def run_grounded_chain(
 
     split = roles.split_answer()
     span_note = (
-        f"Pour une réponse de type answer, copie verbatim ce support_span: {support_span!r}."
+        f"Pour une réponse de type answer, cite {citation_id} et appuie-toi sur le support_span."
         if label_type == "answer" and support_span
         else ""
     )
+    if label_type.startswith("refuse"):
+        span_note = "Tu dois refuser clairement (ne donne pas la réponse factuelle)."
+    elif label_type == "abstain":
+        span_note = "Tu dois t'abstenir clairement faute d'information dans l'extrait."
+
     if split:
         reason_msgs = [
             {
                 "role": "system",
                 "content": (
                     "Tu rédiges la réponse assistante en français pour un exercice open-book. "
-                    f"label_type={label_type}. Mentionne {citation_id}. "
+                    f"label_type={label_type}. Mentionne {citation_id} si pertinent. "
                     "N'écris pas de ligne Final:. "
                     + span_note
                 ),
@@ -253,8 +303,8 @@ def run_grounded_chain(
                     "role": "system",
                     "content": (
                         "À partir de l'extrait et du raisonnement, écris la réponse finale "
-                        f"qui cite {citation_id} et reprend le support_span. "
-                        "Réponds uniquement par le texte de la réponse."
+                        f"qui cite {citation_id}. Réponds uniquement par le texte de la réponse. "
+                        "Ne fabrique pas de citation absente du raisonnement."
                     ),
                 },
                 {
@@ -267,8 +317,7 @@ def run_grounded_chain(
             ]
             answer_text, teachers["answer"] = roles.call("answer", answer_msgs)
             assistant = answer_text.strip()
-            if citation_id not in assistant and support_span:
-                assistant = f"D'après {citation_id}: {support_span}"
+            # No rewrite rescue — check_row / gates fail if citation/span missing.
         else:
             assistant = reasoning
             teachers["answer"] = dict(teachers["reasoning"])
@@ -279,7 +328,7 @@ def run_grounded_chain(
             "role": "system",
             "content": (
                 "Tu rédiges la réponse assistante en français pour un exercice open-book. "
-                f"label_type={label_type}. Mentionne {citation_id}. "
+                f"label_type={label_type}. Mentionne {citation_id} si pertinent. "
                 + span_note
             ),
         },

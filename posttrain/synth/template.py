@@ -4,26 +4,67 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
+from pathlib import Path
 from typing import Any
 
-from posttrain.synth.check import check_template_answer
+from posttrain.synth.check import check_template_answer, strip_eq_markup
 from posttrain.synth.config import SynthConfig
+from posttrain.synth.export import read_jsonl
 from posttrain.synth.log import log, log_check
+from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
-from posttrain.synth.teachers import RoleClients, run_template_chain
-from posttrain.synth.writer import RunWriter
+from posttrain.synth.teachers import RoleClients, judge_reasoning_supports_final, run_template_chain
+from posttrain.synth.writer import OUT_ROOT, RunWriter
 
 PHYSICS_HUB = "TIGER-Lab/WebInstruct-verified"
 PHYSICS_REVISION = "3e8a350b3a93"
 PHYSICS_CATEGORY = "Physics"
 
 
-def iter_physics_hub(*, n: int, seed: int = 0) -> Iterator[dict[str, Any]]:
+def seed_id_from_question(question: str, *, prefix: str = "phys") -> str:
+    return f"{prefix}-" + hashlib.sha256(question.encode()).hexdigest()[:10]
+
+
+def load_known_question_fingerprints(paths: Sequence[Path]) -> set[str]:
+    """Question fingerprints already present in local/Hub sidecar or train files."""
+    known: set[str] = set()
+    for path in paths:
+        if not path or not Path(path).is_file():
+            continue
+        for row in read_jsonl(Path(path)):
+            known.add(user_fingerprint(row))
+    return known
+
+
+def snapshot_known_paths(out_dir: Path) -> list[Path]:
+    """Copy existing train/sidecar before RunWriter truncates them; return readable paths."""
+    out_dir = Path(out_dir)
+    snapped: list[Path] = []
+    for name in ("sidecar.jsonl", "train.jsonl"):
+        src = out_dir / name
+        if not src.is_file() or src.stat().st_size == 0:
+            continue
+        dest = out_dir / f".prev_{name}"
+        dest.write_bytes(src.read_bytes())
+        snapped.append(dest)
+    return snapped
+
+
+def iter_physics_hub(
+    *,
+    n: int,
+    seed: int = 0,
+    offset: int = 0,
+    known: set[str] | None = None,
+) -> Iterator[dict[str, Any]]:
     """Stream train-split Physics rows. Never reads the Hub test split."""
     from datasets import load_dataset
 
-    log(f"loading {PHYSICS_HUB} train/{PHYSICS_CATEGORY} (stream, n={n}, seed={seed})")
+    log(
+        f"loading {PHYSICS_HUB} train/{PHYSICS_CATEGORY} "
+        f"(stream, n={n}, seed={seed}, offset={offset})"
+    )
     ds = load_dataset(
         PHYSICS_HUB,
         name="default",
@@ -31,17 +72,27 @@ def iter_physics_hub(*, n: int, seed: int = 0) -> Iterator[dict[str, Any]]:
         revision=PHYSICS_REVISION,
         streaming=True,
     )
-    ds = ds.shuffle(seed=seed, buffer_size=min(5000, max(200, n * 10)))
+    ds = ds.shuffle(seed=seed, buffer_size=min(5000, max(200, (n + offset) * 10)))
     kept = 0
+    seen = 0
+    known = known or set()
     for row in ds:
         if row.get("category") != PHYSICS_CATEGORY:
             continue
-        question = (row.get("question") or "").strip()
+        question = strip_eq_markup((row.get("question") or "").strip())
         answer = (row.get("answer") or "").strip()
         if not question or not answer:
             continue
+        fp = user_fingerprint({"question": question})
+        if fp in known:
+            log(f"skip_known question fp={fp[:8]}…")
+            continue
+        seen += 1
+        if seen <= offset:
+            continue
+        rid = seed_id_from_question(question)
         raw = {
-            "id": f"phys-{kept:05d}",
+            "id": rid,
             "question": question,
             "gold": answer,
             "source": {
@@ -58,6 +109,41 @@ def iter_physics_hub(*, n: int, seed: int = 0) -> Iterator[dict[str, Any]]:
             return
 
 
+def _gate_template_sample(
+    roles: RoleClients,
+    *,
+    question: str,
+    gold: str,
+    use_judge: bool,
+) -> tuple[str, dict[str, dict[str, Any]], str, dict[str, Any], bool]:
+    """Blind solve → match gold → optional one hint → optional LLM judge."""
+    teachers: dict[str, dict[str, Any]] = {}
+    assistant, teachers, phash = run_template_chain(roles, question=question)
+    check = check_template_answer(assistant, gold)
+    hinted = False
+    if not check["ok"]:
+        log(f"blind mismatch ({check.get('detail')}); one hinted retry")
+        assistant, teachers, phash = run_template_chain(roles, question=question, gold=gold)
+        check = check_template_answer(assistant, gold)
+        hinted = True
+        if not check["ok"]:
+            check = {**check, "detail": "gold_mismatch", "hinted": True}
+            return assistant, teachers, phash, check, hinted
+        check = {**check, "hinted": True}
+    if use_judge and check.get("ok"):
+        judge = judge_reasoning_supports_final(roles, question=question, assistant=assistant)
+        check = {**check, "judge": {k: v for k, v in judge.items() if k != "teacher"}}
+        if judge.get("teacher"):
+            teachers["judge"] = judge["teacher"]
+        if not judge["ok"]:
+            check = {
+                **check,
+                "ok": False,
+                "detail": "judge_rejected",
+            }
+    return assistant, teachers, phash, check, hinted
+
+
 def generate_template(
     *,
     domain: str,
@@ -65,31 +151,54 @@ def generate_template(
     roles: RoleClients,
     writer: RunWriter,
     seeds: Iterable[dict[str, Any]] | None = None,
+    known_paths: Sequence[Path] | None = None,
 ) -> dict[str, Any]:
     """Write kept physics (or other template) rows. ``seeds`` injects rows for tests."""
-    stream = seeds if seeds is not None else iter_physics_hub(n=cfg.limits.n)
+    paths = list(known_paths or [])
+    if not paths:
+        paths = [writer.sidecar_path, writer.train_path, OUT_ROOT / domain / "sidecar.jsonl"]
+    known = load_known_question_fingerprints(paths)
+    if seeds is not None:
+        stream: Iterable[dict[str, Any]] = seeds
+    else:
+        stream = iter_physics_hub(
+            n=cfg.limits.n,
+            seed=cfg.limits.seed,
+            offset=cfg.limits.offset,
+            known=known,
+        )
     teacher_names: set[str] = set()
     reject_reasons: Counter[str] = Counter()
     seed_i = 0
+    sample_all = bool(cfg.limits.sample_all)
+    use_judge = bool(cfg.limits.judge)
     for raw in stream:
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="template")
-        rid = seed["id"]
-        question = seed["question"]
+        question = strip_eq_markup(str(seed["question"]))
         gold = seed["gold"]
+        seed["question"] = question
+        rid = seed.get("id") or seed_id_from_question(question)
+        seed["id"] = rid
+        fp = user_fingerprint({"question": question})
+        if fp in known:
+            log(f"skip_known {rid}")
+            continue
         source = seed.get("source") or {}
         meta = seed["meta"]
         seed_i += 1
         log(
             f"seed {seed_i}/{cfg.limits.n} {rid}: gold={gold!r} "
             f"topic={meta.get('topic')} difficulty={meta.get('difficulty')} "
-            f"q={question[:80]!r}… samples≤{cfg.limits.samples}"
+            f"q={question[:80]!r}… samples≤{cfg.limits.samples} sample_all={sample_all}"
         )
+        wrote_train = False
         for sample_i in range(max(1, cfg.limits.samples)):
             log(f"{rid} sample={sample_i}: calling teacher {roles.specs['reasoning'].name}")
-            assistant, teachers, phash = run_template_chain(roles, question=question, gold=gold)
+            assistant, teachers, phash, check, hinted = _gate_template_sample(
+                roles, question=question, gold=gold, use_judge=use_judge
+            )
             for t in teachers.values():
                 teacher_names.add(t["name"])
-            check = check_template_answer(assistant, gold)
             log_check(rid, sample_i, check, gold=gold)
             if not check["ok"]:
                 reject_reasons[str(check.get("detail") or "reject")] += 1
@@ -98,6 +207,7 @@ def generate_template(
                 "mode": "template",
                 "domain": domain,
                 "kept": bool(check["ok"]),
+                "hinted": hinted,
                 "sample": sample_i,
                 "check": check,
                 "teachers": teachers,
@@ -108,8 +218,7 @@ def generate_template(
                 "assistant": assistant,
                 **flatten_meta_for_sidecar(meta),
             }
-            if check["ok"]:
-                # Student train surface stays slim: id + messages only.
+            if check["ok"] and not wrote_train:
                 kept_row = {
                     "id": rid,
                     "messages": [
@@ -118,9 +227,16 @@ def generate_template(
                     ],
                 }
                 writer.write(train_row=kept_row, sidecar=side)
-                break
-            writer.write(train_row=None, sidecar=side)
-        else:
+                wrote_train = True
+                known.add(fp)
+                if not sample_all:
+                    break
+            else:
+                writer.write(train_row=None, sidecar=side)
+                if check["ok"] and sample_all:
+                    # Extra kept samples for RL exports only (train already has first keep).
+                    continue
+        if not wrote_train:
             log(f"{rid}: all {cfg.limits.samples} samples rejected")
     log(
         f"done domain={domain} kept={writer.kept} attempted={writer.attempted} "
@@ -135,7 +251,3 @@ def generate_template(
         "reject_reasons": dict(reject_reasons),
         "source_note": f"{PHYSICS_HUB} train/{PHYSICS_CATEGORY} (Apache-2.0)",
     }
-
-
-def seed_id_from_question(question: str) -> str:
-    return "phys-" + hashlib.sha256(question.encode()).hexdigest()[:10]

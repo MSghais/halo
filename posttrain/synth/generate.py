@@ -8,11 +8,20 @@ import sys
 from pathlib import Path
 
 from posttrain.synth.config import apply_cli_overrides, load_config
-from posttrain.synth.export import write_exports
+from posttrain.synth.export import write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
-from posttrain.synth.publish import publish_domain
+from posttrain.synth.log import log
+from posttrain.synth.publish import (
+    HUB_SIDECAR,
+    HUB_TRAIN,
+    default_hub_downloader,
+    default_repo_id,
+    publish_domain,
+    pull_hub_jsonl,
+    repo_exists,
+)
 from posttrain.synth.teachers import open_roles
-from posttrain.synth.template import generate_template
+from posttrain.synth.template import generate_template, snapshot_known_paths
 from posttrain.synth.writer import OUT_ROOT, RunWriter
 
 
@@ -27,6 +36,18 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--temperature", type=float, default=None)
     p.add_argument("--max-tokens", type=int, default=None)
     p.add_argument("--max-pages", type=int, default=None)
+    p.add_argument("--seed", type=int, default=None, help="Hub shuffle seed")
+    p.add_argument("--offset", type=int, default=None, help="skip first N matching Hub rows")
+    p.add_argument(
+        "--sample-all",
+        action="store_true",
+        help="always draw k samples (for DPO / offline GRPO); SFT keeps first kept only",
+    )
+    p.add_argument(
+        "--no-judge",
+        action="store_true",
+        help="skip LLM reasoning judge after Final: matches gold",
+    )
     p.add_argument("--no-publish", action="store_true")
     p.add_argument("--private", action="store_true", help="force private (default)")
     p.add_argument("--public", action="store_true", help="make the Hub dataset public")
@@ -72,12 +93,50 @@ def main(argv: list[str] | None = None) -> int:
         private=True if args.private else None,
         public=args.public,
         replace=args.replace,
+        seed=args.seed,
+        offset=args.offset,
+        sample_all=True if args.sample_all else None,
+        no_judge=args.no_judge,
     )
     roles = open_roles(cfg)
     domain = args.domain
+    out_dir = Path(args.out_root) / domain
+    known_paths = snapshot_known_paths(out_dir)
+    if args.mode == "template" and cfg.publish.enabled and cfg.publish.append:
+        # Pull Hub fingerprints so a fresh local dir still skips published seeds.
+        try:
+            import os
+
+            from huggingface_hub import HfApi  # noqa: PLC0415
+
+            token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+            api = HfApi(token=token)
+            repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
+            if repo_exists(api, repo_id):
+                download = default_hub_downloader(token)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                for hub_path, local_name in (
+                    (HUB_SIDECAR, ".hub_sidecar.jsonl"),
+                    (HUB_TRAIN, ".hub_train.jsonl"),
+                ):
+                    rows = pull_hub_jsonl(repo_id, hub_path, download=download)
+                    if not rows:
+                        continue
+                    dest = out_dir / local_name
+                    write_jsonl(dest, rows)
+                    known_paths.append(dest)
+                    log(f"skip_known: loaded {len(rows)} rows from hub {repo_id}/{hub_path}")
+        except Exception as exc:  # noqa: BLE001 — Hub probe is best-effort before generate
+            log(f"skip_known: hub probe skipped ({exc})")
     with RunWriter.open(domain, root=args.out_root) as writer:
         if args.mode == "template":
-            summary = generate_template(domain=domain, cfg=cfg, roles=roles, writer=writer)
+            summary = generate_template(
+                domain=domain,
+                cfg=cfg,
+                roles=roles,
+                writer=writer,
+                known_paths=known_paths or None,
+            )
         else:
             summary = generate_grounded(
                 domain=domain,
