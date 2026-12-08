@@ -41,6 +41,12 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(check_template_answer("…\nFinal: 42", "42")["ok"])
         self.assertFalse(check_template_answer("no final", "42")["ok"])
         self.assertFalse(check_template_answer("Final: 41", "42")["ok"])
+        self.assertFalse(check_template_answer("", "42")["ok"])
+
+    def test_latex_and_scientific_numbers_match(self):
+        self.assertTrue(answers_match(r"\(1.1\times 10^4\ \text{m}\)", "1.1e4 m"))
+        self.assertTrue(check_template_answer("work\nFinal: 3.70e9 m", "3.7036e9 m")["ok"])
+        self.assertFalse(answers_match(r"\(1.1\times 10^4\ \text{m}\)", "3.7036e9 m"))
 
 
 class ConfigTests(unittest.TestCase):
@@ -108,6 +114,8 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(summary["kept"], 1)
         self.assertEqual(train[0]["messages"][0]["content"], "What is two times twenty-one?")
         self.assertNotIn("42", train[0]["messages"][0]["content"])
+        # Gold is shown to the teacher prompt, not to the student user turn.
+        self.assertIn("42", reason.calls[0][-1]["content"])
         self.assertTrue(side[0]["kept"])
 
     def test_mismatch_is_sidecar_only(self):
@@ -159,6 +167,29 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(side[0]["teachers"]["answer"]["name"], "deepseek-v4-flash")
         self.assertIn("Worked steps only.", train[0]["messages"][1]["content"])
         self.assertIn("Final: 7", train[0]["messages"][1]["content"])
+        self.assertIn("Target answer", reasoning.calls[0][-1]["content"])
+
+    def test_missing_final_triggers_follow_up(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
+        # First reply has no Final:; follow-up uses the answer role (same client).
+        reason = FakeCompleter(["Long reasoning without an ending.", "Final: 9"], "one")
+        roles = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={"question": reason, "reasoning": reason, "answer": reason},
+            temperature=0.4,
+            max_tokens=128,
+        )
+        seeds = [{"id": "phys-00000", "question": "3*3?", "gold": "9", "source": {}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter.open("physics", root=Path(tmp))
+            with writer:
+                summary = generate_template(
+                    domain="physics", cfg=cfg, roles=roles, writer=writer, seeds=seeds
+                )
+            train = [json.loads(l) for l in writer.train_path.read_text().splitlines() if l]
+        self.assertEqual(summary["kept"], 1)
+        self.assertEqual(len(reason.calls), 2)
+        self.assertIn("Final: 9", train[0]["messages"][1]["content"])
 
 
 class GroundedTests(unittest.TestCase):
@@ -265,16 +296,42 @@ class PublishTests(unittest.TestCase):
             )
         self.assertEqual(got["status"], "skipped")
 
+    def test_skips_empty_train_to_protect_viewer(self):
+        cfg = load_config()
+        self.assertTrue(cfg.publish.private)
+        with tempfile.TemporaryDirectory() as tmp:
+            train = Path(tmp) / "train.jsonl"
+            side = Path(tmp) / "sidecar.jsonl"
+            train.write_text("", encoding="utf-8")
+            side.write_text("{}\n", encoding="utf-8")
+            got = publish_domain(
+                domain="physics",
+                mode="template",
+                train_path=train,
+                sidecar_path=side,
+                settings=cfg.publish,
+                teachers=["deepseek-v4-flash"],
+                source_note="WebInstruct",
+                n_kept=0,
+                token="hf_test",
+            )
+        self.assertEqual(got["status"], "skipped")
+        self.assertIn("empty", got["reason"])
+
     def test_fake_hub_uploads_card_and_train(self):
         class FakeHub:
             def __init__(self):
                 self.files: list[tuple[str, str]] = []
+                self.visibility: tuple | None = None
 
             def whoami(self):
                 return {"name": "tester"}
 
             def create_repo(self, repo_id, *, repo_type, private, exist_ok):
                 self.repo = (repo_id, repo_type, private)
+
+            def update_repo_settings(self, repo_id, *, private, repo_type):
+                self.visibility = (repo_id, private, repo_type)
 
             def upload_file(self, *, path_or_fileobj, path_in_repo, repo_id, repo_type, commit_message):
                 self.files.append((path_in_repo, Path(path_or_fileobj).read_text(encoding="utf-8")))
@@ -284,7 +341,11 @@ class PublishTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             train = Path(tmp) / "train.jsonl"
             side = Path(tmp) / "sidecar.jsonl"
-            train.write_text('{"messages":[]}\n', encoding="utf-8")
+            train.write_text(
+                '{"id":"phys-00000","messages":[{"role":"user","content":"q"},'
+                '{"role":"assistant","content":"Final: 1"}]}\n',
+                encoding="utf-8",
+            )
             side.write_text("{}\n", encoding="utf-8")
             got = publish_domain(
                 domain="physics",
@@ -292,21 +353,26 @@ class PublishTests(unittest.TestCase):
                 train_path=train,
                 sidecar_path=side,
                 settings=cfg.publish,
-                teachers=["deepseek-v3"],
+                teachers=["deepseek-v4-flash"],
                 source_note="WebInstruct",
                 n_kept=3,
                 token="hf_test",
                 api=hub,
             )
         self.assertEqual(got["repo_id"], "tester/halo-synth-physics")
+        self.assertEqual(hub.repo[2], True)  # private by default
+        self.assertEqual(hub.visibility, ("tester/halo-synth-physics", True, "dataset"))
         paths = {p for p, _ in hub.files}
         self.assertIn("README.md", paths)
         self.assertIn("data/train.jsonl", paths)
         self.assertIn("sidecar.jsonl", paths)
         card = next(body for p, body in hub.files if p == "README.md")
         self.assertIn("White Circle Halo Competition", card)
+        self.assertIn("configs:", card)
+        self.assertIn("path: data/train.jsonl", card)
+        self.assertIn("num_examples: 3", card)
         self.assertIn("halo-competition", dataset_card(
-            domain="physics", mode="template", teachers=["deepseek-v3"], source_note="x", n_kept=1
+            domain="physics", mode="template", teachers=["deepseek-v4-flash"], source_note="x", n_kept=1
         ))
 
 

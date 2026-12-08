@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from posttrain.providers import ChatClient, load_providers, resolve_endpoint, resolve_model
+from posttrain.providers.client import message_text
 from posttrain.tests.test_aa_judge import FakeJudge
 
 
@@ -100,6 +101,13 @@ class ChatClientTests(unittest.TestCase):
         self.assertNotIn("temperature", fake.requests[0])
         self.assertNotIn("max_tokens", fake.requests[0])
         self.assertEqual((fake.requests[1]["temperature"], fake.requests[1]["max_tokens"]), (0.7, 128))
+
+    def test_message_text_falls_back_to_reasoning_content(self):
+        self.assertEqual(message_text({"content": "hi"}), "hi")
+        self.assertEqual(message_text({"content": "", "reasoning_content": "think"}), "think")
+        self.assertEqual(message_text({"content": None, "reasoning": "r"}), "r")
+        self.assertEqual(message_text({"content": "visible", "reasoning_content": "hidden"}), "visible")
+        self.assertEqual(message_text({}), "")
 
 
 if __name__ == "__main__":

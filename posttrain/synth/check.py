@@ -2,33 +2,78 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
-FINAL_RE = re.compile(r"(?im)^Final:\s*(.+?)\s*$")
+# Prefer a whole-line Final:, else the last Final: occurrence (truncated replies).
+FINAL_LINE_RE = re.compile(r"(?im)^Final:\s*(.+?)\s*$")
+FINAL_ANY_RE = re.compile(r"(?im)\bFinal:\s*([^\n]+)")
+NUMBER_RE = re.compile(
+    r"(?P<coef>[-+]?\d+(?:\.\d+)?)\s*(?:[eE](?P<exp>[-+]?\d+)|(?:\\\\times|×|x)\s*10\^?\{?(?P<pow>[-+]?\d+)\}?)?",
+)
+LATEX_WRAP_RE = re.compile(r"\$\$?|\\\(|\\\)|\\\[|\\\]")
+LATEX_TEXT_RE = re.compile(r"\\text\{([^}]*)\}")
+LATEX_CMD_RE = re.compile(r"\\[a-zA-Z]+")
+REL_TOL = 0.02
+ABS_TOL = 1e-6
 
 
 def normalize_answer(text: str) -> str:
-    """Strip, casefold, collapse whitespace, drop a trailing period."""
-    t = (text or "").strip().casefold()
-    t = re.sub(r"\s+", " ", t)
+    """Strip LaTeX/wrappers, casefold, collapse whitespace, drop a trailing period."""
+    t = (text or "").strip()
+    t = LATEX_TEXT_RE.sub(r"\1", t)
+    t = t.replace(r"\times", "x").replace("×", "x")
+    t = LATEX_WRAP_RE.sub("", t)
+    t = LATEX_CMD_RE.sub(" ", t)
+    t = t.replace("{", " ").replace("}", " ").replace("\\", " ")
+    t = t.casefold()
+    t = re.sub(r"\s+", " ", t).strip()
     return t.rstrip(".")
 
 
 def extract_final(text: str) -> str | None:
-    """The value on the last ``Final:`` line, else None."""
-    matches = list(FINAL_RE.finditer(text or ""))
+    """The value on the last ``Final:`` line, else the last ``Final:`` anywhere."""
+    matches = list(FINAL_LINE_RE.finditer(text or ""))
+    if matches:
+        return matches[-1].group(1).strip()
+    matches = list(FINAL_ANY_RE.finditer(text or ""))
     if not matches:
         return None
     return matches[-1].group(1).strip()
 
 
+def parse_leading_number(text: str) -> float | None:
+    """First number in ``text`` after light LaTeX cleanup, including ``a x 10^b`` forms."""
+    cleaned = normalize_answer(text)
+    match = NUMBER_RE.search(cleaned.replace(" ", ""))
+    if not match:
+        match = NUMBER_RE.search(cleaned)
+    if not match:
+        return None
+    coef = float(match.group("coef"))
+    if match.group("exp") is not None:
+        return coef * (10 ** int(match.group("exp")))
+    if match.group("pow") is not None:
+        return coef * (10 ** int(match.group("pow")))
+    return coef
+
+
 def answers_match(predicted: str, gold: str) -> bool:
-    return normalize_answer(predicted) == normalize_answer(gold)
+    """Exact normalized string match, or leading numbers within relative tolerance."""
+    if normalize_answer(predicted) == normalize_answer(gold):
+        return True
+    pred_n = parse_leading_number(predicted)
+    gold_n = parse_leading_number(gold)
+    if pred_n is None or gold_n is None:
+        return False
+    return math.isclose(pred_n, gold_n, rel_tol=REL_TOL, abs_tol=ABS_TOL)
 
 
 def check_template_answer(assistant: str, gold: str) -> dict[str, Any]:
-    """Pass when the assistant's ``Final:`` line matches ``gold``."""
+    """Pass when the assistant's ``Final:`` line matches ``gold`` (string or numeric)."""
+    if not (assistant or "").strip():
+        return {"method": "final_answer", "ok": False, "detail": "empty assistant text"}
     final = extract_final(assistant)
     if final is None:
         return {"method": "final_answer", "ok": False, "detail": "no Final: line"}
@@ -38,6 +83,8 @@ def check_template_answer(assistant: str, gold: str) -> dict[str, Any]:
         "ok": ok,
         "detail": f"final={final!r} gold={gold!r}",
         "final": final,
+        "pred_number": parse_leading_number(final),
+        "gold_number": parse_leading_number(gold),
     }
 
 

@@ -23,7 +23,7 @@ class ModelSpec:
 @dataclass(frozen=True)
 class PublishSettings:
     enabled: bool = True
-    private: bool = False
+    private: bool = True
     repo: str = ""
     sidecar: bool = True
 
@@ -85,7 +85,7 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
         ),
         publish=PublishSettings(
             enabled=bool(pub.get("enabled", True)),
-            private=bool(pub.get("private", False)),
+            private=bool(pub.get("private", True)),
             repo=str(pub.get("repo") or ""),
             sidecar=bool(pub.get("sidecar", True)),
         ),
@@ -116,7 +116,8 @@ def apply_cli_overrides(
     max_tokens: int | None = None,
     max_pages: int | None = None,
     no_publish: bool = False,
-    private: bool = False,
+    private: bool | None = None,
+    public: bool = False,
 ) -> SynthConfig:
     """A copy of ``cfg`` with CLI flags applied. Unknown model names raise ValueError."""
     roles = dict(cfg.roles)
@@ -146,7 +147,9 @@ def apply_cli_overrides(
     pub = cfg.publish
     if no_publish:
         pub = replace(pub, enabled=False)
-    if private:
+    if public:
+        pub = replace(pub, private=False)
+    elif private is True:
         pub = replace(pub, private=True)
     return replace(cfg, roles=roles, limits=lim, publish=pub)
 

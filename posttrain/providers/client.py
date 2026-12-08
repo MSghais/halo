@@ -69,8 +69,18 @@ class ChatClient:
                     self._usage["calls"] += 1
                     self._usage["prompt_tokens"] += usage.get("prompt_tokens", 0)
                     self._usage["completion_tokens"] += usage.get("completion_tokens", 0)
-                return reply["choices"][0]["message"]["content"] or ""
+                return message_text(reply["choices"][0].get("message") or {})
             with self._lock:
                 self._usage["retries"] += 1
             time.sleep(min(60, 2**attempt))
         raise RuntimeError(f"{self.endpoint.provider} unreachable after {self.retries} attempts")
+
+
+def message_text(message: dict[str, Any]) -> str:
+    """Visible assistant text. Reasoning models often leave ``content`` empty and put the
+    answer in ``reasoning_content`` / ``reasoning``; prefer ``content`` when both are set."""
+    for key in ("content", "reasoning_content", "reasoning"):
+        value = message.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""

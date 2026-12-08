@@ -27,7 +27,8 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--max-tokens", type=int, default=None)
     p.add_argument("--max-pages", type=int, default=None)
     p.add_argument("--no-publish", action="store_true")
-    p.add_argument("--private", action="store_true")
+    p.add_argument("--private", action="store_true", help="force private (default)")
+    p.add_argument("--public", action="store_true", help="make the Hub dataset public")
     p.add_argument("--out-root", type=Path, default=OUT_ROOT)
 
 
@@ -62,7 +63,8 @@ def main(argv: list[str] | None = None) -> int:
         max_tokens=args.max_tokens,
         max_pages=args.max_pages,
         no_publish=args.no_publish,
-        private=args.private,
+        private=True if args.private else None,
+        public=args.public,
     )
     roles = open_roles(cfg)
     domain = args.domain

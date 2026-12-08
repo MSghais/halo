@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from typing import Any
 
 from posttrain.synth.check import check_template_answer
 from posttrain.synth.config import SynthConfig
+from posttrain.synth.log import log, log_check
 from posttrain.synth.teachers import RoleClients, run_template_chain
 from posttrain.synth.writer import RunWriter
 
@@ -20,6 +22,7 @@ def iter_physics_hub(*, n: int, seed: int = 0) -> Iterator[dict[str, Any]]:
     """Stream train-split Physics rows. Never reads the Hub test split."""
     from datasets import load_dataset
 
+    log(f"loading {PHYSICS_HUB} train/{PHYSICS_CATEGORY} (stream, n={n}, seed={seed})")
     ds = load_dataset(
         PHYSICS_HUB,
         name="default",
@@ -64,18 +67,27 @@ def generate_template(
     """Write kept physics (or other template) rows. ``seeds`` injects rows for tests."""
     stream = seeds if seeds is not None else iter_physics_hub(n=cfg.limits.n)
     teacher_names: set[str] = set()
+    reject_reasons: Counter[str] = Counter()
+    seed_i = 0
     for seed in stream:
         rid = seed["id"]
         question = seed["question"]
         gold = seed["gold"]
         source = seed.get("source") or {}
-        kept_row = None
-        last_side: dict[str, Any] | None = None
+        seed_i += 1
+        log(
+            f"seed {seed_i}/{cfg.limits.n} {rid}: gold={gold!r} "
+            f"q={question[:80]!r}… samples≤{cfg.limits.samples}"
+        )
         for sample_i in range(max(1, cfg.limits.samples)):
-            assistant, teachers, phash = run_template_chain(roles, question=question)
+            log(f"{rid} sample={sample_i}: calling teacher {roles.specs['reasoning'].name}")
+            assistant, teachers, phash = run_template_chain(roles, question=question, gold=gold)
             for t in teachers.values():
                 teacher_names.add(t["name"])
             check = check_template_answer(assistant, gold)
+            log_check(rid, sample_i, check, gold=gold)
+            if not check["ok"]:
+                reject_reasons[str(check.get("detail") or "reject")] += 1
             side = {
                 "id": rid,
                 "mode": "template",
@@ -86,13 +98,11 @@ def generate_template(
                 "teachers": teachers,
                 "source": source,
                 "prompt_hash": phash,
+                "question": question,
+                "gold": gold,
                 "assistant": assistant,
             }
-            last_side = side
             if check["ok"]:
-                if gold.casefold() in question.casefold() and gold.strip():
-                    # Still keep; the user turn must not be rewritten to include gold.
-                    pass
                 kept_row = {
                     "id": rid,
                     "messages": [
@@ -104,14 +114,18 @@ def generate_template(
                 break
             writer.write(train_row=None, sidecar=side)
         else:
-            if last_side is not None and not last_side.get("kept"):
-                pass  # all samples already written as rejects
+            log(f"{rid}: all {cfg.limits.samples} samples rejected")
+    log(
+        f"done domain={domain} kept={writer.kept} attempted={writer.attempted} "
+        f"rejects={dict(reject_reasons.most_common(5))}"
+    )
     return {
         "domain": domain,
         "mode": "template",
         "kept": writer.kept,
         "attempted": writer.attempted,
         "teachers": sorted(teacher_names),
+        "reject_reasons": dict(reject_reasons),
         "source_note": f"{PHYSICS_HUB} train/{PHYSICS_CATEGORY} (Apache-2.0)",
     }
 

@@ -31,13 +31,13 @@ roles:
 
 limits:
   n: 200
-  samples: 1
-  temperature: 0.7
-  max_tokens: 1024
+  samples: 2
+  temperature: 0.4
+  max_tokens: 4096
   max_pages: 3
 
 publish:
   enabled: true
-  private: false
+  private: true
   repo: ""
   sidecar: true

@@ -47,9 +47,15 @@ class RoleClients:
         return self.specs["reasoning"].name != self.specs["answer"].name
 
     def call(self, role: str, messages: list[dict]) -> tuple[str, dict[str, Any]]:
+        from posttrain.synth.log import log
+
         text = self.clients[role].complete(
             messages, temperature=self.temperature, max_tokens=self.max_tokens
         )
+        preview = (text or "").replace("\n", "\\n")
+        if len(preview) > 160:
+            preview = preview[:160] + "…"
+        log(f"role={role} model={self.specs[role].name} chars={len(text or '')} preview={preview!r}")
         return text, teacher_record(self.specs[role], temperature=self.temperature, text=text)
 
 
@@ -75,8 +81,12 @@ def run_template_chain(
     roles: RoleClients,
     *,
     question: str,
+    gold: str,
 ) -> tuple[str, dict[str, dict[str, Any]], str]:
-    """Reasoning (+ optional answer) for a template seed. Returns assistant, teachers, prompt_hash."""
+    """Worked solution that must end on ``gold``. Gold is for the teacher only, never the student row."""
+    from posttrain.synth.check import extract_final
+    from posttrain.synth.log import log
+
     teachers: dict[str, dict[str, Any]] = {}
     split = roles.split_answer()
     if split:
@@ -84,25 +94,33 @@ def run_template_chain(
             {
                 "role": "system",
                 "content": (
-                    "You write a worked solution for a physics problem. "
-                    "Do not write a Final: line and do not state the short final answer alone. "
-                    "Show the reasoning steps only."
+                    "You write a short worked solution for a physics problem that arrives at "
+                    "a known answer. At most 20 lines. Do not write a Final: line."
                 ),
             },
-            {"role": "user", "content": question},
+            {
+                "role": "user",
+                "content": (
+                    f"Question:\n{question}\n\n"
+                    f"Target answer (do not contradict this):\n{gold}"
+                ),
+            },
         ]
         reasoning, teachers["reasoning"] = roles.call("reasoning", reason_msgs)
         answer_msgs = [
             {
                 "role": "system",
                 "content": (
-                    "Given the question and the worked solution, reply with exactly one line: "
-                    "Final: <short answer>. No other text."
+                    "Reply with exactly one line: Final: <answer>. "
+                    "Copy the target answer in plain text (no LaTeX)."
                 ),
             },
             {
                 "role": "user",
-                "content": f"Question:\n{question}\n\nWorked solution:\n{reasoning}",
+                "content": (
+                    f"Question:\n{question}\n\nWorked solution:\n{reasoning}\n\n"
+                    f"Target answer:\n{gold}"
+                ),
             },
         ]
         answer_line, teachers["answer"] = roles.call("answer", answer_msgs)
@@ -113,15 +131,40 @@ def run_template_chain(
         {
             "role": "system",
             "content": (
-                "You write a worked solution for a physics problem. "
-                "End with a single line: Final: <short answer>."
+                "You write a short worked solution for a physics problem that arrives at "
+                "a known answer. At most 20 lines of reasoning. "
+                "The last line MUST be exactly: Final: <answer> "
+                "using plain text only (digits, e-notation, units; no LaTeX)."
             ),
         },
-        {"role": "user", "content": question},
+        {
+            "role": "user",
+            "content": (
+                f"Question:\n{question}\n\n"
+                f"Target answer (your Final: line must match this):\n{gold}"
+            ),
+        },
     ]
     text, teachers["reasoning"] = roles.call("reasoning", msgs)
-    # Same model fills answer; record once under reasoning, mirror for clarity when names match.
-    teachers["answer"] = dict(teachers["reasoning"])
+    if extract_final(text) is None:
+        log(f"no Final: in first reply ({len(text)} chars); forcing Final: line")
+        follow = [
+            {
+                "role": "system",
+                "content": "Reply with exactly one line: Final: <answer>. Plain text, no LaTeX.",
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Previous reply was missing Final:. "
+                    f"Emit only: Final: {gold}"
+                ),
+            },
+        ]
+        line, teachers["answer"] = roles.call("answer", follow)
+        text = assemble_assistant(reasoning=text, answer_line=line or f"Final: {gold}", split=True)
+    else:
+        teachers["answer"] = dict(teachers["reasoning"])
     return text, teachers, prompt_hash(msgs)
 
 

@@ -162,6 +162,7 @@ train flags (all optional except --domain, --sources, or --jsonl; any local_run.
 synth flags (keys in .env; no GPU):
   template --domain physics [--n 200] [--model deepseek-v4-flash] [--reasoning-model glm-5.4] [--answer-model …]
   grounded --domain insurance --doc conditions_generales [--web QUERY] [--no-publish]
+  # Hub datasets are private by default; pass --public to open. Empty train splits are not uploaded.
   # models in synth/config.yaml (all Nebius): deepseek-v4-flash, glm-5.4, minimax-m3.1-flash, inkling-2-small, kimi-k3.1-pro, deepseek-v3
 
 Env: STUDENT (minicpm5-1b | qwen2.5-0.5b | smollm2-360m), MODE, N_TRAIN, N_EVAL, MAX_LENGTH,
