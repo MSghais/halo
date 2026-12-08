@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
+from dataclasses import replace as replace_fields
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ class PublishSettings:
     private: bool = True
     repo: str = ""
     sidecar: bool = True
+    append: bool = True  # pull existing Hub rows, dedupe-append, then republish
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,7 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
             private=bool(pub.get("private", True)),
             repo=str(pub.get("repo") or ""),
             sidecar=bool(pub.get("sidecar", True)),
+            append=bool(pub.get("append", True)),
         ),
     )
 
@@ -118,6 +121,7 @@ def apply_cli_overrides(
     no_publish: bool = False,
     private: bool | None = None,
     public: bool = False,
+    replace: bool = False,
 ) -> SynthConfig:
     """A copy of ``cfg`` with CLI flags applied. Unknown model names raise ValueError."""
     roles = dict(cfg.roles)
@@ -135,23 +139,25 @@ def apply_cli_overrides(
         roles["answer"] = answer_model
     lim = cfg.limits
     if n is not None:
-        lim = replace(lim, n=n)
+        lim = replace_fields(lim, n=n)
     if samples is not None:
-        lim = replace(lim, samples=samples)
+        lim = replace_fields(lim, samples=samples)
     if temperature is not None:
-        lim = replace(lim, temperature=temperature)
+        lim = replace_fields(lim, temperature=temperature)
     if max_tokens is not None:
-        lim = replace(lim, max_tokens=max_tokens)
+        lim = replace_fields(lim, max_tokens=max_tokens)
     if max_pages is not None:
-        lim = replace(lim, max_pages=max_pages)
+        lim = replace_fields(lim, max_pages=max_pages)
     pub = cfg.publish
     if no_publish:
-        pub = replace(pub, enabled=False)
+        pub = replace_fields(pub, enabled=False)
     if public:
-        pub = replace(pub, private=False)
+        pub = replace_fields(pub, private=False)
     elif private is True:
-        pub = replace(pub, private=True)
-    return replace(cfg, roles=roles, limits=lim, publish=pub)
+        pub = replace_fields(pub, private=True)
+    if replace:
+        pub = replace_fields(pub, append=False)
+    return replace_fields(cfg, roles=roles, limits=lim, publish=pub)
 
 
 def teacher_record(spec: ModelSpec, *, temperature: float, text: str) -> dict[str, Any]:

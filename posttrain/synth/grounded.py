@@ -19,6 +19,7 @@ from posttrain.datasets.fr_regulated.build_examples import (
 )
 from posttrain.datasets.fr_regulated.verify import check_row
 from posttrain.synth.config import SynthConfig
+from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
 from posttrain.synth.teachers import RoleClients, run_grounded_chain
 from posttrain.synth.writer import RunWriter
 from posttrain.websearch import open_client
@@ -92,22 +93,28 @@ def section_seeds(
             seq=seq,
         )
         seeds.append(
-            {
-                "id": f"{domain[:3]}-sy-{seq:04d}",
-                "domain": domain,
-                "doc_id": doc["doc_id"],
-                "label_type": label,
-                "persona": persona,
-                "citation_id": cid,
-                "support_span": section["span"] if label == "answer" else "",
-                "excerpt": excerpt,
-                "question": question,
-                "source": {
+            stamp_seed_meta(
+                {
+                    "id": f"{domain[:3]}-sy-{seq:04d}",
+                    "domain": domain,
                     "doc_id": doc["doc_id"],
-                    "path": doc.get("path"),
-                    "license": "Apache-2.0",
+                    "label_type": label,
+                    "persona": persona,
+                    "citation_id": cid,
+                    "support_span": section["span"] if label == "answer" else "",
+                    "excerpt": excerpt,
+                    "question": question,
+                    "topic": topic,
+                    "section_title": section.get("title") or topic,
+                    "source": {
+                        "doc_id": doc["doc_id"],
+                        "path": doc.get("path"),
+                        "license": "Apache-2.0",
+                    },
                 },
-            }
+                domain=domain,
+                mode="grounded",
+            )
         )
         seq += 1
         if seq > n * 4 and len(seeds) >= n:
@@ -141,23 +148,27 @@ def fetch_web_seeds(
         sections = parse_sections(excerpt)
         span = sections[0]["span"] if sections else body.split("\n\n")[0][:400]
         seeds.append(
-            {
-                "id": f"{domain[:3]}-web-{i:04d}",
-                "domain": domain,
-                "doc_id": f"web_{i}",
-                "label_type": "answer",
-                "persona": (PERSONAS.get(domain) or ["agent"])[0],
-                "citation_id": cid,
-                "support_span": span,
-                "excerpt": excerpt,
-                "question": None,
-                "source": {
-                    "url": page.url,
-                    "license": page.license,
-                    "sha256": page.sha256,
-                    "fetched_at": page.fetched_at,
+            stamp_seed_meta(
+                {
+                    "id": f"{domain[:3]}-web-{i:04d}",
+                    "domain": domain,
+                    "doc_id": f"web_{i}",
+                    "label_type": "answer",
+                    "persona": (PERSONAS.get(domain) or ["agent"])[0],
+                    "citation_id": cid,
+                    "support_span": span,
+                    "excerpt": excerpt,
+                    "question": None,
+                    "source": {
+                        "url": page.url,
+                        "license": page.license,
+                        "sha256": page.sha256,
+                        "fetched_at": page.fetched_at,
+                    },
                 },
-            }
+                domain=domain,
+                mode="grounded",
+            )
         )
         _ = policy  # policy already applied by SearchClient.extract
     return seeds
@@ -216,7 +227,8 @@ def generate_grounded(
 
     teacher_names: set[str] = set()
     source_bits: set[str] = set()
-    for seed in seed_list:
+    for raw in seed_list:
+        seed = stamp_seed_meta(dict(raw), domain=domain, mode="grounded")
         if seed.get("doc_id") and str(seed["doc_id"]).startswith("franchise"):
             raise ValueError(f"holdout doc_id refused: {seed['doc_id']}")
         rid = seed["id"]
@@ -227,6 +239,7 @@ def generate_grounded(
         span = seed.get("support_span") or ""
         q_seed = seed.get("question")
         source = seed.get("source") or {}
+        meta = seed["meta"]
         if source.get("url"):
             source_bits.add(source["url"])
         elif source.get("doc_id"):
@@ -277,7 +290,14 @@ def generate_grounded(
                 "teachers": teachers,
                 "source": source,
                 "prompt_hash": phash,
+                "question": question,
                 "assistant": assistant,
+                "label_type": label,
+                "persona": persona,
+                "excerpt": excerpt,
+                "support_span": span if label == "answer" else "",
+                "citation_id": cid,
+                **flatten_meta_for_sidecar(meta),
             }
             if ok:
                 writer.write(train_row=row, sidecar=side)

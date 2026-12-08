@@ -1,0 +1,63 @@
+# Domain taxonomy for synth seeds. Caps are soft targets for balancing, not hard stops.
+version: 1
+
+difficulties:
+  - easy
+  - medium
+  - hard
+
+answer_types:
+  - numeric
+  - short_text
+  - span
+  - mcq
+  - free
+
+task_types:
+  - worked_solution
+  - open_book_qa
+  - refuse
+  - abstain
+  - tool_trace
+
+domains:
+  physics:
+    language: en
+    mode: template
+    default_topic: physics
+    default_task_type: worked_solution
+    default_answer_type: numeric
+    topics:
+      - mechanics
+      - electromagnetism
+      - thermodynamics
+      - optics
+      - quantum
+      - relativity
+      - astrophysics
+      - general
+    caps:
+      per_topic: 50
+      per_difficulty: 80
+
+  insurance:
+    language: fr
+    mode: grounded
+    default_topic: insurance
+    default_task_type: open_book_qa
+    default_answer_type: span
+    topics:
+      - objet
+      - garanties
+      - exclusions
+      - sinistre
+      - franchise
+      - general
+    label_task_types:
+      answer: open_book_qa
+      refuse_decision: refuse
+      refuse_pii: refuse
+      abstain: abstain
+    caps:
+      per_topic: 40
+      per_difficulty: 60

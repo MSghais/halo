@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from posttrain.synth.config import apply_cli_overrides, load_config
+from posttrain.synth.export import write_exports
 from posttrain.synth.grounded import generate_grounded
 from posttrain.synth.publish import publish_domain
 from posttrain.synth.teachers import open_roles
@@ -29,6 +30,11 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-publish", action="store_true")
     p.add_argument("--private", action="store_true", help="force private (default)")
     p.add_argument("--public", action="store_true", help="make the Hub dataset public")
+    p.add_argument(
+        "--replace",
+        action="store_true",
+        help="overwrite Hub dataset instead of pull+append (default append=true)",
+    )
     p.add_argument("--out-root", type=Path, default=OUT_ROOT)
 
 
@@ -65,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         no_publish=args.no_publish,
         private=True if args.private else None,
         public=args.public,
+        replace=args.replace,
     )
     roles = open_roles(cfg)
     domain = args.domain
@@ -82,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
             )
     summary["train_path"] = str(writer.train_path)
     summary["sidecar_path"] = str(writer.sidecar_path)
+    export_summary = write_exports(writer.out_dir, sidecar_path=writer.sidecar_path)
+    summary["exports"] = export_summary.get("exports") or {}
     try:
         pub = publish_domain(
             domain=domain,

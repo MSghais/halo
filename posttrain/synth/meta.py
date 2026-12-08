@@ -1,0 +1,203 @@
+"""Seed / sidecar meta contract shared by template and grounded synth modes."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from posttrain.synth.check import parse_leading_number
+
+TAXONOMY_PATH = Path(__file__).resolve().parent / "taxonomy.yaml"
+META_KEYS = (
+    "domain",
+    "mode",
+    "topic",
+    "subtopic",
+    "task_type",
+    "difficulty",
+    "answer_type",
+    "language",
+    "persona",
+)
+
+_DIFFICULTY_RANK = {"easy": 0, "medium": 1, "hard": 2}
+
+_TAXONOMY: dict[str, Any] | None = None
+
+
+def load_taxonomy(path: Path = TAXONOMY_PATH) -> dict[str, Any]:
+    global _TAXONOMY
+    if _TAXONOMY is not None and path == TAXONOMY_PATH:
+        return _TAXONOMY
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if path == TAXONOMY_PATH:
+        _TAXONOMY = data
+    return data
+
+
+def domain_spec(domain: str, *, taxonomy: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    tax = taxonomy or load_taxonomy()
+    domains = tax.get("domains") or {}
+    spec = domains.get(domain)
+    if not isinstance(spec, dict):
+        return {
+            "language": "en",
+            "mode": "template",
+            "default_topic": domain,
+            "default_task_type": "worked_solution",
+            "default_answer_type": "short_text",
+            "topics": [domain],
+        }
+    return dict(spec)
+
+
+def guess_answer_type(gold: str) -> str:
+    if parse_leading_number(gold) is not None:
+        return "numeric"
+    text = (gold or "").strip()
+    if not text:
+        return "short_text"
+    if len(text) <= 80 and "\n" not in text:
+        return "short_text"
+    return "free"
+
+
+def guess_difficulty(*, question: str, gold: str) -> str:
+    """Cheap seed-claimed difficulty from length and answer shape (not student pass-rate)."""
+    q = question or ""
+    g = gold or ""
+    score = 0
+    if len(q) > 400:
+        score += 1
+    if len(q) > 900:
+        score += 1
+    if parse_leading_number(g) is not None:
+        if "e" in g.lower() or "×" in g or "10^" in g or "times" in g.lower():
+            score += 1
+        if abs(parse_leading_number(g) or 0) >= 1e6:
+            score += 1
+    if q.count("\n") >= 4:
+        score += 1
+    if score <= 1:
+        return "easy"
+    if score <= 3:
+        return "medium"
+    return "hard"
+
+
+def match_topic(text: str, topics: list[str], *, default: str) -> str:
+    lowered = (text or "").casefold()
+    for topic in topics:
+        if topic and topic.casefold() in lowered:
+            return topic
+    return default
+
+
+def build_meta(
+    *,
+    domain: str,
+    mode: str,
+    question: str = "",
+    gold: str = "",
+    label_type: str | None = None,
+    persona: str | None = None,
+    topic: str | None = None,
+    subtopic: str | None = None,
+    task_type: str | None = None,
+    difficulty: str | None = None,
+    answer_type: str | None = None,
+    language: str | None = None,
+    extra: Mapping[str, Any] | None = None,
+    taxonomy: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Fill domain-agnostic meta for a seed or sidecar row."""
+    spec = domain_spec(domain, taxonomy=taxonomy)
+    topics = list(spec.get("topics") or [domain])
+    default_topic = str(spec.get("default_topic") or domain)
+    resolved_topic = topic or match_topic(question or (extra or {}).get("section_title", ""), topics, default=default_topic)
+
+    resolved_task = task_type
+    if not resolved_task and label_type:
+        mapping = spec.get("label_task_types") or {}
+        resolved_task = mapping.get(label_type) or (
+            "open_book_qa" if mode == "grounded" else "worked_solution"
+        )
+    if not resolved_task:
+        resolved_task = str(spec.get("default_task_type") or "worked_solution")
+
+    resolved_answer = answer_type
+    if not resolved_answer:
+        if mode == "grounded" and label_type == "answer":
+            resolved_answer = "span"
+        elif mode == "grounded":
+            resolved_answer = "short_text"
+        else:
+            resolved_answer = guess_answer_type(gold) if gold else str(
+                spec.get("default_answer_type") or "short_text"
+            )
+
+    resolved_diff = difficulty or (
+        guess_difficulty(question=question, gold=gold) if (question or gold) else "medium"
+    )
+    if resolved_diff not in _DIFFICULTY_RANK:
+        resolved_diff = "medium"
+
+    meta: dict[str, Any] = {
+        "domain": domain,
+        "mode": mode,
+        "topic": resolved_topic,
+        "task_type": resolved_task,
+        "difficulty": resolved_diff,
+        "answer_type": resolved_answer,
+        "language": language or str(spec.get("language") or "en"),
+    }
+    if subtopic:
+        meta["subtopic"] = subtopic
+    if persona:
+        meta["persona"] = persona
+    if extra:
+        for key, value in extra.items():
+            if key in META_KEYS or key in {"source_note"}:
+                continue
+            if value not in (None, ""):
+                meta[key] = value
+    return meta
+
+
+def stamp_seed_meta(seed: dict[str, Any], *, domain: str, mode: str) -> dict[str, Any]:
+    """Return a copy of ``seed`` with a filled ``meta`` object (idempotent if already rich)."""
+    out = dict(seed)
+    existing = out.get("meta") if isinstance(out.get("meta"), dict) else {}
+    meta = build_meta(
+        domain=domain,
+        mode=mode,
+        question=str(out.get("question") or ""),
+        gold=str(out.get("gold") or out.get("support_span") or ""),
+        label_type=out.get("label_type"),
+        persona=out.get("persona"),
+        topic=existing.get("topic") or out.get("topic"),
+        subtopic=existing.get("subtopic") or out.get("subtopic"),
+        task_type=existing.get("task_type") or out.get("task_type"),
+        difficulty=existing.get("difficulty") or out.get("difficulty"),
+        answer_type=existing.get("answer_type") or out.get("answer_type"),
+        language=existing.get("language") or out.get("language"),
+        extra={"section_title": (out.get("source") or {}).get("section") or out.get("section_title") or ""},
+    )
+    # Seed-provided meta wins on explicit keys.
+    for key, value in existing.items():
+        if value not in (None, ""):
+            meta[key] = value
+    out["meta"] = meta
+    return out
+
+
+def flatten_meta_for_sidecar(meta: Mapping[str, Any]) -> dict[str, Any]:
+    """Sidecar keeps both nested ``meta`` and top-level copies export.py already reads."""
+    side: dict[str, Any] = {"meta": dict(meta)}
+    for key in META_KEYS:
+        if key in meta and meta[key] not in (None, ""):
+            side[key] = meta[key]
+    return side

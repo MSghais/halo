@@ -143,7 +143,7 @@ Commands:
   train [flags]            full control: domain/sources/jsonl, student, steps, epochs, lr, ... (see below)
   domain <name> [args]     train + before/after on a catalog domain (general, math, ...)
   sources <ids> [args]     train on specific catalog entries, e.g. math_gsm8k_train
-  synth <mode> [flags]     synthetic data (no GPU): template|grounded → datasets/out/synth/
+  synth <mode> [flags]     synthetic data (no GPU): template|grounded|export → datasets/out/synth/
   sweep <domains> [args]   one run per domain and per source, then a report
   report [tag]             markdown + csv table of finished runs
   logs <run id part>       step table of one run
@@ -162,7 +162,9 @@ train flags (all optional except --domain, --sources, or --jsonl; any local_run.
 synth flags (keys in .env; no GPU):
   template --domain physics [--n 200] [--model deepseek-v4-flash] [--reasoning-model glm-5.4] [--answer-model …]
   grounded --domain insurance --doc conditions_generales [--web QUERY] [--no-publish]
-  # Hub datasets are private by default; pass --public to open. Empty train splits are not uploaded.
+  export --domain physics   rebuild dpo / grpo_offline / prompts / traces from sidecar.jsonl
+  # Hub: private by default; appends to an existing repo (pull+dedupe); --replace overwrites.
+  # multi-config for non-empty exports; empty splits are not uploaded.
   # models in synth/config.yaml (all Nebius): deepseek-v4-flash, glm-5.4, minimax-m3.1-flash, inkling-2-small, kimi-k3.1-pro, deepseek-v3
 
 Env: STUDENT (minicpm5-1b | qwen2.5-0.5b | smollm2-360m), MODE, N_TRAIN, N_EVAL, MAX_LENGTH,
@@ -182,6 +184,7 @@ Examples:
   bash posttrain/local-commands.sh synth template --domain physics --n 50 --no-publish
   bash posttrain/local-commands.sh synth template --domain physics --reasoning-model glm-5.4 --answer-model deepseek-v4-flash --n 50 --no-publish
   bash posttrain/local-commands.sh synth grounded --domain insurance --doc conditions_generales --no-publish
+  bash posttrain/local-commands.sh synth export --domain physics
   bash posttrain/local-commands.sh train --domain physics --jsonl datasets/out/synth/physics/train.jsonl --student qwen2.5-0.5b
 
 Base benchmark scores are cached per task in small_train/runs/baselines/<student>/ and reused by
@@ -226,8 +229,12 @@ case "$cmd" in
     # No GPU. Load .env if present; run from repo root so `posttrain` imports resolve.
     [[ -f "$HERE/.env" ]] && set -a && # shellcheck disable=SC1091
       source "$HERE/.env" && set +a
-    mode="${1:?template or grounded}"; shift
-    (cd "$HERE/.." && "$PY" -m posttrain.synth.generate "$mode" "$@") ;;
+    mode="${1:?template, grounded, or export}"; shift
+    if [[ "$mode" == "export" ]]; then
+      (cd "$HERE/.." && "$PY" -m posttrain.synth.export "$@")
+    else
+      (cd "$HERE/.." && "$PY" -m posttrain.synth.generate "$mode" "$@")
+    fi ;;
   sweep)
     domains="${1:?domains}"; shift
     tag="${TAG:-sweep-$(date +%m%d-%H%M)}"

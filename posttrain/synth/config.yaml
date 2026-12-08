@@ -41,3 +41,4 @@ publish:
   private: true
   repo: ""
   sidecar: true
+  append: true  # if the Hub repo exists, pull + dedupe-append before republish; --replace overwrites

@@ -10,6 +10,7 @@ from typing import Any
 from posttrain.synth.check import check_template_answer
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.log import log, log_check
+from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
 from posttrain.synth.teachers import RoleClients, run_template_chain
 from posttrain.synth.writer import RunWriter
 
@@ -39,7 +40,7 @@ def iter_physics_hub(*, n: int, seed: int = 0) -> Iterator[dict[str, Any]]:
         answer = (row.get("answer") or "").strip()
         if not question or not answer:
             continue
-        yield {
+        raw = {
             "id": f"phys-{kept:05d}",
             "question": question,
             "gold": answer,
@@ -51,6 +52,7 @@ def iter_physics_hub(*, n: int, seed: int = 0) -> Iterator[dict[str, Any]]:
                 "license": "apache-2.0",
             },
         }
+        yield stamp_seed_meta(raw, domain="physics", mode="template")
         kept += 1
         if kept >= n:
             return
@@ -69,14 +71,17 @@ def generate_template(
     teacher_names: set[str] = set()
     reject_reasons: Counter[str] = Counter()
     seed_i = 0
-    for seed in stream:
+    for raw in stream:
+        seed = stamp_seed_meta(dict(raw), domain=domain, mode="template")
         rid = seed["id"]
         question = seed["question"]
         gold = seed["gold"]
         source = seed.get("source") or {}
+        meta = seed["meta"]
         seed_i += 1
         log(
             f"seed {seed_i}/{cfg.limits.n} {rid}: gold={gold!r} "
+            f"topic={meta.get('topic')} difficulty={meta.get('difficulty')} "
             f"q={question[:80]!r}… samples≤{cfg.limits.samples}"
         )
         for sample_i in range(max(1, cfg.limits.samples)):
@@ -101,8 +106,10 @@ def generate_template(
                 "question": question,
                 "gold": gold,
                 "assistant": assistant,
+                **flatten_meta_for_sidecar(meta),
             }
             if check["ok"]:
+                # Student train surface stays slim: id + messages only.
                 kept_row = {
                     "id": rid,
                     "messages": [

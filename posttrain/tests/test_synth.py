@@ -9,8 +9,16 @@ from pathlib import Path
 from posttrain.providers import ChatClient, resolve_endpoint
 from posttrain.synth.check import answers_match, check_template_answer, extract_final, normalize_answer
 from posttrain.synth.config import apply_cli_overrides, load_config, resolve_roles
+from posttrain.synth.export import (
+    build_dpo_rows,
+    build_grpo_offline_rows,
+    build_prompts_rows,
+    write_exports,
+)
 from posttrain.synth.grounded import generate_grounded, require_train_doc
-from posttrain.synth.publish import dataset_card, publish_domain
+from posttrain.synth.meta import build_meta, load_taxonomy, stamp_seed_meta
+from posttrain.synth.merge import merge_train_and_sidecar, user_fingerprint
+from posttrain.synth.publish import dataset_card, list_export_configs, publish_domain
 from posttrain.synth.teachers import RoleClients
 from posttrain.synth.template import generate_template
 from posttrain.synth.writer import RunWriter
@@ -85,6 +93,42 @@ class ConfigTests(unittest.TestCase):
             apply_cli_overrides(load_config(), model="nope")
 
 
+class MetaTests(unittest.TestCase):
+    def test_taxonomy_loads_physics_and_insurance(self):
+        tax = load_taxonomy()
+        self.assertIn("physics", tax["domains"])
+        self.assertEqual(tax["domains"]["insurance"]["language"], "fr")
+
+    def test_build_meta_defaults_and_guesses(self):
+        meta = build_meta(
+            domain="physics",
+            mode="template",
+            question="Short q?",
+            gold="42",
+        )
+        self.assertEqual(meta["domain"], "physics")
+        self.assertEqual(meta["mode"], "template")
+        self.assertEqual(meta["language"], "en")
+        self.assertEqual(meta["task_type"], "worked_solution")
+        self.assertEqual(meta["answer_type"], "numeric")
+        self.assertIn(meta["difficulty"], {"easy", "medium", "hard"})
+
+    def test_stamp_seed_meta_is_idempotent_on_explicit_keys(self):
+        seed = stamp_seed_meta(
+            {
+                "id": "x",
+                "question": "optics lens?",
+                "gold": "1.5",
+                "meta": {"topic": "optics", "difficulty": "hard"},
+            },
+            domain="physics",
+            mode="template",
+        )
+        self.assertEqual(seed["meta"]["topic"], "optics")
+        self.assertEqual(seed["meta"]["difficulty"], "hard")
+        self.assertEqual(seed["meta"]["answer_type"], "numeric")
+
+
 class TemplateChainTests(unittest.TestCase):
     def test_matching_final_is_kept_without_gold_in_user(self):
         cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
@@ -112,11 +156,15 @@ class TemplateChainTests(unittest.TestCase):
             train = [json.loads(l) for l in writer.train_path.read_text().splitlines() if l]
             side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
         self.assertEqual(summary["kept"], 1)
+        self.assertEqual(set(train[0].keys()), {"id", "messages"})
         self.assertEqual(train[0]["messages"][0]["content"], "What is two times twenty-one?")
         self.assertNotIn("42", train[0]["messages"][0]["content"])
         # Gold is shown to the teacher prompt, not to the student user turn.
         self.assertIn("42", reason.calls[0][-1]["content"])
         self.assertTrue(side[0]["kept"])
+        self.assertEqual(side[0]["meta"]["domain"], "physics")
+        self.assertEqual(side[0]["topic"], "physics")
+        self.assertEqual(side[0]["answer_type"], "numeric")
 
     def test_mismatch_is_sidecar_only(self):
         cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
@@ -276,6 +324,145 @@ class GroundedTests(unittest.TestCase):
         self.assertIn("legifrance.gouv.fr", seeds[0]["source"]["url"])
 
 
+class ExportTests(unittest.TestCase):
+    def _sidecar(self) -> list[dict]:
+        return [
+            {
+                "id": "phys-00000",
+                "kept": False,
+                "sample": 0,
+                "question": "2+2?",
+                "gold": "4",
+                "assistant": "Final: 5",
+                "check": {"ok": False},
+                "domain": "physics",
+                "mode": "template",
+                "topic": "physics",
+                "difficulty": "easy",
+                "meta": {"domain": "physics", "topic": "physics", "difficulty": "easy"},
+            },
+            {
+                "id": "phys-00000",
+                "kept": True,
+                "sample": 1,
+                "question": "2+2?",
+                "gold": "4",
+                "assistant": "Because.\nFinal: 4",
+                "check": {"ok": True},
+                "domain": "physics",
+                "mode": "template",
+                "topic": "physics",
+                "difficulty": "easy",
+                "meta": {"domain": "physics", "topic": "physics", "difficulty": "easy"},
+            },
+        ]
+
+    def test_dpo_needs_kept_and_rejected(self):
+        rows = build_dpo_rows(self._sidecar())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["chosen"][0]["content"], "Because.\nFinal: 4")
+        self.assertEqual(rows[0]["rejected"][0]["content"], "Final: 5")
+        self.assertEqual(rows[0]["topic"], "physics")
+        self.assertEqual(build_dpo_rows([self._sidecar()[1]]), [])
+
+    def test_prompts_never_embed_gold(self):
+        rows = build_prompts_rows(self._sidecar())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["answer"], "4")
+        prompt_text = rows[0]["prompt"][0]["content"]
+        self.assertEqual(prompt_text, "2+2?")
+        self.assertNotIn("Target answer", prompt_text)
+
+    def test_grpo_offline_rewards_and_write_exports(self):
+        rows = build_grpo_offline_rows(self._sidecar())
+        self.assertEqual(rows[0]["rewards"], [0.0, 1.0])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "sidecar.jsonl").write_text(
+                "\n".join(json.dumps(r) for r in self._sidecar()) + "\n", encoding="utf-8"
+            )
+            summary = write_exports(out, sidecar_path=out / "sidecar.jsonl")
+            self.assertEqual(summary["exports"]["dpo"]["rows"], 1)
+            self.assertEqual(summary["exports"]["prompts"]["rows"], 1)
+            self.assertEqual(summary["exports"]["grpo_offline"]["rows"], 1)
+            self.assertEqual(summary["exports"]["traces"]["rows"], 0)
+            configs = list_export_configs(out)
+            names = {c["name"] for c in configs}
+            self.assertEqual(names, {"dpo", "grpo_offline", "prompts"})
+            self.assertNotIn("traces", names)
+
+
+class MergeTests(unittest.TestCase):
+    def test_append_skips_duplicate_questions_and_remaps_id_collisions(self):
+        existing_train = [
+            {
+                "id": "phys-00000",
+                "messages": [
+                    {"role": "user", "content": "old q"},
+                    {"role": "assistant", "content": "Final: 1"},
+                ],
+            }
+        ]
+        existing_side = [
+            {
+                "id": "phys-00000",
+                "sample": 0,
+                "question": "old q",
+                "kept": True,
+                "assistant": "Final: 1",
+                "gold": "1",
+            }
+        ]
+        new_train = [
+            {
+                "id": "phys-00000",  # collides, different question
+                "messages": [
+                    {"role": "user", "content": "new q"},
+                    {"role": "assistant", "content": "Final: 2"},
+                ],
+            },
+            {
+                "id": "phys-00001",
+                "messages": [
+                    {"role": "user", "content": "old q"},  # dupe content
+                    {"role": "assistant", "content": "Final: 1b"},
+                ],
+            },
+        ]
+        new_side = [
+            {
+                "id": "phys-00000",
+                "sample": 0,
+                "question": "new q",
+                "kept": True,
+                "assistant": "Final: 2",
+                "gold": "2",
+            },
+            {
+                "id": "phys-00001",
+                "sample": 0,
+                "question": "old q",
+                "kept": True,
+                "assistant": "Final: 1b",
+                "gold": "1",
+            },
+        ]
+        got = merge_train_and_sidecar(
+            existing_train=existing_train,
+            existing_sidecar=existing_side,
+            new_train=new_train,
+            new_sidecar=new_side,
+        )
+        self.assertEqual(got["train_stats"]["appended"], 1)
+        self.assertEqual(got["train_stats"]["skipped_dupes"], 1)
+        self.assertEqual(len(got["train"]), 2)
+        self.assertEqual(got["train"][0]["id"], "phys-00000")
+        self.assertEqual(got["train"][1]["id"], "phys-00001")  # remapped from colliding 00000
+        self.assertEqual(user_fingerprint(got["train"][1]), user_fingerprint(new_train[0]))
+        self.assertEqual(got["sidecar_stats"]["appended"], 1)
+        self.assertEqual(got["sidecar_stats"]["skipped_dupes"], 1)
+
+
 class PublishTests(unittest.TestCase):
     def test_skipped_when_disabled(self):
         cfg = apply_cli_overrides(load_config(), no_publish=True)
@@ -297,8 +484,16 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(got["status"], "skipped")
 
     def test_skips_empty_train_to_protect_viewer(self):
+        class FakeHub:
+            def whoami(self):
+                return {"name": "tester"}
+
+            def repo_exists(self, repo_id, repo_type="dataset"):
+                return False
+
         cfg = load_config()
         self.assertTrue(cfg.publish.private)
+        self.assertTrue(cfg.publish.append)
         with tempfile.TemporaryDirectory() as tmp:
             train = Path(tmp) / "train.jsonl"
             side = Path(tmp) / "sidecar.jsonl"
@@ -314,11 +509,12 @@ class PublishTests(unittest.TestCase):
                 source_note="WebInstruct",
                 n_kept=0,
                 token="hf_test",
+                api=FakeHub(),
             )
         self.assertEqual(got["status"], "skipped")
         self.assertIn("empty", got["reason"])
 
-    def test_fake_hub_uploads_card_and_train(self):
+    def test_fake_hub_uploads_card_train_and_nonempty_exports(self):
         class FakeHub:
             def __init__(self):
                 self.files: list[tuple[str, str]] = []
@@ -326,6 +522,9 @@ class PublishTests(unittest.TestCase):
 
             def whoami(self):
                 return {"name": "tester"}
+
+            def repo_exists(self, repo_id, repo_type="dataset"):
+                return False
 
             def create_repo(self, repo_id, *, repo_type, private, exist_ok):
                 self.repo = (repo_id, repo_type, private)
@@ -347,6 +546,11 @@ class PublishTests(unittest.TestCase):
                 encoding="utf-8",
             )
             side.write_text("{}\n", encoding="utf-8")
+            (Path(tmp) / "prompts.jsonl").write_text(
+                '{"id":"phys-00000","prompt":[{"role":"user","content":"q"}],"answer":"1"}\n',
+                encoding="utf-8",
+            )
+            (Path(tmp) / "dpo.jsonl").write_text("", encoding="utf-8")
             got = publish_domain(
                 domain="physics",
                 mode="template",
@@ -362,18 +566,142 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(got["repo_id"], "tester/halo-synth-physics")
         self.assertEqual(hub.repo[2], True)  # private by default
         self.assertEqual(hub.visibility, ("tester/halo-synth-physics", True, "dataset"))
+        self.assertEqual(got["exports"], ["prompts"])
         paths = {p for p, _ in hub.files}
         self.assertIn("README.md", paths)
         self.assertIn("data/train.jsonl", paths)
+        self.assertIn("data/prompts.jsonl", paths)
+        self.assertNotIn("data/dpo.jsonl", paths)
         self.assertIn("sidecar.jsonl", paths)
         card = next(body for p, body in hub.files if p == "README.md")
         self.assertIn("White Circle Halo Competition", card)
         self.assertIn("configs:", card)
         self.assertIn("path: data/train.jsonl", card)
+        self.assertIn("config_name: prompts", card)
         self.assertIn("num_examples: 3", card)
         self.assertIn("halo-competition", dataset_card(
             domain="physics", mode="template", teachers=["deepseek-v4-flash"], source_note="x", n_kept=1
         ))
+
+    def test_append_pulls_hub_and_merges_before_upload(self):
+        class FakeHub:
+            def __init__(self):
+                self.files: list[tuple[str, str]] = []
+
+            def whoami(self):
+                return {"name": "tester"}
+
+            def repo_exists(self, repo_id, repo_type="dataset"):
+                return True
+
+            def create_repo(self, repo_id, *, repo_type, private, exist_ok):
+                self.repo = (repo_id, repo_type, private)
+
+            def update_repo_settings(self, repo_id, *, private, repo_type):
+                pass
+
+            def upload_file(self, *, path_or_fileobj, path_in_repo, repo_id, repo_type, commit_message):
+                self.files.append((path_in_repo, Path(path_or_fileobj).read_text(encoding="utf-8")))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hub_dir = Path(tmp) / "hub"
+            hub_dir.mkdir()
+            (hub_dir / "train.jsonl").write_text(
+                json.dumps(
+                    {
+                        "id": "phys-00000",
+                        "messages": [
+                            {"role": "user", "content": "hub q"},
+                            {"role": "assistant", "content": "Final: 9"},
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (hub_dir / "sidecar.jsonl").write_text(
+                json.dumps(
+                    {
+                        "id": "phys-00000",
+                        "sample": 0,
+                        "question": "hub q",
+                        "gold": "9",
+                        "kept": True,
+                        "assistant": "Final: 9",
+                        "check": {"ok": True},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            local = Path(tmp) / "local"
+            local.mkdir()
+            train = local / "train.jsonl"
+            side = local / "sidecar.jsonl"
+            train.write_text(
+                json.dumps(
+                    {
+                        "id": "phys-00000",
+                        "messages": [
+                            {"role": "user", "content": "local q"},
+                            {"role": "assistant", "content": "Final: 3"},
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            side.write_text(
+                json.dumps(
+                    {
+                        "id": "phys-00000",
+                        "sample": 0,
+                        "question": "local q",
+                        "gold": "3",
+                        "kept": True,
+                        "assistant": "Final: 3",
+                        "check": {"ok": True},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            def fake_download(repo_id, path_in_repo):
+                name = Path(path_in_repo).name
+                if name == "train.jsonl":
+                    return hub_dir / "train.jsonl"
+                if name == "sidecar.jsonl":
+                    return hub_dir / "sidecar.jsonl"
+                return None
+
+            hub = FakeHub()
+            cfg = load_config()
+            self.assertTrue(cfg.publish.append)
+            got = publish_domain(
+                domain="physics",
+                mode="template",
+                train_path=train,
+                sidecar_path=side,
+                settings=cfg.publish,
+                teachers=["deepseek-v4-flash"],
+                source_note="WebInstruct",
+                n_kept=1,
+                token="hf_test",
+                api=hub,
+                download=fake_download,
+            )
+            self.assertEqual(got["status"], "pushed")
+            self.assertTrue(got["merge"]["merged"])
+            self.assertEqual(got["n_kept"], 2)
+            uploaded_train = next(body for p, body in hub.files if p == "data/train.jsonl")
+            rows = [json.loads(l) for l in uploaded_train.splitlines() if l.strip()]
+            self.assertEqual(len(rows), 2)
+            users = {r["messages"][0]["content"] for r in rows}
+            self.assertEqual(users, {"hub q", "local q"})
+            # Local files rewritten to the merged union.
+            local_rows = [json.loads(l) for l in train.read_text().splitlines() if l.strip()]
+            self.assertEqual(len(local_rows), 2)
 
 
 class ChatClientSamplingTests(unittest.TestCase):

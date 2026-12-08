@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
 from posttrain.synth.config import PublishSettings
+from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports
+from posttrain.synth.log import log
+from posttrain.synth.merge import merge_train_and_sidecar, write_merged_domain
+
+# Hub config_name → local filename under the domain out dir (train is special-cased).
+EXPORT_HUB_FILES: tuple[tuple[str, str], ...] = tuple(
+    (name, f"{name}.jsonl") for name in EXPORT_NAMES
+)
+
+HUB_TRAIN = "data/train.jsonl"
+HUB_SIDECAR = "sidecar.jsonl"
 
 
 class HubApi(Protocol):
@@ -26,11 +37,185 @@ class HubApi(Protocol):
     ) -> Any: ...
 
 
+Downloader = Callable[[str, str], Path | None]
+
+
 def default_repo_id(domain: str, *, repo: str, api: HubApi) -> str:
     if repo:
         return repo
     owner = api.whoami()["name"]
     return f"{owner}/halo-synth-{domain}"
+
+
+def repo_exists(api: Any, repo_id: str) -> bool:
+    """True when the dataset repo is already on the Hub."""
+    exists = getattr(api, "repo_exists", None)
+    if callable(exists):
+        try:
+            return bool(exists(repo_id, repo_type="dataset"))
+        except TypeError:
+            return bool(exists(repo_id))
+        except Exception:  # noqa: BLE001 — treat probe failures as missing
+            return False
+    info = getattr(api, "dataset_info", None)
+    if callable(info):
+        try:
+            info(repo_id)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def default_hub_downloader(token: str | None) -> Downloader:
+    """Download one path from a dataset repo; return None when the file is missing."""
+
+    def _download(repo_id: str, path_in_repo: str) -> Path | None:
+        from huggingface_hub import hf_hub_download  # noqa: PLC0415
+        from huggingface_hub.utils import EntryNotFoundError  # noqa: PLC0415
+
+        try:
+            return Path(
+                hf_hub_download(
+                    repo_id,
+                    path_in_repo,
+                    repo_type="dataset",
+                    token=token,
+                )
+            )
+        except EntryNotFoundError:
+            return None
+        except Exception as exc:  # noqa: BLE001
+            # Older hub / 404 variants
+            msg = str(exc).lower()
+            if "404" in msg or "not found" in msg or "entrynotfound" in msg:
+                return None
+            raise
+
+    return _download
+
+
+def pull_hub_jsonl(
+    repo_id: str,
+    path_in_repo: str,
+    *,
+    download: Downloader,
+) -> list[dict[str, Any]]:
+    path = download(repo_id, path_in_repo)
+    if path is None:
+        return []
+    return read_jsonl(path)
+
+
+def append_local_with_hub(
+    *,
+    out_dir: Path,
+    train_path: Path,
+    sidecar_path: Path,
+    repo_id: str,
+    download: Downloader,
+) -> dict[str, Any]:
+    """Pull Hub train/sidecar if present, merge with local run, rewrite local files, rebuild exports."""
+    hub_train = pull_hub_jsonl(repo_id, HUB_TRAIN, download=download)
+    hub_side = pull_hub_jsonl(repo_id, HUB_SIDECAR, download=download)
+    local_train = read_jsonl(train_path)
+    local_side = read_jsonl(sidecar_path)
+    if not hub_train and not hub_side:
+        log(f"hub {repo_id}: no train/sidecar yet — publishing local run only")
+        return {
+            "merged": False,
+            "hub_train": 0,
+            "hub_sidecar": 0,
+            "train_total": len(local_train),
+            "sidecar_total": len(local_side),
+        }
+    merged = merge_train_and_sidecar(
+        existing_train=hub_train,
+        existing_sidecar=hub_side,
+        new_train=local_train,
+        new_sidecar=local_side,
+    )
+    write_merged_domain(out_dir, train=merged["train"], sidecar=merged["sidecar"])
+    export_summary = write_exports(out_dir, sidecar_path=out_dir / "sidecar.jsonl")
+    log(
+        f"hub {repo_id}: merged train "
+        f"{merged['train_stats']['kept_existing']}+{merged['train_stats']['appended']} "
+        f"(skipped {merged['train_stats']['skipped_dupes']} dupes); "
+        f"sidecar {merged['sidecar_stats']['kept_existing']}+{merged['sidecar_stats']['appended']}"
+    )
+    return {
+        "merged": True,
+        "hub_train": len(hub_train),
+        "hub_sidecar": len(hub_side),
+        "train_total": len(merged["train"]),
+        "sidecar_total": len(merged["sidecar"]),
+        "train_stats": merged["train_stats"],
+        "sidecar_stats": merged["sidecar_stats"],
+        "exports": export_summary.get("exports") or {},
+    }
+
+
+def list_export_configs(out_dir: Path) -> list[dict[str, Any]]:
+    """Non-empty method exports as Hub dataset configs (skip empties to protect the viewer)."""
+    configs: list[dict[str, Any]] = []
+    for name, filename in EXPORT_HUB_FILES:
+        path = out_dir / filename
+        n = count_jsonl_rows(path)
+        if n < 1:
+            continue
+        configs.append(
+            {
+                "name": name,
+                "filename": filename,
+                "path": path,
+                "rows": n,
+                "bytes": path.stat().st_size,
+                "hub_path": f"data/{filename}",
+            }
+        )
+    return configs
+
+
+def _yaml_configs_block(export_configs: Sequence[Mapping[str, Any]]) -> str:
+    lines = [
+        "configs:",
+        "- config_name: default",
+        "  data_files:",
+        "  - split: train",
+        "    path: data/train.jsonl",
+    ]
+    for cfg in export_configs:
+        lines.extend(
+            [
+                f"- config_name: {cfg['name']}",
+                "  data_files:",
+                "  - split: train",
+                f"    path: {cfg['hub_path']}",
+            ]
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _files_section(export_configs: Sequence[Mapping[str, Any]]) -> str:
+    lines = [
+        "## Files\n",
+        "- `data/train.jsonl` — SFT kept rows only (`id`, `messages`). Config `default`, split `train`.",
+        "- `sidecar.jsonl` — every attempt (kept and rejected), with teacher texts, checks, meta, "
+        "and source provenance. Not a training split.",
+    ]
+    blurb = {
+        "dpo": "offline preference (ODP) pairs for DPO/SMPO",
+        "grpo_offline": "offline GRPO groups (`completions` + `rewards`)",
+        "prompts": "online RL prompts (`prompt` + gold `answer`)",
+        "traces": "structured tool/agent traces",
+    }
+    for cfg in export_configs:
+        name = str(cfg["name"])
+        lines.append(
+            f"- `data/{cfg['filename']}` — {blurb.get(name, name)} "
+            f"({cfg['rows']} rows). Config `{name}`."
+        )
+    return "\n".join(lines) + "\n"
 
 
 def dataset_card(
@@ -41,10 +226,13 @@ def dataset_card(
     source_note: str,
     n_kept: int,
     train_bytes: int = 0,
+    export_configs: Sequence[Mapping[str, Any]] | None = None,
 ) -> str:
     teacher_list = ", ".join(f"`{t}`" for t in teachers) if teachers else "(none)"
     lang_block = "- en\n- fr\n" if domain in {"insurance", "banking", "health_docs", "admin", "utilities", "fr_regulated"} else "- en\n"
     pretty = f"Halo Synth {domain.replace('_', ' ').title()}"
+    exports = list(export_configs or ())
+    configs_yaml = _yaml_configs_block(exports)
     return (
         "---\n"
         f"pretty_name: {pretty}\n"
@@ -60,11 +248,7 @@ def dataset_card(
         f"- {domain}\n"
         "size_categories:\n"
         f"- {size_category(n_kept)}\n"
-        "configs:\n"
-        "- config_name: default\n"
-        "  data_files:\n"
-        "  - split: train\n"
-        "    path: data/train.jsonl\n"
+        f"{configs_yaml}"
         "dataset_info:\n"
         "  features:\n"
         "  - name: id\n"
@@ -81,27 +265,29 @@ def dataset_card(
         f"    num_examples: {n_kept}\n"
         "---\n\n"
         f"# {pretty}\n\n"
-        "Synthetic chat SFT rows for the "
+        "Synthetic data for the "
         "[White Circle Halo Competition](https://whitecircle.com/halo/competition).\n\n"
-        "Each row is a `messages` conversation (user + assistant). "
-        "Assistant text keeps the teacher reasoning inside `content` "
-        "(no separate `reasoning_content` field).\n\n"
+        "The default config is slim SFT chat (`messages`). "
+        "Assistant text keeps teacher reasoning inside `content` "
+        "(no separate `reasoning_content` field). "
+        "Difficulty, topic, and provenance live on `sidecar.jsonl` and on the method exports — "
+        "not inside student `messages`.\n\n"
+        "Publishing **appends** by default: if this repo already exists, new runs pull Hub rows, "
+        "dedupe by user/question text, and republish the union. Pass `--replace` to overwrite.\n\n"
         "## Generation\n\n"
         f"| Field | Value |\n"
         f"| --- | --- |\n"
         f"| Domain | `{domain}` |\n"
         f"| Mode | `{mode}` |\n"
-        f"| Kept rows | {n_kept} |\n"
+        f"| Kept SFT rows | {n_kept} |\n"
         f"| Teachers | {teacher_list} |\n"
         f"| Sources | {source_note} |\n\n"
-        "## Files\n\n"
-        "- `data/train.jsonl` — kept rows only (`id`, `messages`). This is the `train` split.\n"
-        "- `sidecar.jsonl` — every attempt (kept and rejected), with teacher texts, checks, "
-        "and source provenance. Useful for DPO pairs later; not a training split.\n\n"
+        f"{_files_section(exports)}\n"
         "## Load\n\n"
         "```python\n"
         "from datasets import load_dataset\n\n"
-        f'ds = load_dataset("<org>/halo-synth-{domain}", split="train")\n'
+        f'ds = load_dataset("<org>/halo-synth-{domain}", split="train")  # SFT\n'
+        f'# dpo = load_dataset("<org>/halo-synth-{domain}", name="dpo", split="train")\n'
         "print(ds[0][\"messages\"])\n"
         "```\n\n"
         "Replace `<org>` with your Hub namespace. "
@@ -139,20 +325,18 @@ def publish_domain(
     token: str | None = None,
     api: HubApi | None = None,
     env: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    """Upload train (+ sidecar) and a dataset card. Raises when publish is on and HF_TOKEN is missing.
+    download: Downloader | None = None,
+) -> dict[str, Any]:
+    """Upload train, non-empty method exports, sidecar, and a multi-config dataset card.
 
-    Skips the Hub push when there are no kept rows: an empty ``data/train.jsonl`` breaks the
-    Dataset Viewer (``SplitsNotFoundError`` / ``StopIteration``).
+    When ``settings.append`` is true and the Hub repo already exists, pulls ``data/train.jsonl``
+    and ``sidecar.jsonl``, dedupe-appends the local run, rebuilds exports, then uploads the union.
+
+    Skips the Hub push when there are no kept rows after merge: an empty ``data/train.jsonl``
+    breaks the Dataset Viewer. Empty method exports are skipped the same way.
     """
     if not settings.enabled:
         return {"status": "skipped", "reason": "publish.enabled is false"}
-    rows = n_kept if n_kept > 0 else count_jsonl_rows(train_path)
-    if rows < 1:
-        return {
-            "status": "skipped",
-            "reason": "no kept rows — refusing to upload an empty train split (breaks the Hub viewer)",
-        }
     env = env if env is not None else os.environ
     key = token or env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN")
     if not key:
@@ -165,8 +349,33 @@ def publish_domain(
 
         api = HfApi(token=key)
     repo_id = default_repo_id(domain, repo=settings.repo, api=api)
+    out_dir = train_path.parent
+    merge_info: dict[str, Any] = {"merged": False, "append": settings.append}
+    if settings.append and repo_exists(api, repo_id):
+        dl = download or default_hub_downloader(key)
+        merge_info = append_local_with_hub(
+            out_dir=out_dir,
+            train_path=train_path,
+            sidecar_path=sidecar_path,
+            repo_id=repo_id,
+            download=dl,
+        )
+        merge_info["append"] = True
+        n_kept = count_jsonl_rows(train_path)
+    elif settings.append:
+        log(f"hub {repo_id}: does not exist yet — creating on first publish")
+        merge_info = {"merged": False, "append": True, "created": True}
+
+    rows = n_kept if n_kept > 0 else count_jsonl_rows(train_path)
+    if rows < 1:
+        return {
+            "status": "skipped",
+            "reason": "no kept rows — refusing to upload an empty train split (breaks the Hub viewer)",
+            "merge": merge_info,
+        }
     api.create_repo(repo_id, repo_type="dataset", private=settings.private, exist_ok=True)
     _ensure_visibility(api, repo_id, private=settings.private)
+    export_configs = list_export_configs(out_dir)
     train_bytes = train_path.stat().st_size if train_path.is_file() else 0
     card = dataset_card(
         domain=domain,
@@ -175,8 +384,9 @@ def publish_domain(
         source_note=source_note,
         n_kept=rows,
         train_bytes=train_bytes,
+        export_configs=export_configs,
     )
-    readme = train_path.parent / "README.md"
+    readme = out_dir / "README.md"
     readme.write_text(card, encoding="utf-8")
     api.upload_file(
         path_or_fileobj=str(readme),
@@ -187,15 +397,25 @@ def publish_domain(
     )
     api.upload_file(
         path_or_fileobj=str(train_path),
-        path_in_repo="data/train.jsonl",
+        path_in_repo=HUB_TRAIN,
         repo_id=repo_id,
         repo_type="dataset",
         commit_message=f"halo-synth {domain} train ({rows} rows)",
     )
+    uploaded_exports: list[str] = []
+    for cfg in export_configs:
+        api.upload_file(
+            path_or_fileobj=str(cfg["path"]),
+            path_in_repo=str(cfg["hub_path"]),
+            repo_id=repo_id,
+            repo_type="dataset",
+            commit_message=f"halo-synth {domain} {cfg['name']} ({cfg['rows']} rows)",
+        )
+        uploaded_exports.append(str(cfg["name"]))
     if settings.sidecar and sidecar_path.is_file() and count_jsonl_rows(sidecar_path) > 0:
         api.upload_file(
             path_or_fileobj=str(sidecar_path),
-            path_in_repo="sidecar.jsonl",
+            path_in_repo=HUB_SIDECAR,
             repo_id=repo_id,
             repo_type="dataset",
             commit_message=f"halo-synth {domain} sidecar",
@@ -205,6 +425,9 @@ def publish_domain(
         "repo_id": repo_id,
         "private": str(settings.private).lower(),
         "url": f"https://huggingface.co/datasets/{repo_id}",
+        "exports": uploaded_exports,
+        "n_kept": rows,
+        "merge": merge_info,
     }
 
 
