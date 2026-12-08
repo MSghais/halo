@@ -1,4 +1,4 @@
-"""Load synth/config.yaml: named models, role assignment, limits, publish."""
+"""Load synth/config.yaml: named models, role assignment, decision calls, limits, publish."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import yaml
 
 CONFIG_FILE = Path(__file__).with_name("config.yaml")
 ROLE_NAMES = ("question", "reasoning", "answer")
+DECISION_NAMES = ("judge", "label")
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,24 @@ class ModelSpec:
     def __post_init__(self) -> None:
         if not self.served:
             object.__setattr__(self, "served", {self.provider: self.model})
+
+
+@dataclass(frozen=True)
+class DecisionCall:
+    """One keep/drop decision: the named model and the provider to call it through."""
+
+    model: str
+    provider: str
+
+
+@dataclass(frozen=True)
+class Decisions:
+    """Decision calls by name, with the deterministic sampling they share."""
+
+    calls: Mapping[str, DecisionCall]
+    temperature: float = 0.0
+    max_tokens: int = 2048
+    reasoning_effort: str = "low"
 
 
 @dataclass(frozen=True)
@@ -55,6 +74,7 @@ class Limits:
 class SynthConfig:
     models: Mapping[str, ModelSpec]
     roles: Mapping[str, str | None]
+    decisions: Decisions
     limits: Limits = field(default_factory=Limits)
     publish: PublishSettings = field(default_factory=PublishSettings)
 
@@ -143,6 +163,34 @@ def resolve_served(
     raise ValueError(f"model {spec.name!r} has an empty served map")
 
 
+def parse_decisions(
+    raw: Mapping[str, Any], models: Mapping[str, ModelSpec], *, path: Path | str = CONFIG_FILE
+) -> Decisions:
+    """The ``decisions`` block. Every name in DECISION_NAMES needs a model from ``models`` and a
+    provider that model's ``served`` map lists; a missing provider means the model's default."""
+    calls: dict[str, DecisionCall] = {}
+    for name in DECISION_NAMES:
+        row = raw.get(name) or {}
+        model = row.get("model")
+        if not model:
+            raise ValueError(f"{path}: decisions.{name}.model must name a model")
+        if model not in models:
+            raise ValueError(f"{path}: decisions.{name}.model {model!r} is not in models")
+        provider = str(row.get("provider") or models[model].provider)
+        if provider not in models[model].served:
+            raise ValueError(
+                f"{path}: decisions.{name}.provider {provider!r} does not serve {model!r}; "
+                f"its served map has {sorted(models[model].served)}"
+            )
+        calls[name] = DecisionCall(model=str(model), provider=provider)
+    return Decisions(
+        calls=calls,
+        temperature=float(raw.get("temperature", 0.0)),
+        max_tokens=int(raw.get("max_tokens", 2048)),
+        reasoning_effort=str(raw.get("reasoning_effort") or ""),
+    )
+
+
 def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
     """The config in ``path`` (default: synth/config.yaml)."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -169,6 +217,7 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
     return SynthConfig(
         models=models,
         roles=roles,
+        decisions=parse_decisions(raw.get("decisions") or {}, models, path=path),
         limits=Limits(
             n=int(lim.get("n", 200)),
             samples=int(lim.get("samples", 1)),
@@ -201,6 +250,11 @@ def resolve_roles(cfg: SynthConfig) -> dict[str, ModelSpec]:
     return out
 
 
+def resolve_decisions(cfg: SynthConfig) -> dict[str, tuple[ModelSpec, str]]:
+    """Decision name -> (model spec, provider to call it through)."""
+    return {name: (cfg.model(call.model), call.provider) for name, call in cfg.decisions.calls.items()}
+
+
 def apply_cli_overrides(
     cfg: SynthConfig,
     *,
@@ -208,6 +262,8 @@ def apply_cli_overrides(
     question_model: str | None = None,
     reasoning_model: str | None = None,
     answer_model: str | None = None,
+    judge_model: str | None = None,
+    label_model: str | None = None,
     n: int | None = None,
     samples: int | None = None,
     temperature: float | None = None,
@@ -236,6 +292,14 @@ def apply_cli_overrides(
     if answer_model is not None:
         cfg.model(answer_model)
         roles["answer"] = answer_model
+    calls = dict(cfg.decisions.calls)
+    for name, value in (("judge", judge_model), ("label", label_model)):
+        if value is not None:
+            spec = cfg.model(value)
+            # Keep the configured provider when the new model has it, else use the model's default.
+            provider = calls[name].provider if calls[name].provider in spec.served else spec.provider
+            calls[name] = DecisionCall(model=value, provider=provider)
+    decisions = replace_fields(cfg.decisions, calls=calls)
     lim = cfg.limits
     if n is not None:
         lim = replace_fields(lim, n=n)
@@ -264,7 +328,7 @@ def apply_cli_overrides(
         pub = replace_fields(pub, private=True)
     if replace:
         pub = replace_fields(pub, append=False)
-    return replace_fields(cfg, roles=roles, limits=lim, publish=pub)
+    return replace_fields(cfg, roles=roles, decisions=decisions, limits=lim, publish=pub)
 
 
 def teacher_record(

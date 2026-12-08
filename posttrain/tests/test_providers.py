@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from posttrain.providers import ChatClient, load_providers, resolve_endpoint, resolve_model
@@ -36,6 +37,12 @@ class EndpointTests(unittest.TestCase):
     def test_provider_without_a_default_model_needs_one(self):
         with self.assertRaisesRegex(ValueError, "no default model"):
             resolve_endpoint("openai", api_key="k", env={})
+
+    def test_openrouter_refuses_data_collection(self):
+        got = resolve_endpoint("openrouter", model="z-ai/glm-5.4", env={"OPENROUTER_API_KEY": "ok"})
+        self.assertEqual(got.base_url, "https://openrouter.ai/api/v1")
+        self.assertEqual(got.extra_body["provider"]["data_collection"], "deny")
+        self.assertEqual(resolve_endpoint("nebius", env={"NEBIUS_API_KEY": "k"}).extra_body, {})
 
     def test_unknown_provider_fails_loud(self):
         with self.assertRaisesRegex(ValueError, "not one of"):
@@ -74,6 +81,18 @@ class ChatClientTests(unittest.TestCase):
         self.addCleanup(fake.close)
         with patch("posttrain.providers.client.time.sleep"), self.assertRaisesRegex(RuntimeError, "unreachable after 3"):
             self._client(fake, retries=3).complete("p")
+
+    def test_extra_body_is_sent_and_caller_fields_win(self):
+        fake = FakeJudge(["ok"])
+        self.addCleanup(fake.close)
+        endpoint = resolve_endpoint(
+            "openrouter", model="m", base_url=fake.env["JUDGE_BASE_URL"], api_key="k", env={}
+        )
+        endpoint = replace(endpoint, extra_body={**endpoint.extra_body, "model": "stale", "temperature": 1.0})
+        ChatClient(endpoint).complete("p", temperature=0.0)
+        self.assertEqual(fake.requests[0]["provider"]["data_collection"], "deny")
+        self.assertEqual(fake.requests[0]["model"], "m")
+        self.assertEqual(fake.requests[0]["temperature"], 0.0)
 
     def test_client_error_is_not_retried(self):
         fake = FakeJudge([])

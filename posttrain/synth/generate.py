@@ -31,6 +31,8 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--question-model", default=None)
     p.add_argument("--reasoning-model", default=None)
     p.add_argument("--answer-model", default=None)
+    p.add_argument("--judge-model", default=None, help="sets decisions.judge.model")
+    p.add_argument("--label-model", default=None, help="sets decisions.label.model")
     p.add_argument("--n", type=int, default=None)
     p.add_argument("--samples", type=int, default=None)
     p.add_argument("--temperature", type=float, default=None)
@@ -46,7 +48,7 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--no-judge",
         action="store_true",
-        help="skip LLM reasoning judge after Final: matches gold",
+        help="skip the decision calls (decisions.judge, decisions.label in the config)",
     )
     p.add_argument("--no-publish", action="store_true")
     p.add_argument("--private", action="store_true", help="force private (default)")
@@ -84,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
         question_model=args.question_model,
         reasoning_model=args.reasoning_model,
         answer_model=args.answer_model,
+        judge_model=args.judge_model,
+        label_model=args.label_model,
         n=args.n,
         samples=args.samples,
         temperature=args.temperature,

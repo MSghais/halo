@@ -164,7 +164,8 @@ train:
 ```
 
 `human` / `gpt` roles map to `user` / `assistant`. A row with an empty turn, an unknown role,
-no final assistant turn or more than `max_total_chars` is dropped.
+no final assistant turn or more than `max_total_chars` is dropped. `exclude_overlap:
+[{hf_path, split, subset}]` also drops rows that repeat a benchmark item (`contamination.py`).
 
 ```bash
 uv run --group local python datasets/convert.py --entry cyber_heimdall -n 0

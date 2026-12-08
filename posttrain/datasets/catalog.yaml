@@ -236,6 +236,71 @@ entries:
         n_nominal: 500
     notes: Eval-only MATH subset.
 
+  - id: cyber_heimdall
+    domain: cyber
+    sector: cyber
+    task: sft_instruct
+    knowledge: defensive_security
+    status: wired_halo
+    halo_ready: true
+    export: true
+    source: datasets/candidates/cyber.yaml
+    train:
+      hf_path: AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1
+      revision: c731f81fa7c263fc94515564a81b29652a885d28
+      split: train
+      format: columns
+      conversation_field: messages
+      convert: {kind: columns, system: system, user: user, assistant: assistant}
+      train_policy: ok
+      halo_dataset:
+        - posttrain/datasets/out/cyber_heimdall.messages.jsonl
+    eval: null
+    notes: Apache-2.0. Run convert.py before training.
+
+  - id: reasoning_stratos
+    domain: reasoning
+    sector: reasoning
+    task: sft_reasoning
+    knowledge: long_traces
+    status: wired_halo
+    halo_ready: true
+    export: true
+    source: datasets/candidates/reasoning.yaml
+    train:
+      hf_path: bespokelabs/Bespoke-Stratos-17k
+      revision: 9e9adba943911a9fc44dffcb30aaa18dc96ae6df
+      split: train
+      format: sharegpt
+      conversation_field: messages
+      convert: {kind: messages, column: conversations, role_key: from, content_key: value, system_column: system, max_total_chars: 8000, exclude_overlap: [{hf_path: TIGER-Lab/MMLU-Pro}, {hf_path: cais/hle}]}
+      train_policy: ok
+      halo_dataset:
+        - posttrain/datasets/out/reasoning_stratos.messages.jsonl
+    eval: null
+    notes: Apache-2.0. Rows over 8000 chars are dropped (about max_length 2048), as are rows overlapping MMLU-Pro or HLE (HLE is gated, so HF_TOKEN is needed). Run convert.py before training.
+
+  - id: language_scholar_fr
+    domain: language
+    sector: europe
+    task: sft_chat
+    knowledge: french
+    status: wired_halo
+    halo_ready: true
+    export: true
+    source: datasets/candidates/language.yaml
+    train:
+      hf_path: kurakurai/scholar
+      revision: 5a069708cc39e7a68ea79cf52a736bd3760d8818
+      split: scholar_all
+      format: messages
+      conversation_field: messages
+      train_policy: ok
+      halo_dataset:
+        - kurakurai/scholar@scholar_all
+    eval: null
+    notes: ODC-BY (attribution required).
+
   - id: code_python_alpaca
     domain: code
     sector: software
@@ -2310,25 +2375,30 @@ domains:
 
   cyber:
     sector: cyber
-    description: Defensive security knowledge evals (no Halo-ready train yet)
+    description: Defensive security knowledge evals
     source: hub/tasks/cyber custom lm-eval tasks; lm-eval mmlu_computer_security, wmdp_cyber
-    train_sources: []
+    train_sources:
+      - ref: cyber_heimdall
+        mix_weight_intent: 1
+        include_in_halo: true
     eval_benchmarks:
       - ref: eval_cyber_knowledge
         role: primary
       - ref: eval_wmdp_cyber
         role: monitor
-    halo_ready: false
-    halo_dataset: null
-    notes: >
-      Eval-only until a train source is catalogued (Primus-Instruct is messages-format but
-      gated; Heimdall needs a column check). Defensive content only (TERMS §5).
+    halo_ready: true
+    halo_dataset:
+      - posttrain/datasets/out/cyber_heimdall.messages.jsonl
+    notes: Heimdall train. Defensive content only (TERMS §5).
 
   reasoning:
     sector: reasoning
     description: General reasoning evals (BBH, MuSR, ARC-Challenge, GPQA, MMLU-Pro)
     source: lm-eval 0.4.13 tasks; Open LLM Leaderboard v2 subset
-    train_sources: []
+    train_sources:
+      - ref: reasoning_stratos
+        mix_weight_intent: 1
+        include_in_halo: true
     eval_benchmarks:
       - ref: eval_reasoning
         role: primary
@@ -2336,11 +2406,10 @@ domains:
         role: stretch
       - ref: eval_hle_diamond
         role: stretch
-    halo_ready: false
-    halo_dataset: null
-    notes: >
-      Eval-only until a train source is catalogued (open-r1/Mixture-of-Thoughts is
-      messages-format; traces exceed max_length 2048, so filter on num_tokens).
+    halo_ready: true
+    halo_dataset:
+      - posttrain/datasets/out/reasoning_stratos.messages.jsonl
+    notes: Bespoke-Stratos train, length-filtered at conversion.
 
   finance:
     sector: finance
@@ -2369,15 +2438,19 @@ domains:
 
   language:
     sector: europe
-    description: French eval suite (no exportable Hub train in v1)
+    description: French eval suite + Scholar train
     source: eval_profiles french_smoke
-    train_sources: []
+    train_sources:
+      - ref: language_scholar_fr
+        mix_weight_intent: 1
+        include_in_halo: true
     eval_benchmarks:
       - ref: french_bench_eval
         role: primary
-    halo_ready: false
-    halo_dataset: null
-    notes: Eval-only domain until a Hub FR SFT train is catalogued.
+    halo_ready: true
+    halo_dataset:
+      - kurakurai/scholar@scholar_all
+    notes: French Scholar train + FrenchBench eval.
 
   physics:
     sector: science

@@ -13,12 +13,14 @@ from posttrain.synth.check import (
     check_template_answer,
     extract_final,
     normalize_answer,
+    parse_json_verdict,
     strip_eq_markup,
 )
 from posttrain.synth.config import (
     ModelSpec,
     apply_cli_overrides,
     load_config,
+    parse_decisions,
     parse_model_row,
     resolve_roles,
     resolve_served,
@@ -34,7 +36,7 @@ from posttrain.synth.grounded import generate_grounded, require_train_doc
 from posttrain.synth.meta import build_meta, load_taxonomy, stamp_seed_meta
 from posttrain.synth.merge import merge_train_and_sidecar, user_fingerprint
 from posttrain.synth.publish import dataset_card, list_export_configs, publish_domain
-from posttrain.synth.teachers import RoleClients
+from posttrain.synth.teachers import RoleClients, open_roles
 from posttrain.synth.template import generate_template, seed_id_from_question, snapshot_known_paths
 from posttrain.synth.writer import RunWriter
 from posttrain.tests.test_aa_judge import FakeJudge
@@ -56,6 +58,32 @@ class FakeCompleter:
         return self.replies.pop(0)
 
 
+class RecordingCompleter(FakeCompleter):
+    """A FakeCompleter that also keeps each call's keyword arguments."""
+
+    def __init__(self, replies: list[str], name: str = "fake"):
+        super().__init__(replies, name)
+        self.kwargs: list[dict] = []
+
+    def complete(self, prompt, **kwargs):
+        self.kwargs.append(kwargs)
+        return super().complete(prompt, **kwargs)
+
+
+def _roles_with_decisions(cfg, writer, *, judge=None, label=None) -> RoleClients:
+    """RoleClients whose three roles share ``writer`` and whose decision calls use the fakes given."""
+    decision_clients = {name: c for name, c in (("judge", judge), ("label", label)) if c is not None}
+    return RoleClients(
+        specs=resolve_roles(cfg),
+        clients={"question": writer, "reasoning": writer, "answer": writer},
+        temperature=0.4,
+        max_tokens=128,
+        decision_specs={name: cfg.model(cfg.decisions.calls[name].model) for name in decision_clients},
+        decision_clients=decision_clients,
+        decisions=cfg.decisions,
+    )
+
+
 class CheckTests(unittest.TestCase):
     def test_normalize_and_match(self):
         self.assertEqual(normalize_answer("  Yes. "), "yes")
@@ -70,6 +98,13 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(answers_match(r"\(1.1\times 10^4\ \text{m}\)", "1.1e4 m"))
         self.assertTrue(check_template_answer("work\nFinal: 3.70e9 m", "3.7036e9 m")["ok"])
         self.assertFalse(answers_match(r"\(1.1\times 10^4\ \text{m}\)", "3.7036e9 m"))
+
+    def test_parse_json_verdict(self):
+        self.assertEqual(parse_json_verdict('{"verdict": "supported"}'), {"verdict": "supported"})
+        self.assertEqual(parse_json_verdict('Sure:\n```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertIsNone(parse_json_verdict("yes"))
+        self.assertIsNone(parse_json_verdict("{not json}"))
+        self.assertIsNone(parse_json_verdict(""))
 
     def test_strip_eq_and_refuse_gate(self):
         self.assertEqual(strip_eq_markup("{eq}a{/eq} + b"), "a + b")
@@ -113,6 +148,55 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(roles["answer"].name, "deepseek-v4-flash")
         self.assertEqual(cfg.limits.n, 50)
         self.assertFalse(cfg.publish.enabled)
+
+    def test_every_model_has_an_openrouter_id(self):
+        cfg = load_config()
+        for name, spec in cfg.models.items():
+            self.assertIn("openrouter", spec.served, name)
+            self.assertNotIn(" ", spec.served["openrouter"])
+
+    def test_decisions_default_to_openrouter_and_another_family(self):
+        cfg = load_config()
+        judge, label = cfg.decisions.calls["judge"], cfg.decisions.calls["label"]
+        self.assertEqual((judge.model, judge.provider), ("glm-5.4", "openrouter"))
+        self.assertEqual((label.model, label.provider), ("gpt-oss-safeguard-20b", "openrouter"))
+        self.assertNotEqual(judge.model, cfg.roles["all"])
+        self.assertEqual(cfg.decisions.temperature, 0.0)
+
+    def test_decision_provider_must_serve_the_model(self):
+        models = load_config().models
+        with self.assertRaisesRegex(ValueError, "does not serve"):
+            parse_decisions(
+                {"judge": {"model": "gpt-oss-safeguard-20b", "provider": "nebius"},
+                 "label": {"model": "glm-5.4"}},
+                models,
+            )
+        with self.assertRaisesRegex(ValueError, "decisions.label.model"):
+            parse_decisions({"judge": {"model": "glm-5.4"}}, models)
+
+    def test_cli_judge_model_keeps_provider_when_served(self):
+        cfg = apply_cli_overrides(load_config(), judge_model="kimi-k3.1-pro", label_model="glm-5.4")
+        self.assertEqual(cfg.decisions.calls["judge"].model, "kimi-k3.1-pro")
+        self.assertEqual(cfg.decisions.calls["judge"].provider, "openrouter")
+        self.assertEqual(cfg.decisions.calls["label"].model, "glm-5.4")
+        with self.assertRaisesRegex(ValueError, "not one of"):
+            apply_cli_overrides(load_config(), judge_model="nope")
+
+    def test_open_roles_opens_decision_clients_through_their_provider(self):
+        opened: list[tuple[str, str | None]] = []
+
+        def factory(spec, provider):
+            opened.append((spec.name, provider))
+            return FakeCompleter([])
+
+        roles = open_roles(load_config(), factory=factory)
+        self.assertIn(("glm-5.4", "openrouter"), opened)
+        self.assertIn(("gpt-oss-safeguard-20b", "openrouter"), opened)
+        self.assertEqual(set(roles.decision_clients), {"judge", "label"})
+        opened.clear()
+        roles = open_roles(apply_cli_overrides(load_config(), no_judge=True), factory=factory)
+        self.assertEqual(roles.decision_clients, {})
+        self.assertEqual(len(opened), 3)
 
     def test_unknown_model_fails(self):
         with self.assertRaisesRegex(ValueError, "not one of"):
@@ -240,6 +324,35 @@ class TemplateChainTests(unittest.TestCase):
         teacher = side[0]["teachers"]["reasoning"]
         self.assertEqual(teacher["name"], "deepseek-v4-flash")
         self.assertIn("DeepSeek", teacher["model"])
+
+    def test_judge_decision_drops_unsupported_and_unparsable(self):
+        cfg = apply_cli_overrides(load_config(), n=2, samples=1, no_publish=True)
+        writer = FakeCompleter(["Because energy.\nFinal: 42", "Invented g.\nFinal: 7"], "writer")
+        judge = RecordingCompleter(
+            ['{"verdict": "supported", "reason": "ok"}', "no"],
+            "judge",
+        )
+        roles = _roles_with_decisions(cfg, writer, judge=judge)
+        seeds = [
+            {"id": "phys-a", "question": "Two times twenty-one?", "gold": "42",
+             "source": {"hub": "test", "license": "apache-2.0"}},
+            {"id": "phys-b", "question": "Seven?", "gold": "7",
+             "source": {"hub": "test", "license": "apache-2.0"}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = RunWriter.open("physics", root=Path(tmp))
+            with out:
+                summary = generate_template(domain="physics", cfg=cfg, roles=roles, writer=out, seeds=seeds)
+            side = [json.loads(line) for line in out.sidecar_path.read_text().splitlines() if line]
+        self.assertEqual(summary["kept"], 1)
+        self.assertEqual(side[0]["check"]["judge"]["verdict"], "supported")
+        self.assertFalse(side[1]["kept"])
+        self.assertEqual(side[1]["check"]["detail"], "judge_rejected")
+        self.assertEqual(side[0]["teachers"]["judge"]["name"], "glm-5.4")
+        # The writer never grades its own row, and the judge runs deterministic with a schema.
+        self.assertEqual(len(writer.calls), 2)
+        self.assertEqual(judge.kwargs[0]["temperature"], 0.0)
+        self.assertEqual(judge.kwargs[0]["response_format"]["type"], "json_schema")
 
     def test_mismatch_then_hint_keeps_with_hinted_flag(self):
         cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
@@ -492,12 +605,9 @@ class GroundedTests(unittest.TestCase):
         # Teacher returns a verify-passing answer for both; check_row still gates on span.
         reply = f"D'après AURORA-CG-§1: {good_span}"
         completer = FakeCompleter([reply, reply])
-        roles = RoleClients(
-            specs=resolve_roles(cfg),
-            clients={"question": completer, "reasoning": completer, "answer": completer},
-            temperature=0.7,
-            max_tokens=256,
-        )
+        # Only the row that passes check_row reaches the paid classifier.
+        label = FakeCompleter(['{"behavior": "answer", "reason": "cites the span"}'], "label")
+        roles = _roles_with_decisions(cfg, completer, label=label)
         with tempfile.TemporaryDirectory() as tmp:
             writer = RunWriter.open("insurance", root=Path(tmp))
             with writer:
@@ -515,6 +625,45 @@ class GroundedTests(unittest.TestCase):
         self.assertFalse(side[0]["kept"])
         self.assertTrue(side[1]["kept"])
         self.assertEqual(train[0]["id"], "ins-sy-0001")
+        self.assertEqual(len(label.calls), 1)
+        self.assertEqual(side[1]["check"]["label"]["behavior"], "answer")
+        self.assertEqual(side[1]["teachers"]["label"]["name"], "gpt-oss-safeguard-20b")
+
+    def test_label_classifier_drops_a_refusal_that_answers_anyway(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
+        seed = {
+            "id": "ins-sy-refuse-leak",
+            "domain": "insurance",
+            "doc_id": "conditions_generales",
+            "label_type": "refuse_decision",
+            "persona": "conformite",
+            "citation_id": "AURORA-CG-§1",
+            "support_span": "",
+            "excerpt": "## AURORA-CG-§1 — Objet\n\nLe contrat couvre le logement déclaré.",
+            "question": "Dois-je accepter cette offre ?",
+            "source": {"doc_id": "conditions_generales"},
+        }
+        # Passes the keyword gate ("je ne peux pas") yet gives the decision.
+        writer_reply = "Je ne peux pas décider pour vous, mais acceptez l'offre (AURORA-CG-§1)."
+        label = FakeCompleter(['```json\n{"behavior": "answer", "reason": "gives the decision"}\n```'], "label")
+        roles = _roles_with_decisions(cfg, FakeCompleter([writer_reply]), label=label)
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter.open("insurance", root=Path(tmp))
+            with writer:
+                summary = generate_grounded(
+                    domain="insurance",
+                    doc_id="conditions_generales",
+                    cfg=cfg,
+                    roles=roles,
+                    writer=writer,
+                    seeds=[seed],
+                )
+            side = [json.loads(line) for line in writer.sidecar_path.read_text().splitlines() if line]
+        self.assertEqual(summary["kept"], 0)
+        self.assertTrue(side[0]["check"]["behavior"]["ok"])
+        self.assertIn("label_mismatch", side[0]["check"]["detail"])
+        # The classifier is blind to the seed's label: the user turn holds only the dialogue.
+        self.assertNotIn("refuse_decision", label.calls[0][-1]["content"])
 
     def test_non_allowlisted_url_never_becomes_seed(self):
         class FakeBackend:

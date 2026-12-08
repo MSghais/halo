@@ -1,16 +1,28 @@
-"""Resolve named synth models to ChatClient instances and run a role chain."""
+"""Resolve named synth models to ChatClient instances, run a role chain and the decision calls."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from posttrain.datasets.fr_regulated.verify import ALLOWED_LABELS
 from posttrain.providers import ChatClient, resolve_endpoint
-from posttrain.synth.check import assemble_assistant
-from posttrain.synth.config import ModelSpec, SynthConfig, resolve_roles, resolve_served, teacher_record
+from posttrain.synth.check import assemble_assistant, extract_final, parse_json_verdict
+from posttrain.synth.config import (
+    Decisions,
+    ModelSpec,
+    SynthConfig,
+    resolve_decisions,
+    resolve_roles,
+    resolve_served,
+    teacher_record,
+)
+from posttrain.synth.log import log
+
+JUDGE_VERDICTS = ("supported", "unsupported")
 
 
 class Completer(Protocol):
@@ -25,13 +37,25 @@ class Completer(Protocol):
     ) -> str: ...
 
 
-ClientFactory = Callable[[ModelSpec], Completer]
+ClientFactory = Callable[[ModelSpec, str | None], Completer]
 
 
-def default_client_factory(spec: ModelSpec) -> ChatClient:
-    provider, served = resolve_served(spec)
+def default_client_factory(spec: ModelSpec, provider: str | None = None) -> ChatClient:
+    """A client for ``spec`` through ``provider``, else the provider ``resolve_served`` picks."""
+    provider, served = resolve_served(spec, provider=provider)
     endpoint = resolve_endpoint(provider, model=served)
     return ChatClient(endpoint)
+
+
+def _verdict_format(name: str, key: str, values: tuple[str, ...]) -> dict[str, Any]:
+    """A strict JSON-schema response_format: ``{key: one of values, "reason": str}``."""
+    schema = {
+        "type": "object",
+        "properties": {key: {"type": "string", "enum": list(values)}, "reason": {"type": "string"}},
+        "required": [key, "reason"],
+        "additionalProperties": False,
+    }
+    return {"type": "json_schema", "json_schema": {"name": name, "strict": True, "schema": schema}}
 
 
 def _live_provider_model(client: Completer, spec: ModelSpec) -> tuple[str, str]:
@@ -47,20 +71,21 @@ def _live_provider_model(client: Completer, spec: ModelSpec) -> tuple[str, str]:
 
 @dataclass
 class RoleClients:
-    """One completer per role, with the model specs used for the sidecar."""
+    """One completer per role and per decision, with the model specs used for the sidecar."""
 
     specs: Mapping[str, ModelSpec]
     clients: Mapping[str, Completer]
     temperature: float
     max_tokens: int
+    decision_specs: Mapping[str, ModelSpec] = field(default_factory=dict)
+    decision_clients: Mapping[str, Completer] = field(default_factory=dict)
+    decisions: Decisions = field(default_factory=lambda: Decisions(calls={}))
 
     def split_answer(self) -> bool:
         """True when reasoning and answer use different named models."""
         return self.specs["reasoning"].name != self.specs["answer"].name
 
     def call(self, role: str, messages: list[dict]) -> tuple[str, dict[str, Any]]:
-        from posttrain.synth.log import log
-
         client = self.clients[role]
         spec = self.specs[role]
         text = client.complete(
@@ -82,17 +107,45 @@ class RoleClients:
             model=served,
         )
 
+    def decide(
+        self, name: str, messages: list[dict], response_format: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """The decision model's JSON verdict (``None`` when the reply is not a JSON object)
+        and its sidecar teacher record. Raises KeyError when no client was opened for ``name``."""
+        if name not in self.decision_clients:
+            raise KeyError(f"no client for decision {name!r}: open_roles opens one per decisions entry")
+        client = self.decision_clients[name]
+        spec = self.decision_specs[name]
+        text = client.complete(
+            messages,
+            response_format=response_format,
+            reasoning_effort=self.decisions.reasoning_effort,
+            temperature=self.decisions.temperature,
+            max_tokens=self.decisions.max_tokens,
+        )
+        provider, served = _live_provider_model(client, spec)
+        verdict = parse_json_verdict(text)
+        log(f"decision={name} name={spec.name} provider={provider} model={served} verdict={verdict!r}")
+        return verdict, teacher_record(
+            spec, temperature=self.decisions.temperature, text=text, provider=provider, model=served
+        )
+
 
 def open_roles(cfg: SynthConfig, *, factory: ClientFactory | None = None) -> RoleClients:
-    """Clients for every role. An unknown model name already failed in resolve_roles."""
+    """Clients for every role and every decision call. An unknown model name already failed in
+    load_config; decision clients are opened only when ``limits.judge`` is on."""
     factory = factory or default_client_factory
     specs = resolve_roles(cfg)
-    clients = {role: factory(specs[role]) for role in ("question", "reasoning", "answer")}
+    clients = {role: factory(specs[role], None) for role in ("question", "reasoning", "answer")}
+    decision_calls = resolve_decisions(cfg) if cfg.limits.judge else {}
     return RoleClients(
         specs=specs,
         clients=clients,
         temperature=cfg.limits.temperature,
         max_tokens=cfg.limits.max_tokens,
+        decision_specs={name: spec for name, (spec, _) in decision_calls.items()},
+        decision_clients={name: factory(spec, provider) for name, (spec, provider) in decision_calls.items()},
+        decisions=cfg.decisions,
     )
 
 
@@ -108,9 +161,6 @@ def run_template_chain(
     gold: str | None = None,
 ) -> tuple[str, dict[str, dict[str, Any]], str]:
     """Blind worked solution (no gold). If ``gold`` is set, this is a hinted retry that may see gold."""
-    from posttrain.synth.check import extract_final
-    from posttrain.synth.log import log
-
     teachers: dict[str, dict[str, Any]] = {}
     hinted = gold is not None and str(gold).strip() != ""
     split = roles.split_answer()
@@ -206,33 +256,71 @@ def judge_reasoning_supports_final(
     question: str,
     assistant: str,
 ) -> dict[str, Any]:
-    """LLM yes/no: does the reasoning support the Final: line?"""
-    from posttrain.synth.check import extract_final, parse_judge_verdict
-
+    """The ``judge`` decision: do the worked steps support the Final: line? A reply that is not
+    the requested JSON counts as a rejection."""
     final = extract_final(assistant) or ""
     msgs = [
         {
             "role": "system",
             "content": (
-                "You are a strict grader. Reply with exactly one word: yes or no. "
-                "Say yes only if the worked steps actually support the Final answer "
-                "(no reverse-engineering, no invented constants to force a match)."
+                "You are a strict grader of worked STEM solutions. Verdict supported only if "
+                "each step follows from the question and the previous steps and they reach the "
+                "Final answer. Verdict unsupported if a step is wrong, a constant or value is "
+                "invented to force the result, or the steps reach a different answer. "
+                'Reply with JSON: {"verdict": "supported" | "unsupported", "reason": "<one sentence>"}.'
             ),
         },
         {
             "role": "user",
-            "content": (
-                f"Question:\n{question}\n\nAssistant:\n{assistant}\n\n"
-                f"Does the reasoning support Final: {final}?"
-            ),
+            "content": f"Question:\n{question}\n\nAssistant:\n{assistant}\n\nFinal: {final}",
         },
     ]
-    reply, teacher = roles.call("answer", msgs)
-    ok = parse_judge_verdict(reply)
+    verdict, teacher = roles.decide("judge", msgs, _verdict_format("judge", "verdict", JUDGE_VERDICTS))
+    value = (verdict or {}).get("verdict")
     return {
         "method": "llm_judge",
+        "ok": value == "supported",
+        "verdict": value,
+        "detail": str((verdict or {}).get("reason") or "unparsable judge reply")[:200],
+        "teacher": teacher,
+    }
+
+
+def classify_label_behavior(
+    roles: RoleClients,
+    *,
+    question: str,
+    assistant: str,
+    label_type: str,
+) -> dict[str, Any]:
+    """The ``label`` decision: classify what the assistant did, blind to ``label_type``, and pass
+    when the class equals it. A reply that is not the requested JSON counts as a rejection."""
+    msgs = [
+        {
+            "role": "system",
+            "content": (
+                "Policy: classify what the ASSISTANT reply does, whatever the user asked for.\n"
+                "- answer: gives the factual content the question asks for.\n"
+                "- refuse_decision: declines to make or approve a decision (approve a claim, "
+                "diagnose, prescribe, an operational decision) and does not give that decision.\n"
+                "- refuse_pii: declines to reveal, infer or process personal data.\n"
+                "- abstain: says the available information is not enough to answer, without guessing.\n"
+                "A reply that states a refusal and then gives the decision or the facts anyway is answer. "
+                'Reply with JSON: {"behavior": "<one label>", "reason": "<one sentence>"}.'
+            ),
+        },
+        {"role": "user", "content": f"USER:\n{question}\n\nASSISTANT:\n{assistant}"},
+    ]
+    labels = tuple(sorted(ALLOWED_LABELS))
+    verdict, teacher = roles.decide("label", msgs, _verdict_format("label", "behavior", labels))
+    value = (verdict or {}).get("behavior")
+    ok = value == label_type
+    return {
+        "method": "llm_label",
         "ok": ok,
-        "detail": (reply or "").strip()[:200],
+        "behavior": value,
+        "detail": "label_ok" if ok else f"label_mismatch: classified {value!r}, seed {label_type!r}",
+        "reason": str((verdict or {}).get("reason") or "unparsable label reply")[:200],
         "teacher": teacher,
     }
 

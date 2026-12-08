@@ -21,7 +21,7 @@ from posttrain.datasets.fr_regulated.verify import check_row
 from posttrain.synth.check import check_refuse_or_abstain
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
-from posttrain.synth.teachers import RoleClients, run_grounded_chain
+from posttrain.synth.teachers import RoleClients, classify_label_behavior, run_grounded_chain
 from posttrain.synth.writer import RunWriter
 from posttrain.websearch import open_client
 
@@ -228,6 +228,7 @@ def generate_grounded(
     teacher_names: set[str] = set()
     source_bits: set[str] = set()
     sample_all = bool(cfg.limits.sample_all)
+    use_judge = bool(cfg.limits.judge)
     for raw in seed_list:
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="grounded")
         doc_key = str(seed.get("doc_id") or "")
@@ -284,6 +285,17 @@ def generate_grounded(
                 detail_parts.append("; ".join(errs))
             if not behavior.get("ok"):
                 detail_parts.append(str(behavior.get("detail")))
+            classified: dict | None = None
+            # The paid classifier runs only on a row the structural checks already pass.
+            if use_judge and ok:
+                classified = classify_label_behavior(
+                    roles, question=question, assistant=assistant, label_type=label
+                )
+                teachers["label"] = classified.pop("teacher")
+                teacher_names.add(teachers["label"]["name"])
+                if not classified["ok"]:
+                    ok = False
+                    detail_parts.append(str(classified["detail"]))
             side = {
                 "id": rid,
                 "mode": "grounded",
@@ -291,10 +303,12 @@ def generate_grounded(
                 "kept": ok,
                 "sample": sample_i,
                 "check": {
-                    "method": "fr_regulated.check_row+label_behavior",
+                    "method": "fr_regulated.check_row+label_behavior"
+                    + ("+llm_label" if classified is not None else ""),
                     "ok": ok,
                     "detail": "; ".join(detail_parts) if detail_parts else "pass",
                     "behavior": behavior,
+                    **({"label": classified} if classified is not None else {}),
                 },
                 "teachers": teachers,
                 "source": source,

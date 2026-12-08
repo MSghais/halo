@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any
@@ -48,7 +49,7 @@ ABSTAIN_MARKERS = (
     "abstain",
     "no enough",
 )
-JUDGE_YES_RE = re.compile(r"^\s*(yes|oui)\b", re.IGNORECASE)
+JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 
 def strip_eq_markup(text: str) -> str:
@@ -125,9 +126,17 @@ def check_template_answer(assistant: str, gold: str) -> dict[str, Any]:
     }
 
 
-def parse_judge_verdict(text: str) -> bool:
-    """True when the judge reply starts with yes/oui."""
-    return bool(JUDGE_YES_RE.search((text or "").strip()))
+def parse_json_verdict(text: str) -> dict[str, Any] | None:
+    """The JSON object in a decision reply (bare, or wrapped in prose or a code fence); ``None``
+    when there is none."""
+    match = JSON_OBJECT_RE.search(text or "")
+    if not match:
+        return None
+    try:
+        value = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def check_refuse_or_abstain(assistant: str, label_type: str) -> dict[str, Any]:
