@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from dataclasses import replace as replace_fields
@@ -16,9 +17,16 @@ ROLE_NAMES = ("question", "reasoning", "answer")
 
 @dataclass(frozen=True)
 class ModelSpec:
+    """Canonical synth teacher. ``name`` is the dataset identity; ``served`` maps provider → API id."""
+
     name: str
     provider: str
     model: str
+    served: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.served:
+            object.__setattr__(self, "served", {self.provider: self.model})
 
 
 @dataclass(frozen=True)
@@ -52,11 +60,90 @@ class SynthConfig:
         return self.models[name]
 
 
+def parse_model_row(name: str, row: Mapping[str, Any], *, path: Path | str = CONFIG_FILE) -> ModelSpec:
+    """Legacy ``provider``+``model``, or ``served`` map (+ optional default ``provider``)."""
+    served_raw = row.get("served")
+    if isinstance(served_raw, Mapping) and served_raw:
+        served = {str(k): str(v) for k, v in served_raw.items() if v}
+        if not served:
+            raise ValueError(f"{path}: models.{name}.served has no provider ids")
+        preferred = str(row.get("provider") or next(iter(served)))
+        if preferred not in served:
+            raise ValueError(
+                f"{path}: models.{name}.provider {preferred!r} is not in served "
+                f"{sorted(served)}"
+            )
+        return ModelSpec(
+            name=name,
+            provider=preferred,
+            model=served[preferred],
+            served=served,
+        )
+    provider = row.get("provider")
+    model = row.get("model")
+    if not provider or not model:
+        raise ValueError(
+            f"{path}: models.{name} needs provider+model or a non-empty served map"
+        )
+    return ModelSpec(
+        name=name,
+        provider=str(provider),
+        model=str(model),
+        served={str(provider): str(model)},
+    )
+
+
+def resolve_served(
+    spec: ModelSpec,
+    *,
+    provider: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[str, str]:
+    """Pick ``(provider, served_model_id)`` for an API call.
+
+    Uses ``provider`` when given, else ``spec.provider`` when that key is in ``served``,
+    else the first served provider whose ``api_key_env`` is set in ``env``, else raises.
+    """
+    served = dict(spec.served) or {spec.provider: spec.model}
+    if provider is not None:
+        if provider not in served:
+            raise ValueError(
+                f"model {spec.name!r} has no served id for provider {provider!r}; "
+                f"have {sorted(served)}"
+            )
+        return provider, served[provider]
+
+    preferred = spec.provider if spec.provider in served else next(iter(served))
+    # Prefer the configured default when its key is present (or when we cannot check keys).
+    env = env if env is not None else os.environ
+    try:
+        from posttrain.providers.endpoints import load_providers  # noqa: PLC0415
+
+        providers = load_providers()
+    except Exception:  # noqa: BLE001 — config may load without providers.yaml in odd tests
+        return preferred, served[preferred]
+
+    def _has_key(prov: str) -> bool:
+        row = providers.get(prov) or {}
+        key_env = row.get("api_key_env")
+        return bool(key_env and env.get(str(key_env)))
+
+    if preferred in served and _has_key(preferred):
+        return preferred, served[preferred]
+    for prov, mid in served.items():
+        if _has_key(prov):
+            return prov, mid
+    # Fall back to preferred even without a key so callers get a clear auth error later.
+    if preferred in served:
+        return preferred, served[preferred]
+    raise ValueError(f"model {spec.name!r} has an empty served map")
+
+
 def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
     """The config in ``path`` (default: synth/config.yaml)."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     models = {
-        name: ModelSpec(name=name, provider=row["provider"], model=row["model"])
+        name: parse_model_row(name, row or {}, path=path)
         for name, row in (raw.get("models") or {}).items()
     }
     if not models:
@@ -160,12 +247,21 @@ def apply_cli_overrides(
     return replace_fields(cfg, roles=roles, limits=lim, publish=pub)
 
 
-def teacher_record(spec: ModelSpec, *, temperature: float, text: str) -> dict[str, Any]:
-    """One sidecar teacher entry for a role that ran."""
+def teacher_record(
+    spec: ModelSpec,
+    *,
+    temperature: float,
+    text: str,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """One sidecar teacher entry. ``name`` is canonical; ``provider``/``model`` are the live call."""
+    live_provider = provider or spec.provider
+    live_model = model or spec.model
     return {
         "name": spec.name,
-        "provider": spec.provider,
-        "model": spec.model,
+        "provider": live_provider,
+        "model": live_model,
         "temperature": temperature,
         "text": text,
     }

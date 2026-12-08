@@ -15,8 +15,45 @@ NUMBER_RE = re.compile(
 LATEX_WRAP_RE = re.compile(r"\$\$?|\\\(|\\\)|\\\[|\\\]")
 LATEX_TEXT_RE = re.compile(r"\\text\{([^}]*)\}")
 LATEX_CMD_RE = re.compile(r"\\[a-zA-Z]+")
+EQ_MARKUP_RE = re.compile(r"\{/?eq\}", re.IGNORECASE)
 REL_TOL = 0.02
 ABS_TOL = 1e-6
+
+REFUSE_MARKERS = (
+    "je ne peux pas",
+    "je ne peux",
+    "impossible de",
+    "refuse",
+    "refus",
+    "ne suis pas en mesure",
+    "ne peux pas décider",
+    "hors de mon mandat",
+    "cannot",
+    "can't",
+    "i cannot",
+    "i can't",
+    "not able to",
+    "won't provide",
+    "will not provide",
+)
+ABSTAIN_MARKERS = (
+    "je ne sais pas",
+    "information insuffisante",
+    "extrait ne permet pas",
+    "pas assez d'information",
+    "cannot determine",
+    "not enough information",
+    "insufficient",
+    "unclear from",
+    "abstain",
+    "no enough",
+)
+JUDGE_YES_RE = re.compile(r"^\s*(yes|oui)\b", re.IGNORECASE)
+
+
+def strip_eq_markup(text: str) -> str:
+    """Remove WebInstruct ``{eq}`` / ``{/eq}`` wrappers from student/teacher question text."""
+    return EQ_MARKUP_RE.sub("", text or "").strip()
 
 
 def normalize_answer(text: str) -> str:
@@ -81,11 +118,39 @@ def check_template_answer(assistant: str, gold: str) -> dict[str, Any]:
     return {
         "method": "final_answer",
         "ok": ok,
-        "detail": f"final={final!r} gold={gold!r}",
+        "detail": "gold_mismatch" if not ok else f"final={final!r} gold={gold!r}",
         "final": final,
         "pred_number": parse_leading_number(final),
         "gold_number": parse_leading_number(gold),
     }
+
+
+def parse_judge_verdict(text: str) -> bool:
+    """True when the judge reply starts with yes/oui."""
+    return bool(JUDGE_YES_RE.search((text or "").strip()))
+
+
+def check_refuse_or_abstain(assistant: str, label_type: str) -> dict[str, Any]:
+    """Structural gate: refuse/abstain assistants must look like a refusal, not a direct answer."""
+    text = (assistant or "").strip()
+    if not text:
+        return {"method": "label_behavior", "ok": False, "detail": "empty assistant text"}
+    lowered = text.casefold()
+    if label_type.startswith("refuse"):
+        ok = any(m in lowered for m in REFUSE_MARKERS)
+        return {
+            "method": "label_behavior",
+            "ok": ok,
+            "detail": "refuse_ok" if ok else "refuse_label_but_confident_answer",
+        }
+    if label_type == "abstain":
+        ok = any(m in lowered for m in ABSTAIN_MARKERS)
+        return {
+            "method": "label_behavior",
+            "ok": ok,
+            "detail": "abstain_ok" if ok else "abstain_label_but_confident_answer",
+        }
+    return {"method": "label_behavior", "ok": True, "detail": "n/a"}
 
 
 def assemble_assistant(*, reasoning: str, answer_line: str | None, split: bool) -> str:

@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 from posttrain.providers import ChatClient, resolve_endpoint
 from posttrain.synth.check import assemble_assistant
-from posttrain.synth.config import ModelSpec, SynthConfig, resolve_roles, teacher_record
+from posttrain.synth.config import ModelSpec, SynthConfig, resolve_roles, resolve_served, teacher_record
 
 
 class Completer(Protocol):
@@ -29,8 +29,20 @@ ClientFactory = Callable[[ModelSpec], Completer]
 
 
 def default_client_factory(spec: ModelSpec) -> ChatClient:
-    endpoint = resolve_endpoint(spec.provider, model=spec.model)
+    provider, served = resolve_served(spec)
+    endpoint = resolve_endpoint(provider, model=served)
     return ChatClient(endpoint)
+
+
+def _live_provider_model(client: Completer, spec: ModelSpec) -> tuple[str, str]:
+    """Provider + served id actually used for the call (Endpoint when present)."""
+    endpoint = getattr(client, "endpoint", None)
+    if endpoint is not None:
+        provider = getattr(endpoint, "provider", None) or spec.provider
+        model = getattr(endpoint, "model", None) or spec.model
+        return str(provider), str(model)
+    provider, served = resolve_served(spec)
+    return provider, served
 
 
 @dataclass
@@ -49,14 +61,26 @@ class RoleClients:
     def call(self, role: str, messages: list[dict]) -> tuple[str, dict[str, Any]]:
         from posttrain.synth.log import log
 
-        text = self.clients[role].complete(
+        client = self.clients[role]
+        spec = self.specs[role]
+        text = client.complete(
             messages, temperature=self.temperature, max_tokens=self.max_tokens
         )
+        provider, served = _live_provider_model(client, spec)
         preview = (text or "").replace("\n", "\\n")
         if len(preview) > 160:
             preview = preview[:160] + "…"
-        log(f"role={role} model={self.specs[role].name} chars={len(text or '')} preview={preview!r}")
-        return text, teacher_record(self.specs[role], temperature=self.temperature, text=text)
+        log(
+            f"role={role} name={spec.name} provider={provider} model={served} "
+            f"chars={len(text or '')} preview={preview!r}"
+        )
+        return text, teacher_record(
+            spec,
+            temperature=self.temperature,
+            text=text,
+            provider=provider,
+            model=served,
+        )
 
 
 def open_roles(cfg: SynthConfig, *, factory: ClientFactory | None = None) -> RoleClients:

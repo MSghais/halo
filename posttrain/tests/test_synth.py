@@ -8,7 +8,15 @@ import unittest
 from pathlib import Path
 from posttrain.providers import ChatClient, resolve_endpoint
 from posttrain.synth.check import answers_match, check_template_answer, extract_final, normalize_answer
-from posttrain.synth.config import apply_cli_overrides, load_config, resolve_roles
+from posttrain.synth.config import (
+    ModelSpec,
+    apply_cli_overrides,
+    load_config,
+    parse_model_row,
+    resolve_roles,
+    resolve_served,
+    teacher_record,
+)
 from posttrain.synth.export import (
     build_dpo_rows,
     build_grpo_offline_rows,
@@ -72,7 +80,10 @@ class ConfigTests(unittest.TestCase):
             "kimi-k3.1-pro",
             "deepseek-v3",
         ):
-            self.assertEqual(cfg.model(name).provider, "nebius")
+            spec = cfg.model(name)
+            self.assertEqual(spec.provider, "nebius")
+            self.assertIn("nebius", spec.served)
+            self.assertEqual(spec.model, spec.served["nebius"])
 
     def test_cli_overrides_split_roles(self):
         cfg = apply_cli_overrides(
@@ -91,6 +102,54 @@ class ConfigTests(unittest.TestCase):
     def test_unknown_model_fails(self):
         with self.assertRaisesRegex(ValueError, "not one of"):
             apply_cli_overrides(load_config(), model="nope")
+
+    def test_legacy_provider_model_yaml_still_loads(self):
+        spec = parse_model_row(
+            "deepseek-v4-flash",
+            {"provider": "nebius", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"},
+        )
+        self.assertEqual(spec.name, "deepseek-v4-flash")
+        self.assertEqual(spec.provider, "nebius")
+        self.assertEqual(spec.model, "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+        self.assertEqual(spec.served, {"nebius": "deepseek-ai/DeepSeek-V4.1-Flash-1017"})
+
+    def test_multi_provider_same_canonical_name(self):
+        spec = parse_model_row(
+            "deepseek-v4-flash",
+            {
+                "provider": "nebius",
+                "served": {
+                    "nebius": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+                    "baseten": "deepseek-ai/DeepSeek-V4-Flash",
+                },
+            },
+        )
+        self.assertEqual(spec.name, "deepseek-v4-flash")
+        n_prov, n_model = resolve_served(spec, provider="nebius")
+        b_prov, b_model = resolve_served(spec, provider="baseten")
+        self.assertEqual(n_prov, "nebius")
+        self.assertEqual(b_prov, "baseten")
+        self.assertNotEqual(n_model, b_model)
+        rec_n = teacher_record(spec, temperature=0.4, text="a", provider=n_prov, model=n_model)
+        rec_b = teacher_record(spec, temperature=0.4, text="b", provider=b_prov, model=b_model)
+        self.assertEqual(rec_n["name"], "deepseek-v4-flash")
+        self.assertEqual(rec_b["name"], "deepseek-v4-flash")
+        self.assertEqual(rec_n["model"], n_model)
+        self.assertEqual(rec_b["model"], b_model)
+
+    def test_resolve_served_picks_provider_with_api_key(self):
+        spec = ModelSpec(
+            name="deepseek-v4-flash",
+            provider="nebius",
+            model="nebius-id",
+            served={"nebius": "nebius-id", "baseten": "baseten-id"},
+        )
+        prov, mid = resolve_served(spec, env={"BASETEN_API_KEY": "bk"})
+        self.assertEqual(prov, "baseten")
+        self.assertEqual(mid, "baseten-id")
+        prov2, mid2 = resolve_served(spec, env={"NEBIUS_API_KEY": "nk", "BASETEN_API_KEY": "bk"})
+        self.assertEqual(prov2, "nebius")
+        self.assertEqual(mid2, "nebius-id")
 
 
 class MetaTests(unittest.TestCase):
@@ -165,6 +224,11 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(side[0]["meta"]["domain"], "physics")
         self.assertEqual(side[0]["topic"], "physics")
         self.assertEqual(side[0]["answer_type"], "numeric")
+        teacher = side[0]["teachers"]["reasoning"]
+        self.assertEqual(teacher["name"], "deepseek-v4-flash")
+        self.assertEqual(teacher["provider"], "nebius")
+        self.assertTrue(teacher["model"])
+        self.assertIn("DeepSeek", teacher["model"])
 
     def test_mismatch_is_sidecar_only(self):
         cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
