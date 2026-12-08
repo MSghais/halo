@@ -12,6 +12,19 @@ from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports
 from posttrain.synth.log import log
 from posttrain.synth.merge import merge_train_and_sidecar, write_merged_domain
 
+# Licences that may keep the Hub card as apache-2.0 (or be listed alongside it).
+_PERMISSIVE_LICENSES = frozenset(
+    {
+        "apache-2.0",
+        "Apache-2.0",
+        "us-gov-public-domain",
+        "etalab-open-licence-2.0",
+        "ogl-v3.0",
+        "eu-reuse-cc-by-4.0",
+    }
+)
+_SHARE_ALIKE = frozenset({"cc-by-sa-4.0", "cc-by-nc-sa-4.0", "CC-BY-SA-4.0"})
+
 # Hub config_name → local filename under the domain out dir (train is special-cased).
 EXPORT_HUB_FILES: tuple[tuple[str, str], ...] = tuple(
     (name, f"{name}.jsonl") for name in EXPORT_NAMES
@@ -218,6 +231,45 @@ def _files_section(export_configs: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def collect_source_licenses(sidecar_path: Path) -> list[str]:
+    """Distinct ``source.license`` values from kept sidecar rows, sorted."""
+    if not sidecar_path.is_file():
+        return []
+    found: set[str] = set()
+    for row in read_jsonl(sidecar_path):
+        if not row.get("kept"):
+            continue
+        source = row.get("source") if isinstance(row.get("source"), dict) else {}
+        license_label = source.get("license")
+        if license_label:
+            found.add(str(license_label))
+    return sorted(found)
+
+
+def resolve_card_license(
+    licenses: Sequence[str],
+    *,
+    allow_share_alike: bool = False,
+) -> str:
+    """Hub card licence string; raises when share-alike appears without permission."""
+    labels = [str(x) for x in licenses if x]
+    share = [x for x in labels if x in _SHARE_ALIKE or "by-sa" in x.casefold() or "by-nc-sa" in x.casefold()]
+    if share and not allow_share_alike:
+        raise ValueError(
+            "sidecar holds share-alike licence "
+            f"{sorted(set(share))}; set publish.allow_share_alike: true to publish, "
+            "or drop those rows"
+        )
+    if not labels:
+        return "apache-2.0"
+    if all(x in _PERMISSIVE_LICENSES for x in labels) and not share:
+        return "apache-2.0"
+    if len(set(labels)) == 1:
+        return labels[0]
+    # Multiple licences including share-alike (explicitly allowed): list them.
+    return ", ".join(sorted(set(labels)))
+
+
 def dataset_card(
     *,
     domain: str,
@@ -227,16 +279,25 @@ def dataset_card(
     n_kept: int,
     train_bytes: int = 0,
     export_configs: Sequence[Mapping[str, Any]] | None = None,
+    licenses: Sequence[str] | None = None,
+    card_license: str | None = None,
 ) -> str:
     teacher_list = ", ".join(f"`{t}`" for t in teachers) if teachers else "(none)"
     lang_block = "- en\n- fr\n" if domain in {"insurance", "banking", "health_docs", "admin", "utilities", "fr_regulated"} else "- en\n"
     pretty = f"Halo Synth {domain.replace('_', ' ').title()}"
     exports = list(export_configs or ())
     configs_yaml = _yaml_configs_block(exports)
+    license_line = card_license or "apache-2.0"
+    present = list(licenses or [])
+    license_note = (
+        f"| Source licences | {', '.join(f'`{x}`' for x in present)} |\n"
+        if present
+        else ""
+    )
     return (
         "---\n"
         f"pretty_name: {pretty}\n"
-        "license: apache-2.0\n"
+        f"license: {license_line}\n"
         "task_categories:\n"
         "- text-generation\n"
         "language:\n"
@@ -281,7 +342,8 @@ def dataset_card(
         f"| Mode | `{mode}` |\n"
         f"| Kept SFT rows | {n_kept} |\n"
         f"| Teachers | {teacher_list} |\n"
-        f"| Sources | {source_note} |\n\n"
+        f"| Sources | {source_note} |\n"
+        f"{license_note}\n"
         f"{_files_section(exports)}\n"
         "## Load\n\n"
         "```python\n"
@@ -373,6 +435,10 @@ def publish_domain(
             "reason": "no kept rows — refusing to upload an empty train split (breaks the Hub viewer)",
             "merge": merge_info,
         }
+    source_licenses = collect_source_licenses(sidecar_path)
+    card_license = resolve_card_license(
+        source_licenses, allow_share_alike=settings.allow_share_alike
+    )
     api.create_repo(repo_id, repo_type="dataset", private=settings.private, exist_ok=True)
     _ensure_visibility(api, repo_id, private=settings.private)
     export_configs = list_export_configs(out_dir)
@@ -385,6 +451,8 @@ def publish_domain(
         n_kept=rows,
         train_bytes=train_bytes,
         export_configs=export_configs,
+        licenses=source_licenses,
+        card_license=card_license,
     )
     readme = out_dir / "README.md"
     readme.write_text(card, encoding="utf-8")

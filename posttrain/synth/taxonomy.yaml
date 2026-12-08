@@ -61,3 +61,19 @@ domains:
     caps:
       per_topic: 40
       per_difficulty: 60
+    # Source queries for coverage-driven web seeds (never question banks).
+    web:
+      domains:
+        - legifrance.gouv.fr
+        - europa.eu
+      topics:
+        objet: "objet du contrat assurance habitation"
+        garanties: "garanties assurance habitation"
+        exclusions: "exclusions assurance habitation"
+        sinistre: "déclaration sinistre assurance"
+        franchise: "franchise assurance habitation"
+        general: "code des assurances france"
+      difficulty_suffix:
+        easy: "définition"
+        medium: "règle applicable"
+        hard: "jurisprudence calcul"

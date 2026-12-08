@@ -11,6 +11,7 @@ from posttrain.synth.config import apply_cli_overrides, load_config
 from posttrain.synth.export import write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
 from posttrain.synth.log import log
+from posttrain.synth.meta import domain_spec
 from posttrain.synth.publish import (
     HUB_SIDECAR,
     HUB_TRAIN,
@@ -22,6 +23,7 @@ from posttrain.synth.publish import (
 )
 from posttrain.synth.teachers import open_roles
 from posttrain.synth.template import generate_template, snapshot_known_paths
+from posttrain.synth.webseeds import coverage_counts, require_grounded_web
 from posttrain.synth.writer import OUT_ROOT, RunWriter
 
 
@@ -74,6 +76,11 @@ def build_parser() -> argparse.ArgumentParser:
     gp.add_argument("--domain", default="insurance")
     gp.add_argument("--doc", default="conditions_generales", help="train doc stem")
     gp.add_argument("--web", default=None, help="optional Tavily query for allowlisted pages")
+    gp.add_argument(
+        "--web-coverage",
+        action="store_true",
+        help="fill under-covered taxonomy leaves via allowlisted web search",
+    )
     return p
 
 
@@ -106,6 +113,15 @@ def main(argv: list[str] | None = None) -> int:
     domain = args.domain
     out_dir = Path(args.out_root) / domain
     known_paths = snapshot_known_paths(out_dir)
+    web_coverage = bool(getattr(args, "web_coverage", False))
+    web_query = getattr(args, "web", None)
+    if args.mode == "template" and (web_coverage or web_query):
+        mode = str(domain_spec(domain).get("mode") or "template")
+        raise ValueError(
+            f"web search flags require a grounded domain; {domain!r} has mode {mode!r}"
+        )
+    if args.mode == "grounded" and (web_coverage or web_query):
+        require_grounded_web(domain)
     if args.mode == "template" and cfg.publish.enabled and cfg.publish.append:
         # Pull Hub fingerprints so a fresh local dir still skips published seeds.
         try:
@@ -132,6 +148,31 @@ def main(argv: list[str] | None = None) -> int:
                     log(f"skip_known: loaded {len(rows)} rows from hub {repo_id}/{hub_path}")
         except Exception as exc:  # noqa: BLE001 — Hub probe is best-effort before generate
             log(f"skip_known: hub probe skipped ({exc})")
+    # Count coverage before RunWriter truncates the local sidecar.
+    coverage = None
+    if args.mode == "grounded" and web_coverage:
+        count_paths = [out_dir / "sidecar.jsonl", out_dir / ".hub_sidecar.jsonl"]
+        if cfg.publish.enabled and cfg.publish.append:
+            try:
+                import os
+
+                from huggingface_hub import HfApi  # noqa: PLC0415
+
+                token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+                api = HfApi(token=token)
+                repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
+                if repo_exists(api, repo_id):
+                    download = default_hub_downloader(token)
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    rows = pull_hub_jsonl(repo_id, HUB_SIDECAR, download=download)
+                    if rows:
+                        dest = out_dir / ".hub_sidecar.jsonl"
+                        write_jsonl(dest, rows)
+                        log(f"web_coverage: loaded {len(rows)} hub sidecar rows from {repo_id}")
+            except Exception as exc:  # noqa: BLE001 — Hub probe is best-effort
+                log(f"web_coverage: hub sidecar probe skipped ({exc})")
+        coverage = coverage_counts(count_paths)
+        log(f"web_coverage: {sum(coverage.values())} kept rows across {len(coverage)} leaves")
     with RunWriter.open(domain, root=args.out_root) as writer:
         if args.mode == "template":
             summary = generate_template(
@@ -148,7 +189,9 @@ def main(argv: list[str] | None = None) -> int:
                 cfg=cfg,
                 roles=roles,
                 writer=writer,
-                web_query=args.web,
+                web_query=web_query,
+                web_coverage=web_coverage,
+                coverage=coverage,
             )
     summary["train_path"] = str(writer.train_path)
     summary["sidecar_path"] = str(writer.sidecar_path)

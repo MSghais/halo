@@ -55,6 +55,7 @@ class PublishSettings:
     repo: str = ""
     sidecar: bool = True
     append: bool = True  # pull existing Hub rows, dedupe-append, then republish
+    allow_share_alike: bool = False  # permit cc-by-sa rows on the Hub card
 
 
 @dataclass(frozen=True)
@@ -235,6 +236,7 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
             repo=str(pub.get("repo") or ""),
             sidecar=bool(pub.get("sidecar", True)),
             append=bool(pub.get("append", True)),
+            allow_share_alike=bool(pub.get("allow_share_alike", False)),
         ),
     )
 

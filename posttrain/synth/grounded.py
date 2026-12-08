@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +19,19 @@ from posttrain.datasets.fr_regulated.build_examples import (
 )
 from posttrain.datasets.fr_regulated.verify import check_row
 from posttrain.synth.check import check_refuse_or_abstain
+from posttrain.synth.claims import verify_claims
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
 from posttrain.synth.teachers import RoleClients, classify_label_behavior, run_grounded_chain
+from posttrain.synth.webseeds import (
+    plan_leaves,
+    require_grounded_web,
+    web_block,
+    web_seeds_for_leaves,
+)
 from posttrain.synth.writer import RunWriter
 from posttrain.websearch import open_client
+from posttrain.websearch.sanitize import sanitize_markdown
 
 QUESTIONS_FILE = (
     Path(__file__).resolve().parent.parent
@@ -138,11 +146,11 @@ def fetch_web_seeds(
     pages = client.search_pages(query, max_results=max_pages, domains=list(web_domains))
     seeds: list[dict[str, Any]] = []
     for i, page in enumerate(pages):
-        if not page.allowed or not (page.markdown or "").strip():
+        body = sanitize_markdown(page.markdown or "")
+        if not page.allowed or not body.strip():
             continue
         # Invent a citation-like heading so verify can see an id in the excerpt.
         cid = f"WEB-{i + 1}"
-        body = page.markdown.strip()
         excerpt = f"## {cid} — {page.title or 'page'}\n\n{body}"
         sections = parse_sections(excerpt)
         span = sections[0]["span"] if sections else body.split("\n\n")[0][:400]
@@ -163,6 +171,7 @@ def fetch_web_seeds(
                         "license": page.license,
                         "sha256": page.sha256,
                         "fetched_at": page.fetched_at,
+                        "query": query,
                     },
                 },
                 domain=domain,
@@ -187,6 +196,11 @@ def require_train_doc(domain: str, doc_id: str, holdout_ids: set[str] | None = N
     )
 
 
+def _is_web_seed(seed: Mapping[str, Any]) -> bool:
+    source = seed.get("source") or {}
+    return bool(isinstance(source, dict) and source.get("url"))
+
+
 def generate_grounded(
     *,
     domain: str,
@@ -195,31 +209,57 @@ def generate_grounded(
     roles: RoleClients,
     writer: RunWriter,
     web_query: str | None = None,
+    web_coverage: bool = False,
+    coverage: Mapping[tuple[str, str], int] | None = None,
     seeds: Iterable[dict[str, Any]] | None = None,
     search_client: Any | None = None,
 ) -> dict[str, Any]:
     templates = load_question_templates()
     # Empty question role uses stems; only an explicit question model writes questions.
     use_q_model = cfg.roles.get("question") is not None
+    client = search_client
 
     if seeds is None:
+        if web_coverage or web_query:
+            require_grounded_web(domain)
         pack = load_pack(domain)
         holdout_ids = {d["doc_id"] for d in pack.get("holdout") or []}
         doc = require_train_doc(domain, doc_id, holdout_ids)
         rng = random.Random(0)
-        seed_list = section_seeds(
-            domain=domain, doc=doc, templates=templates, n=cfg.limits.n, rng=rng
-        )
-        if web_query:
-            seed_list.extend(
-                fetch_web_seeds(
-                    domain=domain,
-                    query=web_query,
-                    max_pages=cfg.limits.max_pages,
-                    search_client=search_client,
-                )
+        budget = cfg.limits.n
+        web_list: list[dict[str, Any]] = []
+        if web_coverage:
+            client = client or open_client()
+            leaves = plan_leaves(domain, coverage or {}, budget)
+            web_list = web_seeds_for_leaves(
+                domain=domain,
+                leaves=leaves,
+                max_pages=cfg.limits.max_pages,
+                search_client=client,
+                templates=templates,
+            )[:budget]
+        elif web_query:
+            client = client or open_client()
+            block = web_block(domain)
+            domains = list(block.get("domains") or DEFAULT_WEB_DOMAINS)
+            web_list = fetch_web_seeds(
+                domain=domain,
+                query=web_query,
+                max_pages=cfg.limits.max_pages,
+                web_domains=domains,
+                search_client=client,
+            )[:budget]
+        remaining = max(0, budget - len(web_list))
+        manual = (
+            section_seeds(
+                domain=domain, doc=doc, templates=templates, n=remaining, rng=rng
             )
-            seed_list = seed_list[: cfg.limits.n]
+            if remaining
+            else []
+        )
+        # Web seeds reserved first; manuals fill the rest.
+        seed_list = list(web_list) + list(manual)
+        seed_list = seed_list[:budget]
     else:
         seed_list = list(seeds)
 
@@ -229,6 +269,7 @@ def generate_grounded(
     source_bits: set[str] = set()
     sample_all = bool(cfg.limits.sample_all)
     use_judge = bool(cfg.limits.judge)
+    claim_domains = list(web_block(domain).get("domains") or DEFAULT_WEB_DOMAINS)
     for raw in seed_list:
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="grounded")
         doc_key = str(seed.get("doc_id") or "")
@@ -286,6 +327,7 @@ def generate_grounded(
             if not behavior.get("ok"):
                 detail_parts.append(str(behavior.get("detail")))
             classified: dict | None = None
+            claim_check: dict[str, Any] | None = None
             # The paid classifier runs only on a row the structural checks already pass.
             if use_judge and ok:
                 classified = classify_label_behavior(
@@ -296,6 +338,23 @@ def generate_grounded(
                 if not classified["ok"]:
                     ok = False
                     detail_parts.append(str(classified["detail"]))
+            # Web answer rows: every factual claim must appear in retrieved allowlisted text.
+            if ok and label == "answer" and _is_web_seed(seed):
+                claim_client = client or open_client()
+                claim_check = verify_claims(
+                    assistant=assistant,
+                    search_client=claim_client,
+                    domains=claim_domains,
+                    max_pages=cfg.limits.max_pages,
+                )
+                if not claim_check["ok"]:
+                    ok = False
+                    detail_parts.append(str(claim_check.get("detail")))
+            check_method = "fr_regulated.check_row+label_behavior"
+            if classified is not None:
+                check_method += "+llm_label"
+            if claim_check is not None:
+                check_method += "+web_claims"
             side = {
                 "id": rid,
                 "mode": "grounded",
@@ -303,12 +362,12 @@ def generate_grounded(
                 "kept": ok,
                 "sample": sample_i,
                 "check": {
-                    "method": "fr_regulated.check_row+label_behavior"
-                    + ("+llm_label" if classified is not None else ""),
+                    "method": check_method,
                     "ok": ok,
                     "detail": "; ".join(detail_parts) if detail_parts else "pass",
                     "behavior": behavior,
                     **({"label": classified} if classified is not None else {}),
+                    **({"claims": claim_check} if claim_check is not None else {}),
                 },
                 "teachers": teachers,
                 "source": source,

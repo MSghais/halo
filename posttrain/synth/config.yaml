@@ -81,3 +81,4 @@ publish:
   repo: ""
   sidecar: true
   append: true  # if the Hub repo exists, pull + dedupe-append before republish; --replace overwrites
+  allow_share_alike: false  # refuse cc-by-sa (Wikipedia) unless explicitly enabled
