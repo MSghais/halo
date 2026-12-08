@@ -10,32 +10,59 @@ models:
     provider: nebius
     served:
       nebius: deepseek-ai/DeepSeek-V3
+      openrouter: deepseek/deepseek-chat
   deepseek-v4-flash:
     provider: nebius
     served:
       nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017
+      openrouter: deepseek/deepseek-v4.1-flash-1017
   glm-5.4:
     provider: nebius
     served:
       nebius: zai-org/GLM-5.4
+      openrouter: z-ai/glm-5.4
   minimax-m3.1-flash:
     provider: nebius
     served:
       nebius: MiniMaxAI/MiniMax-M3.1-Flash
+      openrouter: minimax/minimax-m3.1-flash
   inkling-2-small:
     provider: nebius
     served:
       nebius: thinkingmachines/Inkling-2-Small
+      openrouter: thinkingmachines/inkling-2-small
   kimi-k3.1-pro:
     provider: nebius
     served:
       nebius: moonshotai/Kimi-K3.1-Pro
+      openrouter: moonshotai/kimi-k3.1-pro
+  gpt-oss-safeguard-20b:
+    # Policy classifier: reads a written policy and labels the text against it.
+    provider: openrouter
+    served:
+      openrouter: openai/gpt-oss-safeguard-20b
 
 roles:
   all: deepseek-v4-flash
   question: null
   reasoning: null
   answer: null
+
+# Decision calls that keep or drop a generated row; skipped with limits.judge: false / --no-judge.
+# Each names a model and the provider to call it through, and returns a JSON verdict.
+# Pick a family other than the writer's: a model grading its own output favours it.
+#   judge: do the worked steps support the Final: line? (template mode, after the gold match)
+#   label: does the assistant answer, refuse or abstain, as its seed's label_type says? (grounded)
+decisions:
+  judge:
+    model: glm-5.4
+    provider: openrouter
+  label:
+    model: gpt-oss-safeguard-20b
+    provider: openrouter
+  temperature: 0.0
+  max_tokens: 2048
+  reasoning_effort: low
 
 limits:
   n: 200

@@ -1,7 +1,8 @@
 # OpenAI-compatible inference providers. base_url is the chat-completions root, model the
 # default served id (null: the caller must name one), api_key_env the variable that holds the key
 # (a gitignored .env; see .env.example). Ids and URLs come from each provider's docs: confirm the
-# id against its model list and its price before a full run.
+# id against its model list and its price before a full run. extra_body (optional) is merged into
+# every request body; the fields a caller passes win over it.
 version: 1
 
 providers:
@@ -17,3 +18,13 @@ providers:
     base_url: https://api.tokenfactory.nebius.com/v1
     model: deepseek-ai/DeepSeek-V3
     api_key_env: NEBIUS_API_KEY
+  openrouter:
+    # Routes one id to several upstream hosts: deny providers that train on prompts, and
+    # route only to hosts that honour every parameter sent (response_format, reasoning_effort).
+    base_url: https://openrouter.ai/api/v1
+    model: null
+    api_key_env: OPENROUTER_API_KEY
+    extra_body:
+      provider:
+        data_collection: deny
+        require_parameters: true

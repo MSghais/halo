@@ -22,9 +22,34 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import catalog_lib  # noqa: E402
+import convert  # noqa: E402
 import validate  # noqa: E402
 
 _BENCHMARKS_PATH = _ROOT / "hub" / "benchmarks.yaml"
+
+
+class ConvertSpec(unittest.TestCase):
+    def test_sharegpt_roles_and_system_column(self) -> None:
+        run = convert.converter_from_spec(
+            {"kind": "messages", "column": "c", "role_key": "from", "content_key": "value", "system_column": "s"}
+        )
+        out = run({"s": "sys", "c": [{"from": "human", "value": " q "}, {"from": "gpt", "value": "a"}]})
+        self.assertEqual(
+            [(m["role"], m["content"]) for m in out["messages"]],
+            [("system", "sys"), ("user", "q"), ("assistant", "a")],
+        )
+
+    def test_unusable_rows_are_dropped_whole(self) -> None:
+        run = convert.converter_from_spec(
+            {"kind": "columns", "user": "u", "assistant": "a", "max_total_chars": 10}
+        )
+        self.assertEqual(run({"u": "q", "a": ""})["messages"], [])
+        self.assertEqual(run({"u": "q", "a": "x" * 10})["messages"], [])
+        self.assertEqual(len(run({"u": "q", "a": "x" * 9})["messages"]), 2)
+
+    def test_unknown_kind_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            convert.converter_from_spec({"kind": "nope"})
 
 
 class CatalogRatioSemantics(unittest.TestCase):

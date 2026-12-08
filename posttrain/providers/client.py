@@ -38,9 +38,10 @@ class ChatClient:
     ) -> str:
         """The reply to one user turn or a full chat message list. Retries 429, 5xx and network errors with backoff;
         any other 4xx raises RuntimeError at once, since the endpoint will never accept it.
-        ``temperature`` and ``max_tokens`` are sent only when the caller passes them."""
+        ``temperature`` and ``max_tokens`` are sent only when the caller passes them; the
+        endpoint's ``extra_body`` fills the rest of the body."""
         messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
-        body: dict[str, Any] = {"model": self.endpoint.model, "messages": messages}
+        body: dict[str, Any] = {**self.endpoint.extra_body, "model": self.endpoint.model, "messages": messages}
         if reasoning_effort:
             body["reasoning_effort"] = reasoning_effort
         if response_format:

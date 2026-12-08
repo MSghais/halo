@@ -15,6 +15,8 @@ Not Halo training. Does not prove Modal accepts a YAML — still run Modal ::par
 from __future__ import annotations
 
 import argparse
+import itertools
+import json
 import re
 import sys
 from pathlib import Path
@@ -480,6 +482,14 @@ def rows_for_entry(
         except FileNotFoundError:
             if fixtures_only:
                 raise
+    if train.get("convert"):
+        # Halo trains on the converted file, so the raw Hub columns are not what to check.
+        path = checkout_file(str(as_list(train.get("halo_dataset"))[0]))
+        if not path.is_file():
+            raise FileNotFoundError(f"missing {path}; run: datasets/convert.py --entry {entry_id} -n 0")
+        with path.open(encoding="utf-8") as f:
+            rows = [json.loads(line) for line in itertools.islice(f, n)]
+        return rows, sorted(rows[0].keys()) if rows else []
     hf = train.get("hf_path")
     if not hf:
         raise ValueError(f"entry {entry_id} has no train.hf_path")

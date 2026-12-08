@@ -37,6 +37,7 @@ if str(DATASETS_DIR) not in sys.path:
     sys.path.insert(0, str(DATASETS_DIR))
 
 import agent_traces  # noqa: E402
+import contamination  # noqa: E402
 
 CATALOG_PATH = DATASETS_DIR / "catalog.yaml"
 OUT_DIR = DATASETS_DIR / "out"
@@ -140,8 +141,61 @@ CONVERTERS: dict[str, Callable[[dict], dict[str, Any]]] = {
 }
 
 
+ROLE_ALIASES = {"human": "user", "gpt": "assistant"}
+
+
+def converter_from_spec(spec: dict) -> Callable[[dict], dict[str, Any]]:
+    """Build a converter from a catalog ``train.convert`` block.
+
+    ``kind: columns`` maps a ``user`` and an ``assistant`` column (``system`` optional).
+    ``kind: messages`` reads a list of turns from ``column``; ``role_key`` / ``content_key``
+    name the turn fields and ``system_column`` prepends a row-level system prompt.
+    ``max_total_chars`` (either kind) drops a longer row whole instead of truncating it.
+    Raises ValueError on an unknown kind; a row missing a mapped column raises KeyError.
+    """
+    kind = spec.get("kind")
+    if kind == "columns":
+
+        def turns(row: dict) -> list[tuple[str, str]]:
+            system = [("system", row[spec["system"]])] if spec.get("system") else []
+            return system + [("user", row[spec["user"]]), ("assistant", row[spec["assistant"]])]
+
+    elif kind == "messages":
+
+        def turns(row: dict) -> list[tuple[str, str]]:
+            role_key = spec.get("role_key", "role")
+            content_key = spec.get("content_key", "content")
+            system = [("system", row[spec["system_column"]])] if spec.get("system_column") else []
+            return system + [(t[role_key], t[content_key]) for t in row[spec.get("column", "messages")]]
+
+    else:
+        raise ValueError(f"unknown convert.kind {kind!r}; use 'columns' or 'messages'")
+
+    limit = spec.get("max_total_chars")
+
+    def convert(row: dict) -> dict[str, Any]:
+        messages = []
+        for role, content in turns(row):
+            role = ROLE_ALIASES.get(role, role)
+            content = (content or "").strip()
+            if role == "system" and not content:
+                continue
+            if role not in ("system", "user", "assistant") or not content:
+                return {"messages": []}
+            messages.append({"role": role, "content": content})
+        too_long = limit and sum(len(m["content"]) for m in messages) > limit
+        if too_long or not messages or messages[-1]["role"] != "assistant":
+            return {"messages": []}
+        return {"messages": messages}
+
+    return convert
+
+
 def detect_converter(entry: dict) -> Callable[[dict], dict[str, Any]]:
     eid = entry.get("id")
+    spec = (entry.get("train") or {}).get("convert")
+    if spec:
+        return converter_from_spec(spec)
     if eid in CONVERTERS:
         return CONVERTERS[eid]
     fmt = (entry.get("train") or {}).get("format")
@@ -154,10 +208,14 @@ def detect_converter(entry: dict) -> Callable[[dict], dict[str, Any]]:
     raise ValueError(f"no converter for entry {eid!r} (format={fmt!r})")
 
 
-def stream_rows(hf_path: str, *, split: str, subset: str | None, n: int | None) -> list[dict]:
+def stream_rows(
+    hf_path: str, *, split: str, subset: str | None, n: int | None, revision: str | None = None
+) -> list[dict]:
     from datasets import load_dataset
 
     kwargs: dict[str, Any] = {"path": hf_path, "split": split, "streaming": True}
+    if revision:
+        kwargs["revision"] = revision
     if subset:
         kwargs["name"] = subset
     ds = load_dataset(**kwargs)
@@ -167,6 +225,16 @@ def stream_rows(hf_path: str, *, split: str, subset: str | None, n: int | None) 
             break
         out.append(dict(row))
     return out
+
+
+def benchmark_index(sources: list[dict]) -> contamination.BenchmarkIndex:
+    """Index every item of each ``convert.exclude_overlap`` source; a load failure raises."""
+    index = contamination.BenchmarkIndex()
+    for src in sources:
+        rows = stream_rows(src["hf_path"], split=src.get("split") or "test", subset=src.get("subset"), n=None)
+        for i, row in enumerate(rows):
+            index.add(src["hf_path"], i, contamination.item_text(row))
+    return index
 
 
 def convert_agent_traces(
@@ -298,11 +366,15 @@ def convert_entry(
         split=train.get("split") or "train",
         subset=train.get("subset"),
         n=n,
+        revision=train.get("revision"),
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{entry_id}.messages.jsonl"
+    exclude = (train.get("convert") or {}).get("exclude_overlap") or []
+    index = benchmark_index(exclude)
     written = 0
     skipped = 0
+    overlapping = 0
     with out_path.open("w", encoding="utf-8") as f:
         for row in rows:
             try:
@@ -318,6 +390,9 @@ def convert_entry(
             ):
                 skipped += 1
                 continue
+            if exclude and index.match(contamination.row_text(msg)):
+                overlapping += 1
+                continue
             f.write(json.dumps(msg, ensure_ascii=False) + "\n")
             written += 1
     meta = {
@@ -325,9 +400,11 @@ def convert_entry(
         "hf_path": train["hf_path"],
         "split": train.get("split") or "train",
         "subset": train.get("subset"),
+        "revision": train.get("revision"),
         "n_requested": n,
         "n_written": written,
         "n_skipped": skipped,
+        "n_dropped_overlap": overlapping,
         "output": str(out_path),
         "halo_ready_note": (
             "Set catalog halo_ready: true only after "

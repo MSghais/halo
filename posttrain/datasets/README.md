@@ -94,7 +94,9 @@ Atomic Hub rows stay in `entries[]` (one train and/or one eval role). Domains co
 | math | 5 (OpenR1, MetaMath, Hendrycks alg/geo, GSM8K train) | 2 (GSM8K test, MATH-500) | yes (OpenR1 only until others convert) |
 | code | 1 | 2 (HumanEval, MBPP) | no (convert alpaca first) |
 | finance | 1 | 1 (MMLU finance bundle) | no |
-| language | 0 | 1 (FrenchBench suite) | eval-only |
+| language | 1 (Scholar FR) | 1 (FrenchBench suite) | yes |
+| cyber | 1 (Heimdall) | 2 | yes, after `convert.py` |
+| reasoning | 1 (Bespoke-Stratos) | 3 | yes, after `convert.py` |
 | physics / engineering / biology | 2 each (filter + convert) | 2–3 (SuperGPQA field + MMLU-Pro + guards) | no (convert first) |
 | medicine | 3 (MedMCQA train, MedQA train, FrenchMedMCQA train) | 5 (MedQA primary, MedMCQA + MMLU-Pro health + FrenchMedMCQA secondary, MMLU clinical guard) | no (multiple-choice; convert first) |
 | science (umbrella) | 6 | 6 (incl. sub-domains, WMDP-bio monitor, TB-Science stretch) | no (MoT science: licence + length filter) |
@@ -145,6 +147,28 @@ Never put eval benchmarks (`train_policy: never`) into `dataset:`.
 | `halo_ready` | True if `halo_dataset` is non-empty / usable |
 
 `train_policy`: `ok` · `train_split_only` · `never`.
+
+## Conversion spec
+
+An entry whose Hub rows are not `messages` declares the shape under `train.convert`;
+`convert.py` writes `out/<entry>.messages.jsonl`, and `validate.py` checks that file.
+
+```yaml
+train:
+  hf_path: org/name
+  revision: <commit sha>
+  convert: {kind: columns, system: system, user: question, assistant: answer}
+  # or: {kind: messages, column: conversations, role_key: from, content_key: value,
+  #      system_column: system, max_total_chars: 8000}
+  halo_dataset: [posttrain/datasets/out/<entry>.messages.jsonl]
+```
+
+`human` / `gpt` roles map to `user` / `assistant`. A row with an empty turn, an unknown role,
+no final assistant turn or more than `max_total_chars` is dropped.
+
+```bash
+uv run --group local python datasets/convert.py --entry cyber_heimdall -n 0
+```
 
 ## Contamination
 

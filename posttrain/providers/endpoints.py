@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -18,6 +19,7 @@ class Endpoint:
     base_url: str
     model: str
     api_key: str
+    extra_body: Mapping[str, Any] = field(default_factory=dict)
 
 
 def load_providers() -> dict[str, dict]:
@@ -60,4 +62,5 @@ def resolve_endpoint(
         base_url=(base_url or row["base_url"]).rstrip("/"),
         model=resolved_model,
         api_key=resolved_key,
+        extra_body=dict(row.get("extra_body") or {}),
     )
