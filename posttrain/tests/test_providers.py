@@ -91,6 +91,16 @@ class ChatClientTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", fake.requests[0])
         self.assertEqual((fake.requests[1]["reasoning_effort"], fake.requests[1]["response_format"]), ("low", {"type": "json_object"}))
 
+    def test_sends_temperature_and_max_tokens_only_when_given(self):
+        fake = FakeJudge(["a", "b"])
+        self.addCleanup(fake.close)
+        client = self._client(fake)
+        client.complete("p")
+        client.complete("p", temperature=0.7, max_tokens=128)
+        self.assertNotIn("temperature", fake.requests[0])
+        self.assertNotIn("max_tokens", fake.requests[0])
+        self.assertEqual((fake.requests[1]["temperature"], fake.requests[1]["max_tokens"]), (0.7, 128))
+
 
 if __name__ == "__main__":
     unittest.main()

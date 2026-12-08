@@ -1,0 +1,43 @@
+# Named API writers for synthetic SFT data. Distinct from tracks/*/models.yaml teachers
+# (those are Base checkpoints for logit distillation and must share a tokenizer).
+# All ids below are Nebius Token Factory served models; confirm against Nebius before a full run.
+version: 1
+
+models:
+  deepseek-v3:
+    provider: nebius
+    model: deepseek-ai/DeepSeek-V3
+  deepseek-v4-flash:
+    provider: nebius
+    model: deepseek-ai/DeepSeek-V4.1-Flash-1017
+  glm-5.4:
+    provider: nebius
+    model: zai-org/GLM-5.4
+  minimax-m3.1-flash:
+    provider: nebius
+    model: MiniMaxAI/MiniMax-M3.1-Flash
+  inkling-2-small:
+    provider: nebius
+    model: thinkingmachines/Inkling-2-Small
+  kimi-k3.1-pro:
+    provider: nebius
+    model: moonshotai/Kimi-K3.1-Pro
+
+roles:
+  all: deepseek-v4-flash
+  question: null
+  reasoning: null
+  answer: null
+
+limits:
+  n: 200
+  samples: 1
+  temperature: 0.7
+  max_tokens: 1024
+  max_pages: 3
+
+publish:
+  enabled: true
+  private: false
+  repo: ""
+  sidecar: true

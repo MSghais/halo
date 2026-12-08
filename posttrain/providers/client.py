@@ -27,15 +27,28 @@ class ChatClient:
         with self._lock:
             return dict(self._usage)
 
-    def complete(self, prompt: str | list[dict], *, response_format: dict | None = None, reasoning_effort: str = "") -> str:
+    def complete(
+        self,
+        prompt: str | list[dict],
+        *,
+        response_format: dict | None = None,
+        reasoning_effort: str = "",
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> str:
         """The reply to one user turn or a full chat message list. Retries 429, 5xx and network errors with backoff;
-        any other 4xx raises RuntimeError at once, since the endpoint will never accept it."""
+        any other 4xx raises RuntimeError at once, since the endpoint will never accept it.
+        ``temperature`` and ``max_tokens`` are sent only when the caller passes them."""
         messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
         body: dict[str, Any] = {"model": self.endpoint.model, "messages": messages}
         if reasoning_effort:
             body["reasoning_effort"] = reasoning_effort
         if response_format:
             body["response_format"] = response_format
+        if temperature is not None:
+            body["temperature"] = temperature
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
         req = urllib.request.Request(
             f"{self.endpoint.base_url}/chat/completions",
             data=json.dumps(body).encode(),

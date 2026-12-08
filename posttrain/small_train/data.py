@@ -691,6 +691,55 @@ def load_rows(
     return rows[:k], rows[k:], stats
 
 
+def load_jsonl_mix(
+    path: Path | str,
+    n_train: int,
+    n_eval: int,
+    *,
+    seed: int = 0,
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Train / held-out rows from a messages JSONL (synth output). Held-out is a cut of the file."""
+    import random
+
+    path = Path(path)
+    if not path.is_file():
+        raise SystemExit(f"jsonl not found: {path}")
+    rows: list[dict] = []
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            obj = json.loads(line)
+            msgs = obj.get("messages")
+            if not isinstance(msgs, list) or len(msgs) < 2:
+                continue
+            rows.append({"messages": msgs, "source": path.stem, "id": obj.get("id")})
+    if not rows:
+        raise SystemExit(f"no messages rows in {path}")
+    rng = random.Random(seed)
+    rng.shuffle(rows)
+    if len(rows) < 2:
+        raise SystemExit(f"{path}: need at least 2 rows for train+held-out")
+    if len(rows) < n_train + n_eval:
+        log(f"[data] jsonl has {len(rows)} rows; requested train={n_train} eval={n_eval}")
+    n_eval_use = min(n_eval, max(1, len(rows) // 5), len(rows) - 1)
+    n_train_use = min(n_train, len(rows) - n_eval_use)
+    train = rows[:n_train_use]
+    evals = rows[n_train_use : n_train_use + n_eval_use]
+    stats = [
+        {
+            "source": f"jsonl:{path}",
+            "origin": "jsonl",
+            "rows_file": len(rows),
+            "train": len(train),
+            "eval": len(evals),
+            "path": str(path),
+        }
+    ]
+    return train, evals, stats
+
+
 def load_mix(
     sources: list[Source],
     n_train: int,

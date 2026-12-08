@@ -83,6 +83,11 @@ def _add_train_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--tag", default="")
     p.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
+    p.add_argument(
+        "--jsonl",
+        default="",
+        help="messages JSONL (e.g. synth physics train); needs --domain for eval tasks",
+    )
 
 
 def _cfg(args: argparse.Namespace, *, domain: str | None, sources: list[str] | None,
@@ -100,6 +105,7 @@ def _cfg(args: argparse.Namespace, *, domain: str | None, sources: list[str] | N
         full_bf16=not args.full_fp32, data_mode=args.data_mode,
         shuffle_buffer=args.shuffle_buffer, stream_timeout=args.stream_timeout,
         max_shards=args.max_shards, refresh_data=args.refresh_data,
+        jsonl=getattr(args, "jsonl", "") or None,
     )
     cfg["gpu"] = "local"
     cfg["progress"] = not args.no_progress  # tqdm bars; Modal keeps them off (non-TTY logs)
@@ -153,8 +159,8 @@ def _run_cells(cfgs: list[dict], runs_dir: Path) -> list[dict]:
 
 def cmd_train(args: argparse.Namespace) -> int:
     sources = cells.csv_list(args.sources)
-    if not args.domain and not sources:
-        raise SystemExit("pass --domain or --sources")
+    if not args.domain and not sources and not args.jsonl:
+        raise SystemExit("pass --domain, --sources, or --jsonl")
     cfg = _cfg(args, domain=args.domain, sources=sources, mode=args.mode, tasks=args.tasks,
                save_model=args.save_model)
     res = _run_cells([cfg], args.runs_dir)[0]

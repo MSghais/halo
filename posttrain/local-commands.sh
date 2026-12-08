@@ -67,7 +67,7 @@ train() {  # train <--domain|--sources> <value> [extra args]
   "${RUN[@]}" train "$kind" "$value" "${base[@]}" --tag "$tag" "$@"
 }
 
-train_custom() {  # train [--domain D | --sources IDS] [--student S] [--steps N] [--lr X] ... [--dry-run]
+train_custom() {  # train [--domain D | --sources IDS | --jsonl PATH] [--student S] [--steps N] [--lr X] ... [--dry-run]
   local extra=() dry=0 has_eval=0 has_tag=0 has_target=0 tag="" domain="" experiment="${EXPERIMENT:-0}"
   while (( $# )); do
     case "$1" in
@@ -77,12 +77,12 @@ train_custom() {  # train [--domain D | --sources IDS] [--student S] [--steps N]
       --tasks) extra+=("$1" "${2:?}"); has_eval=1; shift ;;
       --skip-lm-eval) extra+=("$1"); has_eval=1 ;;
       --tag) extra+=("$1" "${2:?}"); has_tag=1; tag="$2"; shift ;;
-      --domain|--sources) extra+=("$1" "${2:?}"); has_target=1; [[ "$1" == --domain ]] && domain="$2"; shift ;;
+      --domain|--sources|--jsonl) extra+=("$1" "${2:?}"); has_target=1; [[ "$1" == --domain ]] && domain="$2"; shift ;;
       *) extra+=("$1") ;;
     esac
     shift
   done
-  (( has_target )) || { echo "train needs --domain <name> or --sources <ids>" >&2; exit 1; }
+  (( has_target )) || { echo "train needs --domain <name>, --sources <ids>, or --jsonl <path>" >&2; exit 1; }
   local defaults=(--student "$STUDENT" --mode "$MODE" --n-train "$N_TRAIN" --n-eval "$N_EVAL"
     --max-length "$MAX_LENGTH" --batch-size 1 --grad-accum 4 --eval-batch-size 2
     --eval-points "$EVAL_POINTS" --no-progress)
@@ -140,9 +140,10 @@ Commands:
   smoke                    4-step run on UltraChat (~2 min), loss only
   experiment [flags]       base benchmarks (cached) -> train -> tuned benchmarks -> table
   baseline [flags]         base-model benchmarks only; cached tasks are not rerun
-  train [flags]            full control: domain/sources, student, steps, epochs, lr, ... (see below)
+  train [flags]            full control: domain/sources/jsonl, student, steps, epochs, lr, ... (see below)
   domain <name> [args]     train + before/after on a catalog domain (general, math, ...)
   sources <ids> [args]     train on specific catalog entries, e.g. math_gsm8k_train
+  synth <mode> [flags]     synthetic data (no GPU): template|grounded → datasets/out/synth/
   sweep <domains> [args]   one run per domain and per source, then a report
   report [tag]             markdown + csv table of finished runs
   logs <run id part>       step table of one run
@@ -150,13 +151,18 @@ Commands:
   trackio                  open the dashboard at http://127.0.0.1:7860
   help                     this text
 
-train flags (all optional except --domain or --sources; any local_run.py flag also passes through):
-  --domain D | --sources IDS     what to train on             --student S    model (see 'models')
+train flags (all optional except --domain, --sources, or --jsonl; any local_run.py flag also passes through):
+  --domain D | --sources IDS | --jsonl PATH   what to train on   --student S    model (see 'models')
   --steps N (0 = use epochs)     --epochs E                   --lr 1e-4      learning rate (0 = mode default)
   --lr-scheduler cosine          --warmup-ratio 0.03          --lora-r 16    --lora-alpha 32
   --batch-size 1  --grad-accum 4 --max-length 384             --n-train N    --n-eval N
   --eval-tasks gsm8k --eval-limit 50   --extra-tasks arc_easy  --skip-lm-eval
   --eval-points 4  --seed 0  --tag NAME  --mode qlora  --dry-run (print the command only)
+
+synth flags (keys in .env; no GPU):
+  template --domain physics [--n 200] [--model deepseek-v4-flash] [--reasoning-model glm-5.4] [--answer-model …]
+  grounded --domain insurance --doc conditions_generales [--web QUERY] [--no-publish]
+  # models in synth/config.yaml (all Nebius): deepseek-v4-flash, glm-5.4, minimax-m3.1-flash, inkling-2-small, kimi-k3.1-pro, deepseek-v3
 
 Env: STUDENT (minicpm5-1b | qwen2.5-0.5b | smollm2-360m), MODE, N_TRAIN, N_EVAL, MAX_LENGTH,
      EVAL_POINTS, EVAL_TASKS (e.g. gsm8k, arc_easy), EVAL_LIMIT, TAG.
@@ -172,6 +178,10 @@ Examples:
   EVAL_TASKS=gsm8k EVAL_LIMIT=50 bash posttrain/local-commands.sh domain math
   STUDENT=qwen2.5-0.5b bash posttrain/local-commands.sh sources code_python_alpaca
   bash posttrain/local-commands.sh sweep general,math --seed 1
+  bash posttrain/local-commands.sh synth template --domain physics --n 50 --no-publish
+  bash posttrain/local-commands.sh synth template --domain physics --reasoning-model glm-5.4 --answer-model deepseek-v4-flash --n 50 --no-publish
+  bash posttrain/local-commands.sh synth grounded --domain insurance --doc conditions_generales --no-publish
+  bash posttrain/local-commands.sh train --domain physics --jsonl datasets/out/synth/physics/train.jsonl --student qwen2.5-0.5b
 
 Base benchmark scores are cached per task in small_train/runs/baselines/<student>/ and reused by
 baseline, experiment and train (delete a task's file to rerun it).
@@ -211,6 +221,12 @@ case "$cmd" in
       | grep -E '\[lm-eval\] base|^base scores|^  |Error|error' ;;
   domain) train --domain "${1:?domain name}" "${@:2}" ;;
   sources) train --sources "${1:?entry ids}" "${@:2}" ;;
+  synth)
+    # No GPU. Load .env if present; run from repo root so `posttrain` imports resolve.
+    [[ -f "$HERE/.env" ]] && set -a && # shellcheck disable=SC1091
+      source "$HERE/.env" && set +a
+    mode="${1:?template or grounded}"; shift
+    (cd "$HERE/.." && "$PY" -m posttrain.synth.generate "$mode" "$@") ;;
   sweep)
     domains="${1:?domains}"; shift
     tag="${TAG:-sweep-$(date +%m%d-%H%M)}"

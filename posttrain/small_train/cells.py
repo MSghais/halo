@@ -62,6 +62,7 @@ def base_cfg(**kw) -> dict:
     cfg = {
         "domain": kw["domain"] or None,
         "sources": csv_list(kw["sources"]) or None,
+        "jsonl": kw.get("jsonl") or None,
         "student": kw["student"] or None,
         "mode": kw["mode"],
         "n_train": kw["n_train"],
@@ -98,8 +99,10 @@ def base_cfg(**kw) -> dict:
         "max_shards": kw.get("max_shards", 1),
         "refresh_data": bool(kw.get("refresh_data", False)),
     }
-    if not cfg["domain"] and not cfg["sources"]:
-        raise SystemExit("pass --domain or --sources")
+    if not cfg["domain"] and not cfg["sources"] and not cfg["jsonl"]:
+        raise SystemExit("pass --domain, --sources, or --jsonl")
+    if cfg["jsonl"] and not cfg["domain"]:
+        raise SystemExit("--jsonl needs --domain for the frozen eval tasks")
     if cfg["mode"] not in MODES:
         raise SystemExit(f"--mode must be one of {', '.join(MODES)}")
     cfg["run_id"] = run_id(cfg)

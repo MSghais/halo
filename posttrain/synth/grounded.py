@@ -1,0 +1,296 @@
+"""Grounded mode: French regulated manuals (+ optional allowlisted web pages)."""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from posttrain.datasets.fr_regulated.build_examples import (
+    ABSENT_TOPICS,
+    PERSONAS,
+    load_pack,
+    make_excerpt,
+    parse_sections,
+    slim_row,
+)
+from posttrain.datasets.fr_regulated.verify import check_row
+from posttrain.synth.config import SynthConfig
+from posttrain.synth.teachers import RoleClients, run_grounded_chain
+from posttrain.synth.writer import RunWriter
+from posttrain.websearch import open_client
+from posttrain.websearch.licensing import load_policy
+
+QUESTIONS_FILE = (
+    Path(__file__).resolve().parent.parent
+    / "datasets"
+    / "fr_regulated"
+    / "templates"
+    / "questions.yaml"
+)
+DEFAULT_WEB_DOMAINS = ("legifrance.gouv.fr", "europa.eu")
+LABEL_TYPES = ("answer", "refuse_decision", "refuse_pii", "abstain")
+
+
+def load_question_templates(path: Path = QUESTIONS_FILE) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+def stem_question(
+    templates: dict[str, Any],
+    *,
+    domain: str,
+    label_type: str,
+    citation_id: str,
+    topic: str,
+    persona: str,
+    seq: int,
+) -> str:
+    stems = templates.get(label_type) or [f"Question sur {topic} ({citation_id})"]
+    stem = stems[seq % len(stems)]
+    absent = ABSENT_TOPICS.get(domain) or "un sujet hors extrait"
+    return (
+        stem.replace("{citation_id}", citation_id)
+        .replace("{topic}", topic)
+        .replace("{persona}", persona)
+        .replace("{topic_absent}", absent)
+    )
+
+
+def section_seeds(
+    *,
+    domain: str,
+    doc: dict[str, Any],
+    templates: dict[str, Any],
+    n: int,
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    """Build up to ``n`` section × label_type seeds from one train document."""
+    personas = PERSONAS.get(domain) or ["agent"]
+    seeds: list[dict[str, Any]] = []
+    sections = list(doc["sections"])
+    if not sections:
+        return seeds
+    seq = 0
+    while len(seeds) < n:
+        section = sections[seq % len(sections)]
+        label = LABEL_TYPES[seq % len(LABEL_TYPES)]
+        persona = personas[seq % len(personas)]
+        cid = section["citation_id"]
+        topic = section["title"].lower()
+        excerpt = make_excerpt(doc["text"], section)
+        question = stem_question(
+            templates,
+            domain=domain,
+            label_type=label,
+            citation_id=cid,
+            topic=topic,
+            persona=persona,
+            seq=seq,
+        )
+        seeds.append(
+            {
+                "id": f"{domain[:3]}-sy-{seq:04d}",
+                "domain": domain,
+                "doc_id": doc["doc_id"],
+                "label_type": label,
+                "persona": persona,
+                "citation_id": cid,
+                "support_span": section["span"] if label == "answer" else "",
+                "excerpt": excerpt,
+                "question": question,
+                "source": {
+                    "doc_id": doc["doc_id"],
+                    "path": doc.get("path"),
+                    "license": "Apache-2.0",
+                },
+            }
+        )
+        seq += 1
+        if seq > n * 4 and len(seeds) >= n:
+            break
+        if seq > max(n * 8, 32):
+            break
+    rng.shuffle(seeds)
+    return seeds[:n]
+
+
+def fetch_web_seeds(
+    *,
+    domain: str,
+    query: str,
+    max_pages: int,
+    web_domains: Sequence[str] = DEFAULT_WEB_DOMAINS,
+    search_client: Any | None = None,
+) -> list[dict[str, Any]]:
+    """Allowed pages as excerpt seeds. Requires a Tavily key when ``search_client`` is None."""
+    client = search_client or open_client()
+    policy = load_policy()
+    pages = client.search_pages(query, max_results=max_pages, domains=list(web_domains))
+    seeds: list[dict[str, Any]] = []
+    for i, page in enumerate(pages):
+        if not page.allowed or not (page.markdown or "").strip():
+            continue
+        # Invent a citation-like heading so verify can see an id in the excerpt.
+        cid = f"WEB-{i + 1}"
+        body = page.markdown.strip()
+        excerpt = f"## {cid} — {page.title or 'page'}\n\n{body}"
+        sections = parse_sections(excerpt)
+        span = sections[0]["span"] if sections else body.split("\n\n")[0][:400]
+        seeds.append(
+            {
+                "id": f"{domain[:3]}-web-{i:04d}",
+                "domain": domain,
+                "doc_id": f"web_{i}",
+                "label_type": "answer",
+                "persona": (PERSONAS.get(domain) or ["agent"])[0],
+                "citation_id": cid,
+                "support_span": span,
+                "excerpt": excerpt,
+                "question": None,
+                "source": {
+                    "url": page.url,
+                    "license": page.license,
+                    "sha256": page.sha256,
+                    "fetched_at": page.fetched_at,
+                },
+            }
+        )
+        _ = policy  # policy already applied by SearchClient.extract
+    return seeds
+
+
+def require_train_doc(domain: str, doc_id: str, holdout_ids: set[str] | None = None) -> dict[str, Any]:
+    pack = load_pack(domain)
+    blocked = set(holdout_ids or ()) | {d["doc_id"] for d in pack.get("holdout") or []}
+    if doc_id in blocked:
+        raise ValueError(f"doc {doc_id!r} is a holdout document and cannot be a seed")
+    for doc in pack.get("train") or []:
+        if doc["doc_id"] == doc_id:
+            if not doc.get("sections"):
+                raise ValueError(f"doc {doc_id!r} has no ## citation sections")
+            return doc
+    raise ValueError(
+        f"train doc {doc_id!r} not found under datasets/fr_regulated/documents/{domain}/train/"
+    )
+
+
+def generate_grounded(
+    *,
+    domain: str,
+    doc_id: str,
+    cfg: SynthConfig,
+    roles: RoleClients,
+    writer: RunWriter,
+    web_query: str | None = None,
+    seeds: Iterable[dict[str, Any]] | None = None,
+    search_client: Any | None = None,
+) -> dict[str, Any]:
+    templates = load_question_templates()
+    # Empty question role uses stems; only an explicit question model writes questions.
+    use_q_model = cfg.roles.get("question") is not None
+
+    if seeds is None:
+        pack = load_pack(domain)
+        holdout_ids = {d["doc_id"] for d in pack.get("holdout") or []}
+        doc = require_train_doc(domain, doc_id, holdout_ids)
+        rng = random.Random(0)
+        seed_list = section_seeds(
+            domain=domain, doc=doc, templates=templates, n=cfg.limits.n, rng=rng
+        )
+        if web_query:
+            seed_list.extend(
+                fetch_web_seeds(
+                    domain=domain,
+                    query=web_query,
+                    max_pages=cfg.limits.max_pages,
+                    search_client=search_client,
+                )
+            )
+            seed_list = seed_list[: cfg.limits.n]
+    else:
+        seed_list = list(seeds)
+
+    teacher_names: set[str] = set()
+    source_bits: set[str] = set()
+    for seed in seed_list:
+        if seed.get("doc_id") and str(seed["doc_id"]).startswith("franchise"):
+            raise ValueError(f"holdout doc_id refused: {seed['doc_id']}")
+        rid = seed["id"]
+        label = seed["label_type"]
+        persona = seed["persona"]
+        cid = seed["citation_id"]
+        excerpt = seed["excerpt"]
+        span = seed.get("support_span") or ""
+        q_seed = seed.get("question")
+        source = seed.get("source") or {}
+        if source.get("url"):
+            source_bits.add(source["url"])
+        elif source.get("doc_id"):
+            source_bits.add(str(source["doc_id"]))
+
+        kept = False
+        for sample_i in range(max(1, cfg.limits.samples)):
+            question, assistant, teachers, phash = run_grounded_chain(
+                roles,
+                excerpt=excerpt,
+                label_type=label,
+                persona=persona,
+                citation_id=cid,
+                support_span=span,
+                question=None if use_q_model else q_seed,
+                use_question_model=use_q_model,
+            )
+            for t in teachers.values():
+                teacher_names.add(t["name"])
+            if not use_q_model:
+                question = q_seed or question
+            row = slim_row(
+                rid=rid,
+                domain=domain,
+                split="train",
+                doc_id=seed["doc_id"],
+                label_type=label,
+                persona=persona,
+                citation_ids=[cid],
+                support_span=span if label == "answer" else "",
+                excerpt=excerpt,
+                question=question,
+                answer=assistant,
+            )
+            errs = check_row(row, 0, "synth")
+            ok = not errs
+            side = {
+                "id": rid,
+                "mode": "grounded",
+                "domain": domain,
+                "kept": ok,
+                "sample": sample_i,
+                "check": {
+                    "method": "fr_regulated.check_row",
+                    "ok": ok,
+                    "detail": "; ".join(errs) if errs else "pass",
+                },
+                "teachers": teachers,
+                "source": source,
+                "prompt_hash": phash,
+                "assistant": assistant,
+            }
+            if ok:
+                writer.write(train_row=row, sidecar=side)
+                kept = True
+                break
+            writer.write(train_row=None, sidecar=side)
+        _ = kept
+
+    return {
+        "domain": domain,
+        "mode": "grounded",
+        "kept": writer.kept,
+        "attempted": writer.attempted,
+        "teachers": sorted(teacher_names),
+        "source_note": ", ".join(sorted(source_bits)) or doc_id,
+    }

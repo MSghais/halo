@@ -618,9 +618,11 @@ def detach_trainer(trainer):
 
 def resolve_cell(cfg: dict) -> tuple[list, list[str], list[str]]:
     """(sources, skipped, lm-eval tasks) for a cell config; logs the eval benchmarks with no lm-eval task."""
-    if cfg.get("sources"):
+    if cfg.get("jsonl"):
+        sources, skipped = [], []
+    elif cfg.get("sources"):
         sources = catalog_data.sources_by_ids(cfg["sources"])
-        skipped: list[str] = []
+        skipped = []
     else:
         sources, skipped = catalog_data.domain_sources(cfg["domain"], halo_only=cfg.get("halo_only", False))
     tasks, skipped_benchmarks = catalog_data.cell_tasks(
@@ -693,13 +695,15 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
     student, spec = student_spec(cfg.get("student"))
     seed = int(cfg.get("seed", 0))
     sources, skipped, tasks = resolve_cell(cfg)
+    jsonl = cfg.get("jsonl")
     result.update({"student": student, "model": spec["model_name_or_path"],
-                   "sources": [s.entry_id for s in sources], "skipped_sources": skipped,
+                   "sources": [s.entry_id for s in sources] if sources else ([f"jsonl:{jsonl}"] if jsonl else []),
+                   "skipped_sources": skipped,
                    "lm_eval_tasks": tasks})
 
     progress = bool(cfg.get("progress"))
     log = catalog_data.log
-    eval_only = not sources and bool(tasks)
+    eval_only = not sources and not jsonl and bool(tasks)
     run_lm_eval = bool(tasks) and (eval_only or not cfg.get("skip_lm_eval"))
     if eval_only:
         shown = "eval only (no train sources)"
@@ -707,8 +711,9 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
         shown = str(tasks)
     else:
         shown = "skipped"
+    src_count = len(sources) if sources else (1 if jsonl else 0)
     log(f"[cell] {cfg['run_id']}: student {student} ({spec['model_name_or_path']}), mode {mode}, "
-        f"{len(sources)} source(s), lm-eval {shown}")
+        f"{src_count} source(s), lm-eval {shown}")
     if eval_only:
         log(f"[cell] {cfg.get('domain') or 'this cell'} has no train sources; "
             "scoring the base model. A benchmark that is not cached is downloaded.")
@@ -722,22 +727,29 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
             "tasks": catalog_data.compare_scores(base_scores, {}),
         }
         return
-    if not sources:
+    if not sources and not jsonl:
         raise SystemExit("no trainable sources resolved and no eval tasks")
 
     # ---- data
-    log(f"[data] loading {cfg['n_train']} train + {cfg['n_eval']} held-out rows "
-        f"from {len(sources)} source(s)")
-    limits = catalog_data.DataLimits(
-        mode=cfg.get("data_mode", "auto"),
-        shuffle_buffer=cfg.get("shuffle_buffer", 5000),
-        stream_timeout=cfg.get("stream_timeout", 120.0),
-        max_shards=cfg.get("max_shards", 1),
-        refresh=bool(cfg.get("refresh_data")),
-    )
-    train_rows, eval_rows, stats = catalog_data.load_mix(
-        sources, cfg["n_train"], cfg["n_eval"], seed=seed, limits=limits, progress=progress,
-    )
+    if jsonl:
+        log(f"[data] loading {cfg['n_train']} train + {cfg['n_eval']} held-out rows "
+            f"from jsonl {jsonl}")
+        train_rows, eval_rows, stats = catalog_data.load_jsonl_mix(
+            jsonl, cfg["n_train"], cfg["n_eval"], seed=seed,
+        )
+    else:
+        log(f"[data] loading {cfg['n_train']} train + {cfg['n_eval']} held-out rows "
+            f"from {len(sources)} source(s)")
+        limits = catalog_data.DataLimits(
+            mode=cfg.get("data_mode", "auto"),
+            shuffle_buffer=cfg.get("shuffle_buffer", 5000),
+            stream_timeout=cfg.get("stream_timeout", 120.0),
+            max_shards=cfg.get("max_shards", 1),
+            refresh=bool(cfg.get("refresh_data")),
+        )
+        train_rows, eval_rows, stats = catalog_data.load_mix(
+            sources, cfg["n_train"], cfg["n_eval"], seed=seed, limits=limits, progress=progress,
+        )
     result["overlap"] = catalog_data.check_overlap(
         catalog_data.eval_domains(cfg.get("domain"), sources), train_rows + eval_rows)
     # Benchmark tables are copied into the report; drop the datasets before tokenising.
