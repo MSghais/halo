@@ -1,0 +1,263 @@
+"""N-gram decontamination of synth rows against hub eval benchmarks.
+
+Uses ``posttrain.datasets.contamination.BenchmarkIndex`` (13-gram coverage) so synth
+filter matches the same overlap rule as catalog train/eval checks.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from posttrain.datasets.contamination import BenchmarkIndex, item_text
+from posttrain.layout import HUB_DIR
+from posttrain.synth.log import log
+from posttrain.synth.merge import user_fingerprint
+from posttrain.synth.ngrams import jaccard, ngrams
+
+BENCHMARKS_PATH = HUB_DIR / "benchmarks.yaml"
+
+# Physics-relevant evals from hub/benchmarks.yaml (competition score risk for WebInstruct).
+PHYSICS_BENCHMARK_IDS: tuple[str, ...] = (
+    "supergpqa_physics",
+    "mmlu_pro_physics",
+    "mmlu_college_physics",
+    "mmlu_high_school_physics",
+    "mmlu_conceptual_physics",
+    "physics_gre_all_multiple_choice",
+    "hle_diamond_physics",
+)
+
+DOMAIN_BENCHMARKS: dict[str, tuple[str, ...]] = {
+    "physics": PHYSICS_BENCHMARK_IDS,
+}
+
+
+@dataclass
+class EvalCorpus:
+    """Indexed eval prompts for one domain (or an injected test corpus)."""
+
+    index: BenchmarkIndex = field(default_factory=BenchmarkIndex)
+    n_docs: int = 0
+
+    @property
+    def docs(self) -> int:
+        """Compat for stats that used ``len(corpus.docs)``."""
+        return self.n_docs
+
+
+def load_benchmarks_yaml(path: Path = BENCHMARKS_PATH) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    benches = data.get("benchmarks") or {}
+    if not isinstance(benches, dict):
+        raise ValueError(f"{path}: benchmarks must be a mapping")
+    return benches
+
+
+def extract_row_text(row: Mapping[str, Any]) -> str:
+    """Best-effort question/prompt text from a Hub eval row."""
+    text = item_text(dict(row))
+    if text.strip():
+        return text.strip()
+    for key in ("question", "prompt", "input", "text"):
+        val = row.get(key)
+        if isinstance(val, list) and val:
+            parts: list[str] = []
+            for turn in val:
+                if isinstance(turn, dict) and turn.get("role") == "user":
+                    parts.append(str(turn.get("content") or ""))
+            if parts:
+                return "\n".join(parts).strip()
+    return ""
+
+
+def _row_matches_benchmark(benchmark_id: str, row: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
+    """Subset filters when one Hub dataset backs several catalog ids."""
+    if benchmark_id == "supergpqa_physics":
+        return str(row.get("field") or "") == "Physics"
+    if benchmark_id == "mmlu_pro_physics":
+        cat = str(row.get("category") or row.get("subject") or "").casefold()
+        return "physics" in cat
+    if benchmark_id.startswith("hle_diamond_"):
+        blob = " ".join(
+            str(row.get(k) or "")
+            for k in ("category", "subject", "field", "discipline", "raw_subject")
+        ).casefold()
+        return "physics" in blob
+    _ = spec
+    return True
+
+
+def load_hub_benchmark_texts(
+    benchmark_id: str,
+    spec: Mapping[str, Any],
+    *,
+    max_rows: int | None = None,
+) -> list[str]:
+    """Stream question texts from a Hub dataset named in benchmarks.yaml."""
+    hf = spec.get("hf_dataset")
+    if not hf:
+        return []
+    from datasets import load_dataset  # noqa: PLC0415
+
+    split = str(spec.get("split") or "test")
+    config = spec.get("config")
+    kwargs: dict[str, Any] = {"split": split, "streaming": True}
+    if config:
+        kwargs["name"] = config
+    log(f"decontam: loading {benchmark_id} ← {hf} split={split} config={config!r}")
+    ds = load_dataset(str(hf), **kwargs)
+    texts: list[str] = []
+    for row in ds:
+        if not _row_matches_benchmark(benchmark_id, row, spec):
+            continue
+        text = extract_row_text(row)
+        if not text:
+            continue
+        texts.append(text)
+        if max_rows is not None and len(texts) >= max_rows:
+            break
+    return texts
+
+
+def build_eval_corpus(
+    domain: str,
+    *,
+    benches: Mapping[str, Any] | None = None,
+    max_per_benchmark: int | None = None,
+    injected: Sequence[tuple[str, str]] | None = None,
+) -> EvalCorpus:
+    """Load (or inject) eval question texts for ``domain`` into a BenchmarkIndex."""
+    corpus = EvalCorpus()
+    pairs: list[tuple[str, str]]
+    if injected is not None:
+        pairs = [(bid, text) for bid, text in injected if text.strip()]
+    else:
+        benches = benches or load_benchmarks_yaml()
+        ids = DOMAIN_BENCHMARKS.get(domain) or ()
+        pairs = []
+        for bid in ids:
+            spec = benches.get(bid)
+            if not isinstance(spec, Mapping):
+                log(f"decontam: skip unknown benchmark {bid!r}")
+                continue
+            if not spec.get("hf_dataset"):
+                log(f"decontam: skip {bid} (no hf_dataset)")
+                continue
+            try:
+                texts = load_hub_benchmark_texts(bid, spec, max_rows=max_per_benchmark)
+            except Exception as exc:  # noqa: BLE001 — Hub probe must not kill the filter
+                log(f"decontam: failed {bid}: {exc}")
+                continue
+            for text in texts:
+                pairs.append((bid, text))
+            log(f"decontam: {bid} → {len(texts)} texts")
+
+    per_bench: dict[str, int] = {}
+    for bid, text in pairs:
+        idx = per_bench.get(bid, 0)
+        if corpus.index.add(bid, idx, text):
+            per_bench[bid] = idx + 1
+            corpus.n_docs += 1
+    return corpus
+
+
+def check_question_contamination(question: str, corpus: EvalCorpus) -> dict[str, Any]:
+    """Flag when BenchmarkIndex reports exact or near overlap with an eval item."""
+    q = (question or "").strip()
+    hits = corpus.index.match(q)
+    if not hits:
+        return {
+            "ok": True,
+            "detail": "clean",
+            "n": corpus.index.n,
+            "benchmarks": [],
+            "kinds": [],
+        }
+    benches = sorted({b for b, _, _ in hits})
+    kinds = sorted({k for _, _, k in hits})
+    detail = "exact_overlap" if "exact" in kinds else "near_overlap"
+    return {
+        "ok": False,
+        "detail": detail,
+        "n": corpus.index.n,
+        "benchmarks": benches,
+        "kinds": kinds,
+    }
+
+
+def near_duplicate_ids(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    jaccard_threshold: float = 0.8,
+) -> set[str]:
+    """Ids to drop as near-duplicates of an earlier *other* id (not multi-sample siblings)."""
+    drop: set[str] = set()
+    seen_fp: dict[str, str] = {}
+    kept_grams: list[tuple[str, set[str]]] = []
+    seen_ids: set[str] = set()
+    for row in rows:
+        rid = str(row.get("id") or "")
+        if not rid or rid in drop or rid in seen_ids:
+            continue
+        seen_ids.add(rid)
+        q = str(row.get("question") or "")
+        fp = user_fingerprint({"question": q})
+        if fp in seen_fp and seen_fp[fp] != rid:
+            drop.add(rid)
+            continue
+        grams = ngrams(q)
+        for other_id, other_grams in kept_grams:
+            if other_id == rid:
+                continue
+            if jaccard(grams, other_grams) >= jaccard_threshold:
+                drop.add(rid)
+                break
+        if rid in drop:
+            continue
+        seen_fp[fp] = rid
+        kept_grams.append((rid, grams))
+    return drop
+
+
+def annotate_decontam(
+    rows: Sequence[Mapping[str, Any]],
+    corpus: EvalCorpus,
+    *,
+    jaccard_threshold: float = 0.8,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Copy rows with ``check.decontam``; mark near-dups. Returns (annotated, stats)."""
+    near = near_duplicate_ids(rows, jaccard_threshold=jaccard_threshold)
+    out: list[dict[str, Any]] = []
+    n_contam = 0
+    n_near = 0
+    for row in rows:
+        side = dict(row)
+        rid = str(side.get("id") or "")
+        check = dict(side.get("check") or {})
+        q = str(side.get("question") or "")
+        decontam = check_question_contamination(q, corpus)
+        if rid in near:
+            decontam = {
+                **decontam,
+                "ok": False,
+                "detail": "near_duplicate",
+                "benchmarks": list(decontam.get("benchmarks") or []),
+            }
+            n_near += 1
+        elif not decontam["ok"]:
+            n_contam += 1
+        check["decontam"] = decontam
+        side["check"] = check
+        out.append(side)
+    stats = {
+        "n_in": len(rows),
+        "dropped_contam": n_contam,
+        "dropped_near_dup": n_near,
+        "eval_docs": corpus.n_docs,
+    }
+    return out, stats

@@ -1,0 +1,233 @@
+"""Student pass@k difficulty scoring for synth template rows."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from posttrain.synth.check import check_template_answer
+from posttrain.synth.config import ModelSpec, SynthConfig, resolve_served, teacher_record
+from posttrain.synth.log import log
+from posttrain.synth.teachers import Completer, default_client_factory
+
+EASY_PASS_RATE = 0.75
+MEDIUM_PASS_RATE = 0.25
+
+STUDENT_SYSTEM = (
+    "You solve a STEM problem. At most 20 lines of reasoning. "
+    "The last line MUST be exactly: Final: <answer> "
+    "using plain text only (digits, e-notation, units; no LaTeX)."
+)
+
+
+def open_student(
+    cfg: SynthConfig,
+    model_name: str,
+    *,
+    factory=None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> tuple[Completer, ModelSpec, float, int]:
+    """Chat client for the named synth model used as the pass@k student."""
+    spec = cfg.model(model_name)
+    factory = factory or default_client_factory
+    client = factory(spec, None)
+    temp = 0.7 if temperature is None else float(temperature)
+    tokens = int(max_tokens if max_tokens is not None else min(1024, cfg.limits.max_tokens))
+    return client, spec, temp, tokens
+
+
+def difficulty_from_pass_rate(pass_rate: float) -> str:
+    if pass_rate >= EASY_PASS_RATE:
+        return "easy"
+    if pass_rate >= MEDIUM_PASS_RATE:
+        return "medium"
+    return "hard"
+
+
+def keep_for_band(pass_rate: float, *, drop_extremes: bool) -> bool:
+    """Olmo-style: drop always-wrong and nearly-always-right when drop_extremes."""
+    if not drop_extremes:
+        return True
+    if pass_rate <= 0.0:
+        return False
+    if pass_rate >= EASY_PASS_RATE:
+        return False
+    return True
+
+
+def score_pass_at_k(
+    client: Completer,
+    *,
+    question: str,
+    gold: str,
+    k: int,
+    spec: ModelSpec,
+    temperature: float,
+    max_tokens: int,
+) -> dict[str, Any]:
+    """Draw k student answers; score each with check_template_answer against gold."""
+    k = max(1, int(k))
+    n_pass = 0
+    finals: list[str | None] = []
+    msgs = [
+        {"role": "system", "content": STUDENT_SYSTEM},
+        {"role": "user", "content": f"Question:\n{question}"},
+    ]
+    teacher: dict[str, Any] | None = None
+    for i in range(k):
+        text = client.complete(msgs, temperature=temperature, max_tokens=max_tokens)
+        if teacher is None:
+            provider, served = resolve_served(spec)
+            endpoint = getattr(client, "endpoint", None)
+            if endpoint is not None:
+                provider = getattr(endpoint, "provider", None) or provider
+                served = getattr(endpoint, "model", None) or served
+            teacher = teacher_record(
+                spec,
+                temperature=temperature,
+                text=text,
+                provider=str(provider),
+                model=str(served),
+            )
+        check = check_template_answer(text or "", gold)
+        finals.append(check.get("final"))
+        if check.get("ok"):
+            n_pass += 1
+        log(
+            f"pass@k sample={i} ok={bool(check.get('ok'))} "
+            f"final={check.get('final')!r} gold={gold!r}"
+        )
+    pass_rate = n_pass / k
+    difficulty = difficulty_from_pass_rate(pass_rate)
+    return {
+        "method": "student_pass_at_k",
+        "ok": True,
+        "pass_rate": pass_rate,
+        "n_pass": n_pass,
+        "n_try": k,
+        "difficulty": difficulty,
+        "finals": finals,
+        "student": teacher,
+    }
+
+
+def annotate_pass_at_k(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    client: Completer,
+    spec: ModelSpec,
+    k: int,
+    temperature: float,
+    max_tokens: int,
+    drop_extremes: bool,
+    n_limit: int | None = None,
+    skip_ids: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Score unique ids that have gold; skip ids already failed decontam when provided."""
+    skip_ids = skip_ids or set()
+    # One score per id (use first row with gold).
+    by_id: dict[str, Mapping[str, Any]] = {}
+    for row in rows:
+        rid = str(row.get("id") or "")
+        if not rid or rid in by_id:
+            continue
+        if rid in skip_ids:
+            continue
+        gold = row.get("gold")
+        if gold is None or str(gold).strip() == "":
+            continue
+        by_id[rid] = row
+
+    scores: dict[str, dict[str, Any]] = {}
+    scored = 0
+    for rid, row in by_id.items():
+        if n_limit is not None and scored >= n_limit:
+            break
+        question = str(row.get("question") or "")
+        gold = str(row.get("gold") or "")
+        log(f"pass@k id={rid} k={k} q={question[:80]!r}…")
+        scores[rid] = score_pass_at_k(
+            client,
+            question=question,
+            gold=gold,
+            k=k,
+            spec=spec,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        scored += 1
+
+    id_keep: dict[str, bool] = {}
+    dropped_easy = 0
+    dropped_hard = 0
+    band_hist: dict[str, int] = {"easy": 0, "medium": 0, "hard": 0, "unscored": 0}
+    for rid, student in scores.items():
+        pass_rate = float(student["pass_rate"])
+        difficulty = str(student["difficulty"])
+        band_hist[difficulty] = band_hist.get(difficulty, 0) + 1
+        keep = keep_for_band(pass_rate, drop_extremes=drop_extremes)
+        id_keep[rid] = keep
+        if not keep:
+            if pass_rate >= EASY_PASS_RATE:
+                dropped_easy += 1
+            else:
+                dropped_hard += 1
+
+    out: list[dict[str, Any]] = []
+    seen_unscored: set[str] = set()
+    for row in rows:
+        side = dict(row)
+        rid = str(side.get("id") or "")
+        check = dict(side.get("check") or {})
+        student = scores.get(rid)
+        if student is None:
+            if rid in skip_ids:
+                check["student"] = {
+                    "method": "student_pass_at_k",
+                    "ok": False,
+                    "detail": "skipped_decontam",
+                }
+            else:
+                check["student"] = {
+                    "method": "student_pass_at_k",
+                    "ok": False,
+                    "detail": "unscored",
+                }
+                if rid and rid not in seen_unscored:
+                    seen_unscored.add(rid)
+                    band_hist["unscored"] += 1
+            side["check"] = check
+            out.append(side)
+            continue
+        student_public = {k: v for k, v in student.items() if k != "student"}
+        keep = id_keep.get(rid, False)
+        student_public["keep_band"] = keep
+        if not keep:
+            pass_rate = float(student["pass_rate"])
+            student_public["detail"] = (
+                "drop_easy" if pass_rate >= EASY_PASS_RATE else "drop_hard"
+            )
+        check["student"] = student_public
+        if student.get("student"):
+            teachers = dict(side.get("teachers") or {})
+            teachers["student"] = student["student"]
+            side["teachers"] = teachers
+        difficulty = str(student["difficulty"])
+        side["difficulty"] = difficulty
+        meta = dict(side.get("meta") or {})
+        meta["difficulty"] = difficulty
+        side["meta"] = meta
+        side["check"] = check
+        out.append(side)
+
+    kept_ids = sorted(rid for rid, keep in id_keep.items() if keep)
+    stats = {
+        "scored_ids": len(scores),
+        "dropped_easy": dropped_easy,
+        "dropped_hard": dropped_hard,
+        "kept_band_ids": len(kept_ids),
+        "band_histogram": band_hist,
+        "kept_ids": kept_ids,
+    }
+    return out, stats

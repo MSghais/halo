@@ -163,6 +163,8 @@ synth flags (keys in .env; no GPU):
   template --domain physics [--n 200] [--model deepseek-v4-flash] [--reasoning-model glm-5.4] [--answer-model …]
   grounded --domain insurance --doc conditions_generales [--web QUERY] [--no-publish]
   export --domain physics   rebuild dpo / grpo_offline / prompts / traces from sidecar.jsonl
+  filter --domain physics [--student-model inkling-2-small] [--pass-k 4] [--n-limit N]
+  # filter: n-gram decontam vs hub evals + student pass@k band (rewrites train + exports)
   # Hub: private by default; appends to an existing repo (pull+dedupe); --replace overwrites.
   # multi-config for non-empty exports; empty splits are not uploaded.
   # models in synth/config.yaml (all Nebius): deepseek-v4-flash, glm-5.4, minimax-m3.1-flash, inkling-2-small, kimi-k3.1-pro, deepseek-v3
@@ -185,6 +187,7 @@ Examples:
   bash posttrain/local-commands.sh synth template --domain physics --reasoning-model glm-5.4 --answer-model deepseek-v4-flash --n 50 --no-publish
   bash posttrain/local-commands.sh synth grounded --domain insurance --doc conditions_generales --no-publish
   bash posttrain/local-commands.sh synth export --domain physics
+  bash posttrain/local-commands.sh synth filter --domain physics --pass-k 2 --n-limit 4
   bash posttrain/local-commands.sh train --domain physics --jsonl datasets/out/synth/physics/train.jsonl --student qwen2.5-0.5b
 
 Base benchmark scores are cached per task in small_train/runs/baselines/<student>/ and reused by
@@ -229,9 +232,11 @@ case "$cmd" in
     # No GPU. Load .env if present; run from repo root so `posttrain` imports resolve.
     [[ -f "$HERE/.env" ]] && set -a && # shellcheck disable=SC1091
       source "$HERE/.env" && set +a
-    mode="${1:?template, grounded, or export}"; shift
+    mode="${1:?template, grounded, export, or filter}"; shift
     if [[ "$mode" == "export" ]]; then
       (cd "$HERE/.." && "$PY" -m posttrain.synth.export "$@")
+    elif [[ "$mode" == "filter" ]]; then
+      (cd "$HERE/.." && "$PY" -m posttrain.synth.filter "$@")
     else
       (cd "$HERE/.." && "$PY" -m posttrain.synth.generate "$mode" "$@")
     fi ;;

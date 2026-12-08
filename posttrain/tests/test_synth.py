@@ -26,12 +26,25 @@ from posttrain.synth.config import (
     resolve_served,
     teacher_record,
 )
+from posttrain.synth.decontam import (
+    annotate_decontam,
+    build_eval_corpus,
+    check_question_contamination,
+    near_duplicate_ids,
+)
+from posttrain.synth.difficulty import (
+    annotate_pass_at_k,
+    difficulty_from_pass_rate,
+    keep_for_band,
+)
 from posttrain.synth.export import (
     build_dpo_rows,
     build_grpo_offline_rows,
     build_prompts_rows,
     write_exports,
+    write_jsonl,
 )
+from posttrain.synth.filter import filter_domain, surviving_ids
 from posttrain.synth.grounded import generate_grounded, require_train_doc
 from posttrain.synth.meta import build_meta, load_taxonomy, stamp_seed_meta
 from posttrain.synth.merge import merge_train_and_sidecar, user_fingerprint
@@ -1377,6 +1390,212 @@ class WebCoverageTests(unittest.TestCase):
                     token="hf_test",
                     api=FakeHub(),
                 )
+
+
+class FilterTests(unittest.TestCase):
+    def test_ngram_hit_against_fake_eval_corpus(self):
+        # 13+ tokens so ngrams fire.
+        eval_q = " ".join(f"tok{i}" for i in range(20))
+        corpus = build_eval_corpus("physics", injected=[("mmlu_college_physics", eval_q)])
+        hit = check_question_contamination(eval_q, corpus)
+        self.assertFalse(hit["ok"])
+        self.assertIn(hit["detail"], {"exact_overlap", "near_overlap"})
+        self.assertIn("mmlu_college_physics", hit["benchmarks"])
+        clean = check_question_contamination("totally unrelated short prompt xyz", corpus)
+        self.assertTrue(clean["ok"])
+
+    def test_near_duplicate_drops_second_copy(self):
+        q = "What is the force on a charge in a uniform field?"
+        rows = [
+            {"id": "a", "question": q},
+            {"id": "b", "question": q},
+            {"id": "c", "question": "A completely different question about optics and lenses."},
+        ]
+        drop = near_duplicate_ids(rows)
+        self.assertEqual(drop, {"b"})
+
+    def test_annotate_decontam_marks_contam(self):
+        eval_q = " ".join(f"word{i}" for i in range(20))
+        corpus = build_eval_corpus("physics", injected=[("supergpqa_physics", eval_q)])
+        rows = [
+            {"id": "bad", "question": eval_q, "kept": True, "check": {"ok": True}},
+            {
+                "id": "good",
+                "question": "Unique physics question about centripetal acceleration only.",
+                "kept": True,
+                "check": {"ok": True},
+            },
+        ]
+        out, stats = annotate_decontam(rows, corpus)
+        self.assertFalse(out[0]["check"]["decontam"]["ok"])
+        self.assertTrue(out[1]["check"]["decontam"]["ok"])
+        self.assertEqual(stats["dropped_contam"], 1)
+
+    def test_pass_rate_bands(self):
+        self.assertEqual(difficulty_from_pass_rate(0.0), "hard")
+        self.assertEqual(difficulty_from_pass_rate(0.5), "medium")
+        self.assertEqual(difficulty_from_pass_rate(1.0), "easy")
+        self.assertFalse(keep_for_band(0.0, drop_extremes=True))
+        self.assertTrue(keep_for_band(0.5, drop_extremes=True))
+        self.assertFalse(keep_for_band(1.0, drop_extremes=True))
+        self.assertTrue(keep_for_band(1.0, drop_extremes=False))
+
+    def test_annotate_pass_at_k_with_fake_student(self):
+        cfg = load_config()
+        spec = cfg.model("inkling-2-small")
+        # k=2: always wrong → drop; half → keep; always right → drop
+        cases = [
+            ("hard-id", ["Final: wrong", "Final: no"], 0.0),
+            ("mid-id", ["Final: 42", "Final: no"], 0.5),
+            ("easy-id", ["Final: 42", "Final: 42"], 1.0),
+        ]
+        rows = []
+        replies: list[str] = []
+        for rid, answers, _ in cases:
+            rows.append(
+                {
+                    "id": rid,
+                    "question": f"Q for {rid}?",
+                    "gold": "42",
+                    "kept": True,
+                    "sample": 0,
+                    "assistant": "Final: 42",
+                    "check": {"ok": True, "decontam": {"ok": True}},
+                }
+            )
+            replies.extend(answers)
+        client = FakeCompleter(replies)
+        out, stats = annotate_pass_at_k(
+            rows,
+            client=client,
+            spec=spec,
+            k=2,
+            temperature=0.4,
+            max_tokens=64,
+            drop_extremes=True,
+        )
+        by_id = {r["id"]: r for r in out}
+        self.assertFalse(by_id["hard-id"]["check"]["student"]["keep_band"])
+        self.assertTrue(by_id["mid-id"]["check"]["student"]["keep_band"])
+        self.assertFalse(by_id["easy-id"]["check"]["student"]["keep_band"])
+        self.assertEqual(by_id["mid-id"]["difficulty"], "medium")
+        self.assertEqual(stats["dropped_hard"], 1)
+        self.assertEqual(stats["dropped_easy"], 1)
+        self.assertEqual(stats["kept_band_ids"], 1)
+
+    def test_filter_domain_rewrites_train_and_exports(self):
+        cfg = load_config()
+        eval_q = " ".join(f"evaltok{i}" for i in range(20))
+        # mid survives; contam drops; easy student drops
+        sidecar = [
+            {
+                "id": "contam",
+                "question": eval_q,
+                "gold": "1",
+                "kept": True,
+                "sample": 0,
+                "assistant": "Final: 1",
+                "check": {"ok": True},
+                "domain": "physics",
+                "mode": "template",
+            },
+            {
+                "id": "mid",
+                "question": "Compute the centripetal acceleration of a 2 kg mass on a 3 m string at 4 rad/s.",
+                "gold": "5",
+                "kept": True,
+                "sample": 0,
+                "assistant": "Work.\nFinal: 5",
+                "check": {"ok": True},
+                "domain": "physics",
+                "mode": "template",
+            },
+            {
+                "id": "mid",
+                "question": "Compute the centripetal acceleration of a 2 kg mass on a 3 m string at 4 rad/s.",
+                "gold": "5",
+                "kept": False,
+                "sample": 1,
+                "assistant": "Final: wrong",
+                "check": {"ok": False},
+                "domain": "physics",
+                "mode": "template",
+            },
+            {
+                "id": "easy",
+                "question": "State Snell's law for light refracting from air into glass at incidence angle theta.",
+                "gold": "9",
+                "kept": True,
+                "sample": 0,
+                "assistant": "Final: 9",
+                "check": {"ok": True},
+                "domain": "physics",
+                "mode": "template",
+            },
+        ]
+        # pass@k k=2: mid half-pass; easy always-pass (contam skipped)
+        replies = [
+            "Final: 5",
+            "Final: no",  # mid
+            "Final: 9",
+            "Final: 9",  # easy
+        ]
+        client = FakeCompleter(replies)
+        spec = cfg.model("inkling-2-small")
+
+        def factory(model_spec, provider=None):
+            _ = provider
+            return client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "physics"
+            out.mkdir()
+            write_jsonl(out / "sidecar.jsonl", sidecar)
+            write_jsonl(
+                out / "train.jsonl",
+                [
+                    {
+                        "id": "contam",
+                        "messages": [
+                            {"role": "user", "content": eval_q},
+                            {"role": "assistant", "content": "Final: 1"},
+                        ],
+                    },
+                    {
+                        "id": "mid",
+                        "messages": [
+                            {"role": "user", "content": sidecar[1]["question"]},
+                            {"role": "assistant", "content": "Work.\nFinal: 5"},
+                        ],
+                    },
+                    {
+                        "id": "easy",
+                        "messages": [
+                            {"role": "user", "content": sidecar[3]["question"]},
+                            {"role": "assistant", "content": "Final: 9"},
+                        ],
+                    },
+                ],
+            )
+            summary = filter_domain(
+                domain="physics",
+                out_dir=out,
+                cfg=cfg,
+                student_model="inkling-2-small",
+                pass_k=2,
+                drop_extremes=True,
+                injected_corpus=[("mmlu_college_physics", eval_q)],
+                factory=factory,
+            )
+            train = [json.loads(l) for l in (out / "train.jsonl").read_text().splitlines() if l]
+            side = [json.loads(l) for l in (out / "sidecar.jsonl").read_text().splitlines() if l]
+            self.assertEqual(summary["kept"], 1)
+            self.assertEqual([r["id"] for r in train], ["mid"])
+            self.assertEqual(surviving_ids(side), {"mid"})
+            self.assertGreaterEqual(summary["dropped_contam"], 1)
+            self.assertEqual(summary["dropped_easy"], 1)
+            self.assertTrue((out / "grpo_offline.jsonl").is_file())
+            self.assertGreater(summary["exports"]["grpo_offline"]["rows"], 0)
 
 
 if __name__ == "__main__":
