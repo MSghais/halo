@@ -1,4 +1,4 @@
-"""CLI: ``python -m posttrain.synth.generate template|grounded ...``."""
+"""CLI: ``python -m posttrain.synth.generate template|grounded|code ...``."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from posttrain.synth.code import generate_code
 from posttrain.synth.config import apply_cli_overrides, load_config
 from posttrain.synth.export import write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
@@ -21,6 +22,7 @@ from posttrain.synth.publish import (
     pull_hub_jsonl,
     repo_exists,
 )
+from posttrain.synth.sandbox import verify_sandbox
 from posttrain.synth.teachers import open_roles
 from posttrain.synth.template import generate_template, snapshot_known_paths
 from posttrain.synth.webseeds import coverage_counts, require_grounded_web
@@ -98,6 +100,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="fill under-covered taxonomy leaves via allowlisted web search",
     )
+
+    cp = sub.add_parser("code", help="output prediction: sandbox-executed gold, blind solver")
+    _add_shared_flags(cp)
+    cp.add_argument("--domain", default="code")
     return p
 
 
@@ -152,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
                 "category": args.category,
                 "source_license": args.source_license,
             }
+    if args.mode == "code":
+        verify_sandbox(cfg.sandbox)
     roles = open_roles(cfg)
     domain = args.domain
     out_dir = Path(args.out_root) / domain
@@ -225,6 +233,10 @@ def main(argv: list[str] | None = None) -> int:
                 writer=writer,
                 source=template_source,
                 known_paths=known_paths or None,
+            )
+        elif args.mode == "code":
+            summary = generate_code(
+                domain=domain, cfg=cfg, roles=roles, writer=writer, known_paths=known_paths
             )
         else:
             summary = generate_grounded(

@@ -1,4 +1,4 @@
-"""Load synth/config.yaml: named models, role assignment, decision calls, limits, publish."""
+"""Load synth/config.yaml: named models, role assignment, decision calls, limits, publish, sandbox."""
 
 from __future__ import annotations
 
@@ -72,12 +72,22 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class SandboxSettings:
+    """Docker sandbox that runs teacher-written code (code mode)."""
+
+    image: str = "python:3.12-slim"
+    timeout_s: int = 10
+    memory: str = "256m"
+
+
+@dataclass(frozen=True)
 class SynthConfig:
     models: Mapping[str, ModelSpec]
     roles: Mapping[str, str | None]
     decisions: Decisions
     limits: Limits = field(default_factory=Limits)
     publish: PublishSettings = field(default_factory=PublishSettings)
+    sandbox: SandboxSettings = field(default_factory=SandboxSettings)
 
     def model(self, name: str) -> ModelSpec:
         if name not in self.models:
@@ -215,6 +225,7 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
         roles[role] = value
     lim = raw.get("limits") or {}
     pub = raw.get("publish") or {}
+    box = raw.get("sandbox") or {}
     return SynthConfig(
         models=models,
         roles=roles,
@@ -237,6 +248,11 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
             sidecar=bool(pub.get("sidecar", True)),
             append=bool(pub.get("append", True)),
             allow_share_alike=bool(pub.get("allow_share_alike", False)),
+        ),
+        sandbox=SandboxSettings(
+            image=str(box.get("image") or SandboxSettings.image),
+            timeout_s=int(box.get("timeout_s", SandboxSettings.timeout_s)),
+            memory=str(box.get("memory") or SandboxSettings.memory),
         ),
     )
 

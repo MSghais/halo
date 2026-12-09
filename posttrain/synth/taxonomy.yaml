@@ -13,6 +13,7 @@ answer_types:
   - span
   - mcq
   - free
+  - python_literal
 
 task_types:
   - worked_solution
@@ -20,6 +21,7 @@ task_types:
   - refuse
   - abstain
   - tool_trace
+  - output_prediction
 
 # Shared WebInstruct pin used by STEM template domains (catalog phys_webinstruct et al.).
 _webinstruct: &webinstruct
@@ -75,7 +77,7 @@ domains:
       per_difficulty: 80
     template_source:
       <<: *webinstruct
-      category: Math
+      category: Mathematics
 
   biology:
     language: en
@@ -172,3 +174,43 @@ domains:
         easy: "définition"
         medium: "règle applicable"
         hard: "jurisprudence calcul"
+
+  code:
+    language: en
+    mode: code
+    default_topic: general
+    default_task_type: output_prediction
+    default_answer_type: python_literal
+    # Output prediction (CRUXEval-style skill, never its items): the teacher writes f and a call,
+    # the sandbox runs it for the gold value, a blind solver traces it.
+    topics:
+      - strings
+      - lists
+      - dicts
+      - tuples
+      - arithmetic
+      - recursion
+      - sorting
+      - comprehensions
+      - loops
+      - slicing
+    twists:
+      - "uses enumerate"
+      - "uses a while loop with an early exit"
+      - "slices with a negative step"
+      - "reads a dict with .get and a default"
+      - "builds a nested comprehension"
+      - "returns early from inside a loop"
+      - "mixes integer division and modulo"
+      - "sorts with a key function"
+      - "zips two sequences of different lengths"
+      - "accumulates over adjacent pairs"
+      - "mutates a list while building another"
+      - "uses string methods such as split, join, replace or strip"
+    difficulty_hints:
+      easy: "5 to 8 lines, one loop or one comprehension"
+      medium: "8 to 12 lines, a nested loop or a dict that is updated as it goes"
+      hard: "12 to 18 lines, several chained transformations and at least one edge case"
+    caps:
+      per_topic: 60
+      per_difficulty: 120

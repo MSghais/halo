@@ -153,31 +153,31 @@ def _gate_template_sample(
     gold: str,
     use_judge: bool,
 ) -> tuple[str, dict[str, dict[str, Any]], str, dict[str, Any], bool]:
-    """Blind solve → match gold → optional one hint → optional LLM judge."""
+    """Blind solve → compare with gold → one hint on a program-checked mismatch → LLM judge.
+
+    An answer no program can compare with gold (``verdict == "unverifiable"``) is kept only on the
+    judge's word, so with the judge off it is rejected."""
     teachers: dict[str, dict[str, Any]] = {}
     assistant, teachers, phash = run_template_chain(roles, question=question)
     check = check_template_answer(assistant, gold)
     hinted = False
-    if not check["ok"]:
+    if check["verdict"] == "mismatch":
         log(f"blind mismatch ({check.get('detail')}); one hinted retry")
         assistant, teachers, phash = run_template_chain(roles, question=question, gold=gold)
-        check = check_template_answer(assistant, gold)
+        check = {**check_template_answer(assistant, gold), "hinted": True}
         hinted = True
-        if not check["ok"]:
-            check = {**check, "detail": "gold_mismatch", "hinted": True}
-            return assistant, teachers, phash, check, hinted
-        check = {**check, "hinted": True}
-    if use_judge and check.get("ok"):
+        if check["verdict"] == "mismatch":
+            return assistant, teachers, phash, {**check, "detail": "gold_mismatch"}, hinted
+    if check["verdict"] == "unverifiable" and not use_judge:
+        return assistant, teachers, phash, {**check, "detail": "unverifiable_no_judge"}, hinted
+    if use_judge:
         judge = judge_reasoning_supports_final(roles, question=question, assistant=assistant)
         check = {**check, "judge": {k: v for k, v in judge.items() if k != "teacher"}}
         if judge.get("teacher"):
             teachers["judge"] = judge["teacher"]
+        check["ok"] = bool(judge["ok"])
         if not judge["ok"]:
-            check = {
-                **check,
-                "ok": False,
-                "detail": "judge_rejected",
-            }
+            check["detail"] = "judge_rejected"
     return assistant, teachers, phash, check, hinted
 
 

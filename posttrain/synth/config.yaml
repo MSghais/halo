@@ -82,3 +82,9 @@ publish:
   sidecar: true
   append: true  # if the Hub repo exists, pull + dedupe-append before republish; --replace overwrites
   allow_share_alike: false  # refuse cc-by-sa (Wikipedia) unless explicitly enabled
+
+# Code mode runs teacher-written code here: no network, read-only root, capped memory/CPU/time.
+sandbox:
+  image: python:3.12-slim
+  timeout_s: 10
+  memory: 256m
