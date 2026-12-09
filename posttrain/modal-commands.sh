@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Compose Halo recipes and invoke the existing Modal apps from any working directory.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CALLER_DIR="$PWD"
+cd "$HERE"
+
+usage() {
+  cat <<'EOF'
+Usage: bash posttrain/modal-commands.sh COMMAND [OPTIONS] [-- MODAL_APP_OPTIONS]
+
+Commands:
+  models        list students for the selected track
+  domains       list catalog domains and Halo readiness
+  compose       generate the selected SFT recipe locally
+  parse         generate and parse the recipe in Modal (CPU)
+  train         generate a recipe and train with Halo on Modal GPU
+  experiment    baseline -> Halo training -> trained evaluation -> comparison
+  baseline      run only the experiment's baseline stage
+  help          show this help
+
+Options:
+  --track NAME       mistral (default, or POSTTRAIN_TRACK) / qwen
+  --student ID       model registry ID; --model is an alias
+                     default: ministral3-8b-instruct for mistral
+                     other tracks require an explicit student
+  --domain NAME      required for compose/parse/train/experiment/baseline
+  --steps N          training steps (default 10); 0 uses the recipe budget
+  --eval-spec PATH   evaluation YAML, relative to your current directory or posttrain/
+                     math defaults to tracks/mistral/evals/math-smoke.yaml
+  --foreground      keep Modal attached (default: --detach)
+  --dry-run         print commands only; no files, downloads or Modal calls
+
+Examples:
+  bash posttrain/modal-commands.sh models --track qwen
+  bash posttrain/modal-commands.sh domains
+  bash posttrain/modal-commands.sh train --domain math --steps 100
+  bash posttrain/modal-commands.sh experiment --domain math --steps 100
+  bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
+  bash posttrain/modal-commands.sh experiment --domain general --eval-spec /path/to/general.yaml
+  bash posttrain/modal-commands.sh experiment --domain math -- --rerun-baseline --report-to-none
+
+The track selects the GPU/image. These are Halo runs; no local GPU is needed.
+Trackio logging follows the apps' defaults. Hub uploads are disabled by this helper.
+Extra options after -- go to the app (e.g. --resume ID); keep original inputs on resume.
+The math smoke eval uses 50 examples and one seed, not final competition evidence.
+Install the workshop dependencies with `uv sync` in posttrain/ and authenticate with Modal.
+EOF
+}
+
+fail() { echo "$*" >&2; exit 2; }
+run() {
+  if (( dry )); then
+    printf '%q ' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+command="${1:-help}"
+[[ $# -eq 0 ]] || shift
+case "$command" in
+  help|-h|--help) usage; exit 0 ;;
+  models|domains|compose|parse|train|experiment|baseline) ;;
+  *) fail "unknown command: $command (use help)" ;;
+esac
+
+track="${POSTTRAIN_TRACK:-mistral}"
+student="${STUDENT:-}"
+domain=""
+steps=10
+eval_spec=""
+dry=0
+detached=1
+extra=()
+while (( $# )); do
+  case "$1" in
+    --track|--student|--model|--domain|--steps|--eval-spec)
+      [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
+      case "$1" in
+        --track) track="$2" ;;
+        --student|--model) student="$2" ;;
+        --domain) domain="$2" ;;
+        --steps) steps="$2" ;;
+        --eval-spec) eval_spec="$2" ;;
+      esac
+      shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    --foreground) detached=0; shift ;;
+    --) shift; extra=("$@"); break ;;
+    *) fail "unknown option: $1 (app options go after --)" ;;
+  esac
+done
+
+for option in "${extra[@]}"; do
+  case "${option%%=*}" in
+    --config|--method|--max-steps|--eval-spec|--stage)
+      fail "$option is controlled by this helper; use its command/options" ;;
+  esac
+done
+
+[[ "$track" =~ ^[a-zA-Z0-9._-]+$ && -f "tracks/$track/track.yaml" ]] || fail "unknown track: $track"
+[[ "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
+export POSTTRAIN_TRACK="$track"
+export HALO_HF_PUSH=0
+compose=(uv run python scripts/compose_config.py --track "$track")
+if (( dry )); then
+  printf 'cd %q\nexport POSTTRAIN_TRACK=%q HALO_HF_PUSH=0\n' "$HERE" "$track"
+fi
+case "$command" in
+  models|domains)
+    [[ ${#extra[@]} -eq 0 ]] || fail "$command does not take app options"
+    kind=students
+    [[ "$command" != domains ]] || kind=domains
+    run "${compose[@]}" list "$kind"
+    exit 0 ;;
+esac
+
+[[ -n "$student" || "$track" != mistral ]] || student=ministral3-8b-instruct
+[[ -n "$student" ]] || fail "select --student for track $track (use models --track $track)"
+[[ -n "$domain" ]] || fail "--domain is required (use domains)"
+for value in "$student" "$domain"; do
+  [[ "$value" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid student/domain identifier: $value"
+done
+if [[ "$command" == experiment || "$command" == baseline ]]; then
+  if [[ -z "$eval_spec" ]]; then
+    [[ "$domain" == math ]] || fail "--eval-spec is required for domain $domain"
+    eval_spec="tracks/mistral/evals/math-smoke.yaml"
+  elif [[ "$eval_spec" != /* && -f "$CALLER_DIR/$eval_spec" ]]; then
+    eval_spec="$CALLER_DIR/$eval_spec"
+  fi
+  [[ -f "$eval_spec" ]] || fail "evaluation spec not found: $eval_spec"
+  run env "PYTHONPATH=$HERE/..${PYTHONPATH:+:$PYTHONPATH}" uv run python -c '
+import sys
+from posttrain.experiments import load_eval_spec
+spec = load_eval_spec(sys.argv[1])
+if spec["domain"] != sys.argv[2]:
+    raise SystemExit("evaluation domain must match --domain: " + spec["domain"])
+print("evaluation tasks: " + ", ".join(spec["tasks"]))
+' "$eval_spec" "$domain"
+elif [[ -n "$eval_spec" ]]; then
+  fail "--eval-spec applies only to experiment/baseline"
+fi
+if [[ "$command" == compose && ${#extra[@]} -gt 0 ]]; then
+  fail "compose does not take app options"
+fi
+
+config="generated/${student}__${domain}__sft.yaml"
+run "${compose[@]}" compose --method sft --student "$student" --domain "$domain"
+[[ "$command" != compose ]] || exit 0
+
+modal=(uv run modal run)
+if (( detached )) && [[ "$command" != parse ]]; then
+  modal+=(--detach)
+fi
+case "$command" in
+  parse) run "${modal[@]}" modal/halo_app.py::parse_config --method sft --config "$config" "${extra[@]}" ;;
+  train) run "${modal[@]}" modal/halo_app.py::launch --method sft --config "$config" --max-steps "$steps" "${extra[@]}" ;;
+  experiment|baseline)
+    stage=all
+    [[ "$command" != baseline ]] || stage=baseline
+    run "${modal[@]}" modal/experiment_app.py::run --config "$config" --eval-spec "$eval_spec" \
+      --max-steps "$steps" --stage "$stage" "${extra[@]}" ;;
+esac

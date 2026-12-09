@@ -30,6 +30,32 @@ modal run …::launch ──────►  Halo ECR image (track.yaml halo_ima
 
 ## Matched before/after experiments
 
+From the repository root, use the [Modal command helper](../modal-commands.sh) to select a
+student and domain, compose its SFT config and launch the existing apps:
+
+```bash
+bash posttrain/modal-commands.sh models --track mistral
+bash posttrain/modal-commands.sh domains
+bash posttrain/modal-commands.sh train --domain math --student ministral3-8b-instruct --steps 100
+bash posttrain/modal-commands.sh experiment --domain math --steps 100
+bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
+```
+
+The helper defaults to Mistral, ten training steps, detached Modal runs and the apps' Trackio
+logging. It disables Hub uploads. `--dry-run` prints commands without writing configs or calling
+Modal. `parse` composes and parses the config on a Modal CPU; `baseline` stops after baseline
+scoring. `--steps 0` uses the recipe budget. Model and dataset loading can take longer than training.
+
+Math uses the existing 50-example, one-seed smoke evaluation. Other domains require
+`--eval-spec <path>` with a matching domain. Relative paths resolve from your calling directory,
+then from `posttrain/`. Pass app options after `--`, such as `--rerun-baseline`, `--report-to-none`
+or `--resume <id>`. Resume requires the original model, domain, steps, eval spec and unchanged
+source. Run `bash posttrain/modal-commands.sh help` for all options.
+
+The helper does not establish competition readiness or fix the optional judge deployment issue:
+the experiment app includes a judged evaluator requiring the `llm-judge` secret, even when the
+chosen evaluation does not need a judge. Deployment without that secret remains unverified.
+
 `experiment_app.py` runs a baseline evaluation, trains through the existing Halo launcher,
 evaluates the checkpoint, then compares every matched seed. It never uploads a model to
 Hugging Face. Run from `posttrain/` after the one-time setup below:

@@ -21,6 +21,10 @@ HUB_DIR = POSTTRAIN_DIR / "hub"
 CONTAINER_REPO_ROOT = "/workspace"
 # What the Modal apps leave out of the posttrain/ mount: local envs, run logs, notes, caches.
 CONTAINER_MOUNT_IGNORE = (
+    ".env",
+    ".env.*",
+    "**/.env",
+    "**/.env.*",
     ".venv",
     "runs",
     "docs",

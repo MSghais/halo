@@ -34,6 +34,10 @@ Agent map: [`AGENTS.md`](AGENTS.md).
 Submission workflow: [December 8 methodology](docs/2026-12-08-halo-submission-methodology.md)
 covers shared development, separate track branches, experiment evidence and pending readiness fixes.
 
+For cloud training, use `bash posttrain/modal-commands.sh help` from the repository root.
+The [Modal guide](modal/README.md#matched-beforeafter-experiments) shows model/domain selection
+and commands for training or a complete baseline, training and evaluation experiment.
+
 ## Why here
 
 Separable files are Apache-2.0 (competition terms §6.2). Do not vendor a second Halo copy;
