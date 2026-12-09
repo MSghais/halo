@@ -6,6 +6,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
 from posttrain.providers import ChatClient, resolve_endpoint
 from posttrain.synth.check import (
     answers_match,
@@ -55,7 +57,12 @@ from posttrain.synth.publish import (
     resolve_card_license,
 )
 from posttrain.synth.teachers import RoleClients, open_roles
-from posttrain.synth.template import generate_template, seed_id_from_question, snapshot_known_paths
+from posttrain.synth.template import (
+    generate_template,
+    iter_hub_dataset,
+    seed_id_from_question,
+    snapshot_known_paths,
+)
 from posttrain.synth.webseeds import (
     build_query,
     classify_leaf_pages,
@@ -316,6 +323,76 @@ class MetaTests(unittest.TestCase):
 
 
 class TemplateChainTests(unittest.TestCase):
+    def test_hub_template_source_maps_columns_and_filters_category(self):
+        class FakeStream:
+            def shuffle(self, **kwargs):
+                return self
+
+            def __iter__(self):
+                return iter(
+                    [
+                        {"prompt_text": "skip this", "target": "0", "kind": "other"},
+                        {"prompt_text": "Solve this", "target": "42", "kind": "math"},
+                    ]
+                )
+
+        with patch(
+            "posttrain.synth.template.load_dataset", return_value=FakeStream()
+        ) as load:
+            rows = list(
+                iter_hub_dataset(
+                    dataset="example/questions",
+                    config="default",
+                    split="train",
+                    revision="abc123",
+                    question_field="prompt_text",
+                    answer_field="target",
+                    category_field="kind",
+                    category="math",
+                    source_license="cc-by-4.0",
+                    domain="math",
+                    n=1,
+                )
+            )
+
+        load.assert_called_once_with(
+            "example/questions",
+            name="default",
+            split="train",
+            streaming=True,
+            revision="abc123",
+        )
+        self.assertEqual(rows[0]["question"], "Solve this")
+        self.assertEqual(rows[0]["gold"], "42")
+        self.assertEqual(rows[0]["source"]["license"], "cc-by-4.0")
+        self.assertEqual(rows[0]["source"]["category"], "math")
+
+    def test_hub_template_source_rejects_missing_columns(self):
+        class FakeStream:
+            def shuffle(self, **kwargs):
+                return self
+
+            def __iter__(self):
+                return iter([{"prompt_text": "Solve this"}])
+
+        with patch("posttrain.synth.template.load_dataset", return_value=FakeStream()):
+            with self.assertRaisesRegex(ValueError, "lack fields.*answer"):
+                list(
+                    iter_hub_dataset(
+                        dataset="example/questions",
+                        config=None,
+                        split="train",
+                        revision=None,
+                        question_field="prompt_text",
+                        answer_field="answer",
+                        category_field=None,
+                        category=None,
+                        source_license=None,
+                        domain="math",
+                        n=1,
+                    )
+                )
+
     def test_matching_final_is_kept_without_gold_in_teacher(self):
         cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
         reason = FakeCompleter(["Because energy.\nFinal: 42"], "one")

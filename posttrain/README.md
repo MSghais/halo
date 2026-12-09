@@ -31,6 +31,9 @@ only — Halo training uses the Halo image / this checkout's `halo/`.
 
 Agent map: [`AGENTS.md`](AGENTS.md).
 
+Submission workflow: [December 8 methodology](docs/2026-12-08-halo-submission-methodology.md)
+covers shared development, separate track branches, experiment evidence and pending readiness fixes.
+
 ## Why here
 
 Separable files are Apache-2.0 (competition terms §6.2). Do not vendor a second Halo copy;

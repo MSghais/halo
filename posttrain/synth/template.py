@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+from datasets import load_dataset
 
 from posttrain.synth.check import check_template_answer, strip_eq_markup
 from posttrain.synth.config import SynthConfig
@@ -51,36 +53,52 @@ def snapshot_known_paths(out_dir: Path) -> list[Path]:
     return snapped
 
 
-def iter_physics_hub(
+def iter_hub_dataset(
     *,
+    dataset: str,
+    config: str | None,
+    split: str,
+    revision: str | None,
+    question_field: str,
+    answer_field: str,
+    category_field: str | None,
+    category: str | None,
+    source_license: str | None,
+    domain: str,
     n: int,
     seed: int = 0,
     offset: int = 0,
     known: set[str] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Stream train-split Physics rows. Never reads the Hub test split."""
-    from datasets import load_dataset
-
-    log(
-        f"loading {PHYSICS_HUB} train/{PHYSICS_CATEGORY} "
-        f"(stream, n={n}, seed={seed}, offset={offset})"
-    )
-    ds = load_dataset(
-        PHYSICS_HUB,
-        name="default",
-        split="train",
-        revision=PHYSICS_REVISION,
-        streaming=True,
-    )
+    """Stream Hub rows mapped to ``question`` and ``gold`` seed fields."""
+    log(f"loading {dataset} {config or ''}/{split} (stream, n={n}, seed={seed}, offset={offset})")
+    load_args: dict[str, Any] = {"split": split, "streaming": True}
+    if config:
+        load_args["name"] = config
+    if revision:
+        load_args["revision"] = revision
+    ds = load_dataset(dataset, **load_args)
     ds = ds.shuffle(seed=seed, buffer_size=min(5000, max(200, (n + offset) * 10)))
     kept = 0
     seen = 0
+    checked_fields = False
     known = known or set()
     for row in ds:
-        if row.get("category") != PHYSICS_CATEGORY:
+        if not checked_fields:
+            required_fields = {question_field, answer_field}
+            if category_field:
+                required_fields.add(category_field)
+            missing_fields = required_fields - row.keys()
+            if missing_fields:
+                raise ValueError(
+                    f"template dataset {dataset!r} rows lack fields "
+                    f"{sorted(missing_fields)}; set the matching field flags"
+                )
+            checked_fields = True
+        if category is not None and row.get(category_field or "") != category:
             continue
-        question = strip_eq_markup((row.get("question") or "").strip())
-        answer = (row.get("answer") or "").strip()
+        question = strip_eq_markup(str(row.get(question_field) or "").strip())
+        answer = str(row.get(answer_field) or "").strip()
         if not question or not answer:
             continue
         fp = user_fingerprint({"question": question})
@@ -90,23 +108,47 @@ def iter_physics_hub(
         seen += 1
         if seen <= offset:
             continue
-        rid = seed_id_from_question(question)
+        rid = seed_id_from_question(question, prefix=domain[:4])
         raw = {
             "id": rid,
             "question": question,
             "gold": answer,
             "source": {
-                "hub": PHYSICS_HUB,
-                "revision": PHYSICS_REVISION,
-                "split": "train",
-                "category": PHYSICS_CATEGORY,
-                "license": "apache-2.0",
+                "hub": dataset,
+                "config": config,
+                "revision": revision,
+                "split": split,
+                "category_field": category_field,
+                "category": category,
+                "license": source_license,
             },
         }
-        yield stamp_seed_meta(raw, domain="physics", mode="template")
+        yield stamp_seed_meta(raw, domain=domain, mode="template")
         kept += 1
         if kept >= n:
             return
+
+
+def iter_physics_hub(
+    *, n: int, seed: int = 0, offset: int = 0, known: set[str] | None = None
+) -> Iterator[dict[str, Any]]:
+    """Stream the pinned Physics training rows used by the default template source."""
+    return iter_hub_dataset(
+        dataset=PHYSICS_HUB,
+        config="default",
+        split="train",
+        revision=PHYSICS_REVISION,
+        question_field="question",
+        answer_field="answer",
+        category_field="category",
+        category=PHYSICS_CATEGORY,
+        source_license="apache-2.0",
+        domain="physics",
+        n=n,
+        seed=seed,
+        offset=offset,
+        known=known,
+    )
 
 
 def _gate_template_sample(
@@ -150,16 +192,26 @@ def generate_template(
     cfg: SynthConfig,
     roles: RoleClients,
     writer: RunWriter,
+    source: Mapping[str, Any] | None = None,
     seeds: Iterable[dict[str, Any]] | None = None,
     known_paths: Sequence[Path] | None = None,
 ) -> dict[str, Any]:
-    """Write kept physics (or other template) rows. ``seeds`` injects rows for tests."""
+    """Write accepted template rows from a Hub source or injected seeds."""
     paths = list(known_paths or [])
     if not paths:
         paths = [writer.sidecar_path, writer.train_path, OUT_ROOT / domain / "sidecar.jsonl"]
     known = load_known_question_fingerprints(paths)
     if seeds is not None:
         stream: Iterable[dict[str, Any]] = seeds
+    elif source is not None:
+        stream = iter_hub_dataset(
+            **source,
+            domain=domain,
+            n=cfg.limits.n,
+            seed=cfg.limits.seed,
+            offset=cfg.limits.offset,
+            known=known,
+        )
     else:
         stream = iter_physics_hub(
             n=cfg.limits.n,

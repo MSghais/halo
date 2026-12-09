@@ -22,7 +22,13 @@ from posttrain.synth.publish import (
     repo_exists,
 )
 from posttrain.synth.teachers import open_roles
-from posttrain.synth.template import generate_template, snapshot_known_paths
+from posttrain.synth.template import (
+    PHYSICS_CATEGORY,
+    PHYSICS_HUB,
+    PHYSICS_REVISION,
+    generate_template,
+    snapshot_known_paths,
+)
 from posttrain.synth.webseeds import coverage_counts, require_grounded_web
 from posttrain.synth.writer import OUT_ROOT, RunWriter
 
@@ -67,9 +73,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Synthetic SFT data (template or grounded).")
     sub = p.add_subparsers(dest="mode", required=True)
 
-    tp = sub.add_parser("template", help="template-answer (physics WebInstruct)")
+    tp = sub.add_parser("template", help="generate answers from a question/answer dataset")
     _add_shared_flags(tp)
     tp.add_argument("--domain", default="physics")
+    tp.add_argument(
+        "--dataset", default=None, help="Hugging Face dataset id; defaults to the physics source"
+    )
+    tp.add_argument("--dataset-config", default=None, help="dataset configuration name")
+    tp.add_argument(
+        "--split", default="train", help="source training split; evaluation names are refused"
+    )
+    tp.add_argument("--revision", default=None, help="Hub branch, tag, or commit")
+    tp.add_argument("--question-field", default="question", help="source column for the question")
+    tp.add_argument("--answer-field", default="answer", help="source column for the reference answer")
+    tp.add_argument("--category-field", default=None, help="optional source column to filter")
+    tp.add_argument(
+        "--category", default=None, help="keep rows whose category field equals this value"
+    )
+    tp.add_argument(
+        "--source-license", default=None, help="source licence label recorded in provenance"
+    )
 
     gp = sub.add_parser("grounded", help="grounded open-book (insurance manuals)")
     _add_shared_flags(gp)
@@ -109,6 +132,44 @@ def main(argv: list[str] | None = None) -> int:
         sample_all=True if args.sample_all else None,
         no_judge=args.no_judge,
     )
+    template_source = None
+    if args.mode == "template":
+        if args.dataset is None:
+            if args.domain != "physics":
+                raise ValueError("template mode needs --dataset when --domain is not physics")
+            template_source = {
+                "dataset": PHYSICS_HUB,
+                "config": "default",
+                "split": "train",
+                "revision": PHYSICS_REVISION,
+                "question_field": "question",
+                "answer_field": "answer",
+                "category_field": "category",
+                "category": PHYSICS_CATEGORY,
+                "source_license": "apache-2.0",
+            }
+        else:
+            split_name = args.split.casefold().replace("-", "_").split("_")
+            if {"test", "eval", "evaluation", "validation", "valid"} & set(split_name):
+                raise ValueError("template generation refuses evaluation splits; use training data")
+            if args.category is not None and not args.category_field:
+                raise ValueError("--category requires --category-field")
+            if cfg.publish.enabled and not args.source_license:
+                raise ValueError(
+                    "custom template datasets need --source-license before publishing; "
+                    "check the source terms or pass --no-publish"
+                )
+            template_source = {
+                "dataset": args.dataset,
+                "config": args.dataset_config,
+                "split": args.split,
+                "revision": args.revision,
+                "question_field": args.question_field,
+                "answer_field": args.answer_field,
+                "category_field": args.category_field,
+                "category": args.category,
+                "source_license": args.source_license,
+            }
     roles = open_roles(cfg)
     domain = args.domain
     out_dir = Path(args.out_root) / domain
@@ -180,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
                 cfg=cfg,
                 roles=roles,
                 writer=writer,
+                source=template_source,
                 known_paths=known_paths or None,
             )
         else:

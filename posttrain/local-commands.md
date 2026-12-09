@@ -51,6 +51,31 @@ Two registries exist on purpose:
   `mistral`; Qwen3.5 and Qwen3 for `qwen`). The scripts refuse to guess between tracks: pass
   `--track <name>` or set `POSTTRAIN_TRACK`. `small_train` ignores the track.
 
+## Generate teacher-written examples
+
+`synth template` reads a Hub dataset as question and reference-answer rows, asks the configured
+reasoning teacher to solve each question, and keeps answers that pass the reference check. The
+default source is the pinned Physics split of `TIGER-Lab/WebInstruct-verified`.
+
+```bash
+# Use another Hub dataset and its question/answer columns
+bash local-commands.sh synth template --domain chemistry \
+  --dataset org/questions --dataset-config default --split train --revision <commit> \
+  --question-field problem --answer-field solution --source-license apache-2.0 \
+  --reasoning-model glm-5.4 --n 100 --no-publish
+
+# Filter a mixed Hub dataset to one category
+bash local-commands.sh synth template --domain math \
+  --dataset org/mixed-questions --question-field prompt --answer-field target \
+  --category-field subject --category algebra --source-license cc-by-4.0 --n 100
+```
+
+For a custom dataset, set `--source-license` to the source's actual licence before publishing.
+Use a training split; the command refuses split names containing `test`, `eval`, or `valid`.
+Use `--no-publish` for a local generation run. Pin `--revision` when you need repeatable source
+rows. Outputs go to `datasets/out/synth/<domain>/train.jsonl` and `sidecar.jsonl`; train the
+generated SFT rows with `bash local-commands.sh train --jsonl <path> --steps <N>`.
+
 ## 3. Run a training test
 
 Defaults: `minicpm5-1b`, QLoRA, 200 training rows, 384 tokens, batch 1, held-out loss before and after.
