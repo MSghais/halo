@@ -56,6 +56,73 @@ def keep_for_band(pass_rate: float, *, drop_extremes: bool) -> bool:
     return True
 
 
+def package_student_band(scored: Mapping[str, Any], *, drop_extremes: bool) -> dict[str, Any]:
+    """Turn a ``score_pass_at_k`` result into the sidecar ``check.student`` shape."""
+    out = {key: val for key, val in scored.items() if key != "student"}
+    if not scored.get("ok"):
+        out["keep_band"] = not drop_extremes
+        if scored.get("student"):
+            out["_teacher"] = scored["student"]
+        return out
+    rate = float(scored["pass_rate"])
+    keep = keep_for_band(rate, drop_extremes=drop_extremes)
+    out["keep_band"] = keep
+    if not keep:
+        out["detail"] = "drop_easy" if rate >= EASY_PASS_RATE else "drop_hard"
+    if scored.get("student"):
+        out["_teacher"] = scored["student"]
+    return out
+
+
+def student_band(
+    *,
+    question: str,
+    gold: str,
+    cfg: SynthConfig | None = None,
+    factory=None,
+    student_model: str | None = None,
+    pass_k: int | None = None,
+    drop_extremes: bool | None = None,
+    client: Completer | None = None,
+    spec: ModelSpec | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Score pass@k for the configured student; return check.student-shaped dict."""
+    if client is None or spec is None:
+        if cfg is None:
+            raise ValueError("student_band needs cfg when client/spec are not passed")
+        name = student_model or cfg.limits.student_model
+        client, spec, temp, tokens = open_student(cfg, name, factory=factory)
+        if temperature is None:
+            temperature = temp
+        if max_tokens is None:
+            max_tokens = tokens
+    k = int(
+        pass_k
+        if pass_k is not None
+        else (cfg.limits.pass_k if cfg is not None else 4)
+    )
+    drop = (
+        bool(drop_extremes)
+        if drop_extremes is not None
+        else (cfg.limits.drop_extremes if cfg is not None else True)
+    )
+    temp = 0.7 if temperature is None else float(temperature)
+    default_tokens = min(1024, cfg.limits.max_tokens) if cfg is not None else 1024
+    tokens = int(max_tokens if max_tokens is not None else default_tokens)
+    scored = score_pass_at_k(
+        client,
+        question=question,
+        gold=gold,
+        k=k,
+        spec=spec,
+        temperature=temp,
+        max_tokens=tokens,
+    )
+    return package_student_band(scored, drop_extremes=drop)
+
+
 def score_pass_at_k(
     client: Completer,
     *,
@@ -143,9 +210,8 @@ def annotate_pass_at_k(
     n_limit: int | None = None,
     skip_ids: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Score unique ids that have gold; skip ids already failed decontam when provided."""
+    """Score unique ids that have gold via ``student_band`` packaging; skip decontam fails."""
     skip_ids = skip_ids or set()
-    # One score per id (use first row with gold).
     by_id: dict[str, Mapping[str, Any]] = {}
     for row in rows:
         rid = str(row.get("id") or "")
@@ -159,37 +225,38 @@ def annotate_pass_at_k(
         by_id[rid] = row
 
     scores: dict[str, dict[str, Any]] = {}
-    scored = 0
+    n_scored = 0
     for rid, row in by_id.items():
-        if n_limit is not None and scored >= n_limit:
+        if n_limit is not None and n_scored >= n_limit:
             break
         question = str(row.get("question") or "")
         gold = str(row.get("gold") or "")
         log(f"pass@k id={rid} k={k} q={question[:80]!r}…")
-        scores[rid] = score_pass_at_k(
-            client,
+        scores[rid] = student_band(
             question=question,
             gold=gold,
-            k=k,
+            client=client,
             spec=spec,
             temperature=temperature,
             max_tokens=max_tokens,
+            pass_k=k,
+            drop_extremes=drop_extremes,
         )
-        scored += 1
+        n_scored += 1
 
     id_keep: dict[str, bool] = {}
     dropped_easy = 0
     dropped_hard = 0
     band_hist: dict[str, int] = {"easy": 0, "medium": 0, "hard": 0, "unscored": 0}
     for rid, student in scores.items():
-        if not student["ok"]:
+        if not student.get("ok"):
             band_hist["unscored"] += 1
-            id_keep[rid] = not drop_extremes
+            id_keep[rid] = bool(student.get("keep_band"))
             continue
         pass_rate = float(student["pass_rate"])
         difficulty = str(student["difficulty"])
         band_hist[difficulty] = band_hist.get(difficulty, 0) + 1
-        keep = keep_for_band(pass_rate, drop_extremes=drop_extremes)
+        keep = bool(student.get("keep_band"))
         id_keep[rid] = keep
         if not keep:
             if pass_rate >= EASY_PASS_RATE:
@@ -223,24 +290,18 @@ def annotate_pass_at_k(
             side["check"] = check
             out.append(side)
             continue
-        student_public = {k: v for k, v in student.items() if k != "student"}
-        keep = id_keep.get(rid, False)
-        student_public["keep_band"] = keep
-        if not keep and student["ok"]:
-            pass_rate = float(student["pass_rate"])
-            student_public["detail"] = (
-                "drop_easy" if pass_rate >= EASY_PASS_RATE else "drop_hard"
-            )
+        teacher = student.get("_teacher")
+        student_public = {k: v for k, v in student.items() if k != "_teacher"}
         check["student"] = student_public
-        if student.get("student"):
+        if teacher:
             teachers = dict(side.get("teachers") or {})
-            teachers["student"] = student["student"]
+            teachers["student"] = teacher
             side["teachers"] = teachers
-        if not student["ok"]:
+        if not student_public.get("ok"):
             side["check"] = check
             out.append(side)
             continue
-        difficulty = str(student["difficulty"])
+        difficulty = str(student_public.get("difficulty") or "")
         side["difficulty"] = difficulty
         meta = dict(side.get("meta") or {})
         meta["difficulty"] = difficulty

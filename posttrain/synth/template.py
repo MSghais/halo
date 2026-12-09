@@ -10,13 +10,14 @@ from typing import Any
 
 from datasets import load_dataset
 
-from posttrain.synth.check import check_template_answer, strip_eq_markup
+from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.config import SynthConfig
+from posttrain.synth.controller import gate_template_row
 from posttrain.synth.export import read_jsonl
 from posttrain.synth.log import log, log_check
 from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import flatten_meta_for_sidecar, resolve_template_source, stamp_seed_meta
-from posttrain.synth.teachers import RoleClients, judge_reasoning_supports_final, run_template_chain
+from posttrain.synth.teachers import ClientFactory, RoleClients
 from posttrain.synth.writer import OUT_ROOT, RunWriter
 
 # Back-compat aliases: values come from taxonomy physics.template_source.
@@ -146,41 +147,6 @@ def iter_physics_hub(
     )
 
 
-def _gate_template_sample(
-    roles: RoleClients,
-    *,
-    question: str,
-    gold: str,
-    use_judge: bool,
-) -> tuple[str, dict[str, dict[str, Any]], str, dict[str, Any], bool]:
-    """Blind solve → compare with gold → one hint on a program-checked mismatch → LLM judge.
-
-    An answer no program can compare with gold (``verdict == "unverifiable"``) is kept only on the
-    judge's word, so with the judge off it is rejected."""
-    teachers: dict[str, dict[str, Any]] = {}
-    assistant, teachers, phash = run_template_chain(roles, question=question)
-    check = check_template_answer(assistant, gold)
-    hinted = False
-    if check["verdict"] == "mismatch":
-        log(f"blind mismatch ({check.get('detail')}); one hinted retry")
-        assistant, teachers, phash = run_template_chain(roles, question=question, gold=gold)
-        check = {**check_template_answer(assistant, gold), "hinted": True}
-        hinted = True
-        if check["verdict"] == "mismatch":
-            return assistant, teachers, phash, {**check, "detail": "gold_mismatch"}, hinted
-    if check["verdict"] == "unverifiable" and not use_judge:
-        return assistant, teachers, phash, {**check, "detail": "unverifiable_no_judge"}, hinted
-    if use_judge:
-        judge = judge_reasoning_supports_final(roles, question=question, assistant=assistant)
-        check = {**check, "judge": {k: v for k, v in judge.items() if k != "teacher"}}
-        if judge.get("teacher"):
-            teachers["judge"] = judge["teacher"]
-        check["ok"] = bool(judge["ok"])
-        if not judge["ok"]:
-            check["detail"] = "judge_rejected"
-    return assistant, teachers, phash, check, hinted
-
-
 def generate_template(
     *,
     domain: str,
@@ -190,6 +156,7 @@ def generate_template(
     source: Mapping[str, Any] | None = None,
     seeds: Iterable[dict[str, Any]] | None = None,
     known_paths: Sequence[Path] | None = None,
+    factory: ClientFactory | None = None,
 ) -> dict[str, Any]:
     """Write accepted template rows from a Hub source or injected seeds."""
     paths = list(known_paths or [])
@@ -214,7 +181,6 @@ def generate_template(
     reject_reasons: Counter[str] = Counter()
     seed_i = 0
     sample_all = bool(cfg.limits.sample_all)
-    use_judge = bool(cfg.limits.judge)
     for raw in stream:
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="template")
         question = strip_eq_markup(str(seed["question"]))
@@ -237,11 +203,12 @@ def generate_template(
         wrote_train = False
         for sample_i in range(max(1, cfg.limits.samples)):
             log(f"{rid} sample={sample_i}: calling teacher {roles.specs['reasoning'].name}")
-            assistant, teachers, phash, check, hinted = _gate_template_sample(
-                roles, question=question, gold=gold, use_judge=use_judge
+            assistant, teachers, phash, check, hinted, controller = gate_template_row(
+                roles, cfg=cfg, question=question, gold=gold, factory=factory
             )
             for t in teachers.values():
-                teacher_names.add(t["name"])
+                if isinstance(t, Mapping) and t.get("name"):
+                    teacher_names.add(str(t["name"]))
             log_check(rid, sample_i, check, gold=gold)
             if not check["ok"]:
                 reject_reasons[str(check.get("detail") or "reject")] += 1
@@ -254,6 +221,7 @@ def generate_template(
                 "sample": sample_i,
                 "check": check,
                 "teachers": teachers,
+                "controller": controller,
                 "source": row_source,
                 "prompt_hash": phash,
                 "question": question,

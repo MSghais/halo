@@ -47,6 +47,10 @@ roles:
   question: null
   reasoning: null
   answer: null
+  # Ordered fallback teachers after the primary reasoning role fails a blind gold match.
+  teacher_pool:
+    - deepseek-v4-flash
+    - glm-5.4
 
 # Decision calls that keep or drop a generated row; skipped with limits.judge: false / --no-judge.
 # Each names a model and the provider to call it through, and returns a JSON verdict.
@@ -74,6 +78,12 @@ limits:
   offset: 0
   sample_all: false
   judge: true
+  teacher_fallback: true   # try next teacher_pool member once on blind gold mismatch
+  critic_revise: true      # one revise after judge_rejected, then re-judge
+  student_model: inkling-2-small
+  score_student: false     # when true, generate runs pass@k and drops extremes
+  pass_k: 4
+  drop_extremes: true
 
 publish:
   enabled: true

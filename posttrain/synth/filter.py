@@ -201,15 +201,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", type=Path, default=None)
     p.add_argument(
         "--student-model",
-        default="inkling-2-small",
-        help="named model in synth/config.yaml used as the pass@k student",
+        default=None,
+        help="named model in synth/config.yaml used as the pass@k student "
+        "(default: limits.student_model)",
     )
-    p.add_argument("--pass-k", type=int, default=4)
+    p.add_argument("--pass-k", type=int, default=None)
     p.add_argument(
         "--drop-extremes",
         action=argparse.BooleanOptionalAction,
-        default=True,
-        help="drop pass_rate==0 and pass_rate>=0.75 (default: on)",
+        default=None,
+        help="drop pass_rate==0 and pass_rate>=0.75 (default: limits.drop_extremes)",
     )
     p.add_argument(
         "--n-limit",
@@ -232,18 +233,27 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = load_config(args.config) if args.config else load_config()
-    # Ensure the student name resolves; no other CLI overrides needed.
-    cfg = apply_cli_overrides(cfg)
-    cfg.model(args.student_model)
+    cfg = apply_cli_overrides(
+        cfg,
+        student_model=args.student_model,
+        pass_k=args.pass_k,
+        drop_extremes=args.drop_extremes,
+    )
+    student_model = args.student_model or cfg.limits.student_model
+    pass_k = int(args.pass_k if args.pass_k is not None else cfg.limits.pass_k)
+    drop_extremes = (
+        cfg.limits.drop_extremes if args.drop_extremes is None else bool(args.drop_extremes)
+    )
+    cfg.model(student_model)
     out_dir = Path(args.out_root) / args.domain
     try:
         summary = filter_domain(
             domain=args.domain,
             out_dir=out_dir,
             cfg=cfg,
-            student_model=args.student_model,
-            pass_k=args.pass_k,
-            drop_extremes=args.drop_extremes,
+            student_model=student_model,
+            pass_k=pass_k,
+            drop_extremes=drop_extremes,
             n_limit=args.n_limit,
             max_per_benchmark=args.max_per_benchmark,
             skip_passk=args.skip_passk,

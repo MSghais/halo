@@ -69,6 +69,12 @@ class Limits:
     offset: int = 0
     sample_all: bool = False
     judge: bool = True
+    teacher_fallback: bool = True
+    critic_revise: bool = True
+    student_model: str = "inkling-2-small"
+    score_student: bool = False
+    pass_k: int = 4
+    drop_extremes: bool = True
 
 
 @dataclass(frozen=True)
@@ -83,7 +89,7 @@ class SandboxSettings:
 @dataclass(frozen=True)
 class SynthConfig:
     models: Mapping[str, ModelSpec]
-    roles: Mapping[str, str | None]
+    roles: Mapping[str, Any]  # role→name; teacher_pool→list[str]
     decisions: Decisions
     limits: Limits = field(default_factory=Limits)
     publish: PublishSettings = field(default_factory=PublishSettings)
@@ -217,15 +223,29 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
         raise ValueError(f"{path}: roles.all must name a model")
     if all_name not in models:
         raise ValueError(f"{path}: roles.all {all_name!r} is not in models")
-    roles = {"all": all_name}
+    roles: dict[str, Any] = {"all": all_name}
     for role in ROLE_NAMES:
         value = roles_raw.get(role)
         if value is not None and value not in models:
             raise ValueError(f"{path}: roles.{role} {value!r} is not in models")
         roles[role] = value
+    pool_raw = roles_raw.get("teacher_pool")
+    if pool_raw is None:
+        pool = [str(all_name)]
+    elif isinstance(pool_raw, list):
+        pool = [str(x) for x in pool_raw if x]
+    else:
+        raise ValueError(f"{path}: roles.teacher_pool must be a list of model names")
+    for name in pool:
+        if name not in models:
+            raise ValueError(f"{path}: roles.teacher_pool member {name!r} is not in models")
+    roles["teacher_pool"] = pool
     lim = raw.get("limits") or {}
     pub = raw.get("publish") or {}
     box = raw.get("sandbox") or {}
+    student = str(lim.get("student_model") or "inkling-2-small")
+    if student not in models:
+        raise ValueError(f"{path}: limits.student_model {student!r} is not in models")
     return SynthConfig(
         models=models,
         roles=roles,
@@ -240,6 +260,12 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
             offset=int(lim.get("offset", 0)),
             sample_all=bool(lim.get("sample_all", False)),
             judge=bool(lim.get("judge", True)),
+            teacher_fallback=bool(lim.get("teacher_fallback", True)),
+            critic_revise=bool(lim.get("critic_revise", True)),
+            student_model=student,
+            score_student=bool(lim.get("score_student", False)),
+            pass_k=int(lim.get("pass_k", 4)),
+            drop_extremes=bool(lim.get("drop_extremes", True)),
         ),
         publish=PublishSettings(
             enabled=bool(pub.get("enabled", True)),
@@ -266,6 +292,16 @@ def resolve_roles(cfg: SynthConfig) -> dict[str, ModelSpec]:
         out[role] = cfg.model(name)  # type: ignore[arg-type]
     out["all"] = default
     return out
+
+
+def resolve_teacher_pool(cfg: SynthConfig) -> list[ModelSpec]:
+    """Ordered teacher specs for blind-solve fallback (deduped, primary first)."""
+    primary = (cfg.roles.get("reasoning") or cfg.roles["all"])
+    names: list[str] = []
+    for name in [str(primary), *(cfg.roles.get("teacher_pool") or [])]:
+        if name and name not in names:
+            names.append(str(name))
+    return [cfg.model(n) for n in names]
 
 
 def resolve_decisions(cfg: SynthConfig) -> dict[str, tuple[ModelSpec, str]]:
@@ -295,6 +331,13 @@ def apply_cli_overrides(
     offset: int | None = None,
     sample_all: bool | None = None,
     no_judge: bool = False,
+    teacher_pool: list[str] | None = None,
+    no_teacher_fallback: bool = False,
+    no_critic_revise: bool = False,
+    student_model: str | None = None,
+    score_student: bool | None = None,
+    pass_k: int | None = None,
+    drop_extremes: bool | None = None,
 ) -> SynthConfig:
     """A copy of ``cfg`` with CLI flags applied. Unknown model names raise ValueError."""
     roles = dict(cfg.roles)
@@ -310,6 +353,10 @@ def apply_cli_overrides(
     if answer_model is not None:
         cfg.model(answer_model)
         roles["answer"] = answer_model
+    if teacher_pool is not None:
+        for name in teacher_pool:
+            cfg.model(name)
+        roles["teacher_pool"] = list(teacher_pool)
     calls = dict(cfg.decisions.calls)
     for name, value in (("judge", judge_model), ("label", label_model)):
         if value is not None:
@@ -337,6 +384,19 @@ def apply_cli_overrides(
         lim = replace_fields(lim, sample_all=sample_all)
     if no_judge:
         lim = replace_fields(lim, judge=False)
+    if no_teacher_fallback:
+        lim = replace_fields(lim, teacher_fallback=False)
+    if no_critic_revise:
+        lim = replace_fields(lim, critic_revise=False)
+    if student_model is not None:
+        cfg.model(student_model)
+        lim = replace_fields(lim, student_model=student_model)
+    if score_student is not None:
+        lim = replace_fields(lim, score_student=score_student)
+    if pass_k is not None:
+        lim = replace_fields(lim, pass_k=pass_k)
+    if drop_extremes is not None:
+        lim = replace_fields(lim, drop_extremes=drop_extremes)
     pub = cfg.publish
     if no_publish:
         pub = replace_fields(pub, enabled=False)

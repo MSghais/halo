@@ -54,6 +54,32 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
         action="store_true",
         help="skip the decision calls (decisions.judge, decisions.label in the config)",
     )
+    p.add_argument(
+        "--teacher-pool",
+        default=None,
+        help="comma-separated model names for blind-solve fallback order",
+    )
+    p.add_argument(
+        "--no-teacher-fallback",
+        action="store_true",
+        help="disable trying the next teacher_pool member on gold mismatch",
+    )
+    p.add_argument(
+        "--no-critic-revise",
+        action="store_true",
+        help="disable one critic revise after judge_rejected",
+    )
+    p.add_argument(
+        "--student-model",
+        default=None,
+        help="named model for optional pass@k scoring (default: limits.student_model)",
+    )
+    p.add_argument(
+        "--score-student",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="run student pass@k during generate and drop extremes (default: off)",
+    )
     p.add_argument("--no-publish", action="store_true")
     p.add_argument("--private", action="store_true", help="force private (default)")
     p.add_argument("--public", action="store_true", help="make the Hub dataset public")
@@ -131,6 +157,15 @@ def main(argv: list[str] | None = None) -> int:
         offset=args.offset,
         sample_all=True if args.sample_all else None,
         no_judge=args.no_judge,
+        teacher_pool=(
+            [x.strip() for x in args.teacher_pool.split(",") if x.strip()]
+            if getattr(args, "teacher_pool", None)
+            else None
+        ),
+        no_teacher_fallback=bool(getattr(args, "no_teacher_fallback", False)),
+        no_critic_revise=bool(getattr(args, "no_critic_revise", False)),
+        student_model=getattr(args, "student_model", None),
+        score_student=getattr(args, "score_student", None),
     )
     template_source = None
     if args.mode == "template":

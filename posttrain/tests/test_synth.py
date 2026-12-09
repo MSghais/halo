@@ -27,8 +27,10 @@ from posttrain.synth.config import (
     parse_model_row,
     resolve_roles,
     resolve_served,
+    resolve_teacher_pool,
     teacher_record,
 )
+from posttrain.synth.controller import gate_template_row
 from posttrain.synth.decontam import (
     DOMAIN_BENCHMARKS,
     annotate_decontam,
@@ -282,6 +284,29 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not one of"):
             apply_cli_overrides(load_config(), model="nope")
 
+    def test_teacher_pool_and_student_limits(self):
+        cfg = load_config()
+        self.assertEqual(cfg.roles["teacher_pool"], ["deepseek-v4-flash", "glm-5.4"])
+        self.assertTrue(cfg.limits.teacher_fallback)
+        self.assertTrue(cfg.limits.critic_revise)
+        self.assertEqual(cfg.limits.student_model, "inkling-2-small")
+        self.assertFalse(cfg.limits.score_student)
+        pool = resolve_teacher_pool(cfg)
+        self.assertEqual([s.name for s in pool], ["deepseek-v4-flash", "glm-5.4"])
+        cfg2 = apply_cli_overrides(
+            cfg,
+            teacher_pool=["glm-5.4", "kimi-k3.1-pro"],
+            no_teacher_fallback=True,
+            no_critic_revise=True,
+            student_model="minimax-m3.1-flash",
+            score_student=True,
+        )
+        self.assertEqual(cfg2.roles["teacher_pool"], ["glm-5.4", "kimi-k3.1-pro"])
+        self.assertFalse(cfg2.limits.teacher_fallback)
+        self.assertFalse(cfg2.limits.critic_revise)
+        self.assertEqual(cfg2.limits.student_model, "minimax-m3.1-flash")
+        self.assertTrue(cfg2.limits.score_student)
+
     def test_legacy_provider_model_yaml_still_loads(self):
         spec = parse_model_row(
             "deepseek-v4-flash",
@@ -494,7 +519,9 @@ class TemplateChainTests(unittest.TestCase):
         self.assertIn("DeepSeek", teacher["model"])
 
     def test_judge_decision_drops_unsupported_and_unparsable(self):
-        cfg = apply_cli_overrides(load_config(), n=2, samples=1, no_publish=True)
+        cfg = apply_cli_overrides(
+            load_config(), n=2, samples=1, no_publish=True, no_critic_revise=True
+        )
         writer = FakeCompleter(["Because energy.\nFinal: 42", "Invented g.\nFinal: 7"], "writer")
         judge = RecordingCompleter(
             ['{"verdict": "supported", "reason": "ok"}', "no"],
@@ -554,7 +581,14 @@ class TemplateChainTests(unittest.TestCase):
 
     def test_symbolic_mismatch_gets_a_hint_and_coincident_leading_number_does_not_pass(self):
         # The old rule passed this row because both answers start with 3.
-        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        cfg = apply_cli_overrides(
+            load_config(),
+            n=1,
+            samples=1,
+            no_publish=True,
+            no_judge=True,
+            no_teacher_fallback=True,
+        )
         writer = FakeCompleter(["Final: (3x+1)/(1-3y)", "Final: (3x+1)/(1-3y)"])
         roles = _roles_with_decisions(cfg, writer)
         seeds = [{"id": "math-b", "question": "Differentiate.", "gold": "(3x+1)y^(3x)+2",
@@ -569,7 +603,14 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual((side[0]["check"]["verdict"], side[0]["check"]["detail"]), ("mismatch", "gold_mismatch"))
 
     def test_mismatch_then_hint_keeps_with_hinted_flag(self):
-        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        cfg = apply_cli_overrides(
+            load_config(),
+            n=1,
+            samples=1,
+            no_publish=True,
+            no_judge=True,
+            no_teacher_fallback=True,
+        )
         # Blind wrong, then hinted correct.
         reason = FakeCompleter(["Final: wrong", "Steps.\nFinal: 42"], "one")
         roles = RoleClients(
@@ -594,7 +635,14 @@ class TemplateChainTests(unittest.TestCase):
         self.assertIn("Final: 42", train[0]["messages"][1]["content"])
 
     def test_double_mismatch_is_sidecar_only(self):
-        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        cfg = apply_cli_overrides(
+            load_config(),
+            n=1,
+            samples=1,
+            no_publish=True,
+            no_judge=True,
+            no_teacher_fallback=True,
+        )
         reason = FakeCompleter(["Final: wrong", "Final: still-wrong"], "one")
         roles = RoleClients(
             specs=resolve_roles(cfg),
@@ -669,7 +717,13 @@ class TemplateChainTests(unittest.TestCase):
 
     def test_sample_all_writes_multiple_sidecar_rows(self):
         cfg = apply_cli_overrides(
-            load_config(), n=1, samples=2, sample_all=True, no_publish=True, no_judge=True
+            load_config(),
+            n=1,
+            samples=2,
+            sample_all=True,
+            no_publish=True,
+            no_judge=True,
+            no_teacher_fallback=True,
         )
         reason = FakeCompleter(["Final: 1", "Final: wrong", "Final: 1"], "one")
         roles = RoleClients(
@@ -1740,6 +1794,136 @@ class FilterTests(unittest.TestCase):
         self.assertFalse(student["keep_band"])
         self.assertEqual(stats["band_histogram"]["unscored"], 1)
 
+class ControllerTests(unittest.TestCase):
+    def test_teacher_fallback_keeps_after_primary_fails(self):
+        cfg = apply_cli_overrides(
+            load_config(),
+            n=1,
+            samples=1,
+            no_publish=True,
+            no_judge=True,
+            teacher_pool=["deepseek-v4-flash", "glm-5.4"],
+        )
+        primary = FakeCompleter(["Final: wrong"], "primary")
+        fallback = FakeCompleter(["Final: 42"], "fallback")
+        clients = {
+            "deepseek-v4-flash": primary,
+            "glm-5.4": fallback,
+        }
+
+        def factory(spec, provider=None):
+            _ = provider
+            return clients[spec.name]
+
+        roles = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={"question": primary, "reasoning": primary, "answer": primary},
+            temperature=0.4,
+            max_tokens=64,
+        )
+        assistant, teachers, _phash, check, hinted, controller = gate_template_row(
+            roles,
+            cfg=cfg,
+            question="Q?",
+            gold="42",
+            factory=factory,
+        )
+        self.assertTrue(check["ok"])
+        self.assertFalse(hinted)
+        self.assertIn("Final: 42", assistant)
+        self.assertEqual(controller["teacher_tries"], 2)
+        self.assertEqual(teachers["teacher_try_1"]["name"], "glm-5.4")
+        self.assertEqual(len(primary.calls), 1)
+        self.assertEqual(len(fallback.calls), 1)
+
+    def test_critic_revise_once_then_drop(self):
+        cfg = apply_cli_overrides(
+            load_config(), n=1, samples=1, no_publish=True, no_teacher_fallback=True
+        )
+        writer = FakeCompleter(
+            ["Final: 42", "Still invented.\nFinal: 42"],
+            "writer",
+        )
+        judge = FakeCompleter(
+            [
+                '{"verdict": "unsupported", "reason": "invented constant"}',
+                '{"verdict": "unsupported", "reason": "still wrong"}',
+            ],
+            "judge",
+        )
+        roles = _roles_with_decisions(cfg, writer, judge=judge)
+        _assistant, _teachers, _phash, check, _hinted, controller = gate_template_row(
+            roles, cfg=cfg, question="Q?", gold="42"
+        )
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["detail"], "judge_rejected_after_revise")
+        self.assertTrue(controller["revised"])
+        self.assertEqual(len(writer.calls), 2)  # blind + critic
+        self.assertEqual(len(judge.calls), 2)
+
+    def test_student_mid_kept_easy_dropped(self):
+        cfg = apply_cli_overrides(
+            load_config(),
+            n=1,
+            samples=1,
+            no_publish=True,
+            no_judge=True,
+            no_teacher_fallback=True,
+            score_student=True,
+            pass_k=2,
+            drop_extremes=True,
+        )
+        writer = FakeCompleter(["Final: 42"], "writer")
+        # mid: 1/2 pass; then easy: 2/2 pass on a second call — one gate call only
+        student = FakeCompleter(["Final: 42", "Final: no"], "student")
+
+        def factory(spec, provider=None):
+            _ = provider
+            if spec.name == "inkling-2-small":
+                return student
+            return writer
+
+        roles = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={"question": writer, "reasoning": writer, "answer": writer},
+            temperature=0.4,
+            max_tokens=64,
+        )
+        _a, teachers, _p, check, _h, controller = gate_template_row(
+            roles, cfg=cfg, question="Q?", gold="42", factory=factory
+        )
+        self.assertTrue(check["ok"])
+        self.assertTrue(check["student"]["keep_band"])
+        self.assertEqual(check["student"]["pass_rate"], 0.5)
+        self.assertIn("student_band", [s["step"] for s in controller["steps"]])
+        self.assertEqual(teachers["student"]["name"], "inkling-2-small")
+
+        # Easy: always right → drop
+        writer2 = FakeCompleter(["Final: 7"], "writer2")
+        student2 = FakeCompleter(["Final: 7", "Final: 7"], "student2")
+
+        def factory2(spec, provider=None):
+            _ = provider
+            if spec.name == "inkling-2-small":
+                return student2
+            return writer2
+
+        roles2 = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={"question": writer2, "reasoning": writer2, "answer": writer2},
+            temperature=0.4,
+            max_tokens=64,
+        )
+        _a2, _t2, _p2, check2, _h2, _c2 = gate_template_row(
+            roles2, cfg=cfg, question="Easy?", gold="7", factory=factory2
+        )
+        self.assertFalse(check2["ok"])
+        self.assertEqual(check2["detail"], "drop_easy")
+        self.assertFalse(check2["student"]["keep_band"])
+
+
+# Filter domain rewrite lives with FilterTests (kept here for file locality after controller tests).
+class FilterDomainRewriteTests(unittest.TestCase):
     def test_filter_domain_rewrites_train_and_exports(self):
         cfg = load_config()
         eval_q = " ".join(f"evaltok{i}" for i in range(20))
