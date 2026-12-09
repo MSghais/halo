@@ -50,7 +50,7 @@ ALLOWED_ROLES = frozenset({"system", "user", "assistant"})
 METHOD_COLUMNS: dict[str, tuple[str, ...]] = {
     "sft": ("prompt",),  # or conversation_field rename
     "teacher-distill": ("messages",),
-    "dpo": ("chosen", "rejected"),
+    "dpo": ("prompt", "chosen", "rejected"),
     "smpo": ("chosen", "rejected"),
 }
 

@@ -11,13 +11,16 @@ Usage (repo root; --track defaults to $POSTTRAIN_TRACK, else the only track):
     python posttrain/scripts/compose_config.py compose \\
       --method teacher-distill --domain general --student ministral3-3b-base \\
       --teacher ministral3-8b-base
+    python posttrain/scripts/compose_config.py compose \\
+      --method dpo --domain math --student ministral3-8b-instruct
     python posttrain/scripts/compose_config.py matrix \\
       --method sft
 
 Reads the track's models.yaml and configs/templates/, writes its configs/generated/.
 Does not launch Modal. Domains with halo_ready: false need a prepare sidecar
 (``datasets/prepare.py``) listing Hub messages datasets. Distill refuses
-tokenizer_family mismatch.
+tokenizer_family mismatch. DPO reads ``datasets/out/synth/<domain>/dpo.jsonl``
+(built by ``python -m posttrain.synth.export --domain <domain>``).
 """
 
 from __future__ import annotations
@@ -55,7 +58,18 @@ from catalog_lib import (  # noqa: E402
     resolve_prepared_halo_dataset,
 )
 
-METHODS = ("sft", "teacher-distill")
+METHODS = ("sft", "teacher-distill", "dpo")
+
+TEMPLATE_NAMES = {
+    "sft": "sft_base.yaml",
+    "teacher-distill": "distill_base.yaml",
+    "dpo": "dpo_base.yaml",
+}
+
+# Preference / offline methods that train on synth exports, not catalog chat mixes.
+SYNTH_EXPORT_METHODS = {
+    "dpo": "dpo",
+}
 
 
 def load_models(track: Track) -> dict:
@@ -79,7 +93,9 @@ def stem_for(
 
 
 def load_template(method: str, track: Track) -> dict:
-    name = "sft_base.yaml" if method == "sft" else "distill_base.yaml"
+    name = TEMPLATE_NAMES.get(method)
+    if name is None:
+        raise ValueError(f"no template mapped for method {method!r}; expected {METHODS}")
     path = track.configs_dir / "templates" / name
     if not path.is_file():
         raise FileNotFoundError(f"missing template: {path}")
@@ -87,6 +103,24 @@ def load_template(method: str, track: Track) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"template must be a mapping: {path}")
     return data
+
+
+def resolve_synth_export(domain_id: str, export_name: str) -> str:
+    """Return the checkout-relative path of a non-empty synth method export."""
+    path = DATASETS_DIR / "out" / "synth" / domain_id / f"{export_name}.jsonl"
+    if not path.is_file():
+        raise ValueError(
+            f"missing synth export for domain {domain_id!r}: {path}; "
+            f"run: python -m posttrain.synth.export --domain {domain_id}"
+        )
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                return checkout_relative(path)
+    raise ValueError(
+        f"empty synth export for domain {domain_id!r}: {path}; "
+        f"run: python -m posttrain.synth.export --domain {domain_id}"
+    )
 
 
 def resolve_checkout_path(raw: str | None, track: Track) -> str | None:
@@ -163,7 +197,10 @@ def compose_payload(
         raise ValueError(f"unsupported method: {method}; expected {METHODS}")
 
     dom = _require_domain(catalog, domain_id)
-    if dom.get("halo_ready"):
+    export_name = SYNTH_EXPORT_METHODS.get(method)
+    if export_name is not None:
+        halo_dataset = resolve_synth_export(domain_id, export_name)
+    elif dom.get("halo_ready"):
         halo_dataset = resolve_domain_halo_dataset(catalog, domain_id)
     else:
         halo_dataset = resolve_prepared_halo_dataset(domain_id)
@@ -209,7 +246,10 @@ def compose_payload(
     cfg = load_template(method, track)
     cfg["model_name_or_path"] = student["model_name_or_path"]
     cfg["dataset"] = rewrite_dataset_paths(halo_dataset, track)
-    cfg["conversation_field"] = cfg.get("conversation_field") or "messages"
+    if method not in SYNTH_EXPORT_METHODS:
+        cfg["conversation_field"] = cfg.get("conversation_field") or "messages"
+    else:
+        cfg.pop("conversation_field", None)
     cfg["output_dir"] = f"checkpoints/{stem}"
     cfg["run_name"] = stem
     cfg["report_to"] = "none"
@@ -429,7 +469,7 @@ def cmd_matrix(args: argparse.Namespace) -> int:
     cells: list[tuple[str, str, str | None]] = []
     for domain_id in sorted(domains):
         for student_id, student in sorted(students.items()):
-            if method == "sft":
+            if method == "sft" or method in SYNTH_EXPORT_METHODS:
                 cells.append((domain_id, student_id, None))
                 continue
             sf = student.get("tokenizer_family")

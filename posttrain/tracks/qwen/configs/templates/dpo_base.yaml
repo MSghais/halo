@@ -1,0 +1,48 @@
+# DPO method skeleton for compose_config.py — no model / dataset (filled at compose time).
+# LoRA so one H100 does not load a second full reference model (TRL uses the frozen base).
+# Dataset is posttrain/datasets/out/synth/<domain>/dpo.jsonl (prompt / chosen / rejected).
+# LoRA targets match this track's sft_base (Qwen3 / Qwen3.5 text tower).
+
+# --- Model knobs ---
+use_liger_kernel: false
+
+# --- LoRA (text decoder only) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: '.*\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|linear_attn\.(in_proj_qkv|in_proj_z|out_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- DPO ---
+beta: 0.1
+loss_type: sigmoid
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 5.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 2
+
+# --- Sequence Lengths ---
+max_length: 2048
+generation_max_prompt_length: 1024
+test_size: 0.01
+
+# --- Output ---
+eval_strategy: "no"
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 2

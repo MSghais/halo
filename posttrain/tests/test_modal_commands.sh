@@ -49,6 +49,27 @@ bash "$HELPER" train --domain math --no-hf-push --steps 3
 grep -q 'track=mistral push=0' "$MODAL_COMMAND_TEST_LOG"
 
 : > "$MODAL_COMMAND_TEST_LOG"
+mkdir -p "$ROOT/posttrain/datasets/out/synth/math"
+printf '%s\n' '{"prompt":[{"role":"user","content":"1+1"}],"chosen":[{"role":"assistant","content":"2"}],"rejected":[{"role":"assistant","content":"3"}]}' \
+  > "$ROOT/posttrain/datasets/out/synth/math/dpo.jsonl"
+bash "$HELPER" train --domain math --method dpo --steps 5 --dry-run > "$TEST_DIR/dpo-preview"
+grep -q 'compose .*--method dpo' "$TEST_DIR/dpo-preview"
+grep -q 'halo_app.py::launch .*--method dpo' "$TEST_DIR/dpo-preview"
+grep -q 'generated/ministral3-8b-instruct__math__dpo.yaml' "$TEST_DIR/dpo-preview"
+if grep -q 'datasets/prepare.py' "$TEST_DIR/dpo-preview"; then
+  echo 'dpo unexpectedly ran prepare' >&2
+  exit 1
+fi
+rm -f "$ROOT/posttrain/datasets/out/synth/math/dpo.jsonl"
+
+: > "$MODAL_COMMAND_TEST_LOG"
+if bash "$HELPER" train --domain math --method dpo --dry-run > "$TEST_DIR/dpo-missing" 2>&1; then
+  echo 'expected missing dpo export failure' >&2
+  exit 1
+fi
+grep -q 'synth DPO export' "$TEST_DIR/dpo-missing"
+
+: > "$MODAL_COMMAND_TEST_LOG"
 bash "$HELPER" train --domain medicine --dry-run > "$TEST_DIR/medicine-preview"
 grep -q 'datasets/prepare.py' "$TEST_DIR/medicine-preview"
 grep -q 'compose' "$TEST_DIR/medicine-preview"

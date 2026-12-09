@@ -328,8 +328,13 @@ def _halo_parser_dataclasses(method: str):
             ModelArguments,
             ParallelismArguments,
         )
+    if method in ("dpo", "preference/dpo"):
+        from halo.configs.preference import DPOScriptArguments
+        from trl import DPOConfig
+
+        return (DPOScriptArguments, DPOConfig, ModelArguments, ParallelismArguments)
     raise ValueError(
-        f"parse_config supports sft and teacher-distill only (got {method!r}). "
+        f"parse_config supports sft, teacher-distill, and dpo only (got {method!r}). "
         "Extend _halo_parser_dataclasses when adding methods."
     )
 

@@ -471,5 +471,109 @@ class ComposePrepared(unittest.TestCase):
         self.assertIn("medicine", stem)
 
 
+class ComposeDPO(unittest.TestCase):
+    def _load_compose(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "compose_config_dpo_under_test",
+            POSTTRAIN / "scripts" / "compose_config.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_dpo_template_map_and_missing_export(self) -> None:
+        mod = self._load_compose()
+        self.assertEqual(mod.TEMPLATE_NAMES["dpo"], "dpo_base.yaml")
+        self.assertNotEqual(mod.TEMPLATE_NAMES["dpo"], mod.TEMPLATE_NAMES["teacher-distill"])
+
+        catalog = {
+            "domains": {
+                "math": {
+                    "halo_ready": True,
+                    "halo_dataset": ["open-r1/OpenR1-Math-220k"],
+                    "train_sources": [],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [],
+        }
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "mistral" / "configs"
+        track.name = "mistral"
+
+        with mock.patch.object(
+            mod,
+            "load_models",
+            return_value={
+                "students": {
+                    "ministral3-8b-instruct": {
+                        "model_name_or_path": "mistralai/Ministral-3-8B-Instruct-2512",
+                        "tokenizer_family": "mistral",
+                    }
+                }
+            },
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                mod.compose_payload(
+                    method="dpo",
+                    domain_id="math",
+                    student_id="ministral3-8b-instruct",
+                    teacher_id=None,
+                    catalog=catalog,
+                    track=track,
+                )
+        self.assertIn("synth.export", str(ctx.exception))
+
+    def test_dpo_compose_writes_synth_path(self) -> None:
+        mod = self._load_compose()
+        catalog = {
+            "domains": {
+                "math": {
+                    "halo_ready": True,
+                    "halo_dataset": ["open-r1/OpenR1-Math-220k"],
+                    "train_sources": [],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [],
+        }
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "mistral" / "configs"
+        track.name = "mistral"
+        export_rel = "posttrain/datasets/out/synth/math/dpo.jsonl"
+
+        with mock.patch.object(
+            mod, "resolve_synth_export", return_value=export_rel
+        ), mock.patch.object(
+            mod,
+            "load_models",
+            return_value={
+                "students": {
+                    "ministral3-8b-instruct": {
+                        "model_name_or_path": "mistralai/Ministral-3-8B-Instruct-2512",
+                        "tokenizer_family": "mistral",
+                    }
+                }
+            },
+        ), mock.patch.object(mod, "domain_eval_benchmarks", return_value=[]):
+            cfg, meta, stem = mod.compose_payload(
+                method="dpo",
+                domain_id="math",
+                student_id="ministral3-8b-instruct",
+                teacher_id=None,
+                catalog=catalog,
+                track=track,
+            )
+        self.assertEqual(cfg["dataset"], export_rel)
+        self.assertNotIn("conversation_field", cfg)
+        self.assertEqual(cfg.get("beta"), 0.1)
+        self.assertTrue(cfg.get("use_peft"))
+        self.assertEqual(meta["method"], "dpo")
+        self.assertEqual(stem, "ministral3-8b-instruct__math__dpo")
+
+
 if __name__ == "__main__":
     unittest.main()

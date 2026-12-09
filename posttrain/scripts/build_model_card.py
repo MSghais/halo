@@ -353,9 +353,12 @@ def build(args: argparse.Namespace) -> str:
 
     elapsed = meta.get("elapsed_sec")
     status_label, status_note = STATUSES[args.status]
-    method_label = {"sft": "Supervised fine-tuning", "teacher-distill": "Teacher distillation"}.get(
-        method, method
-    ) + (" (LoRA)" if is_adapter else " (full fine-tune)")
+    method_label = {
+        "sft": "Supervised fine-tuning",
+        "teacher-distill": "Teacher distillation",
+        "dpo": "Direct preference optimization",
+        "preference/dpo": "Direct preference optimization",
+    }.get(method, method) + (" (LoRA)" if is_adapter else " (full fine-tune)")
 
     env = Environment(
         loader=FileSystemLoader(str(HUB_DIR)), undefined=StrictUndefined,
