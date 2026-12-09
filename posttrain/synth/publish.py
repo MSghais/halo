@@ -149,7 +149,11 @@ def append_local_with_hub(
         new_sidecar=local_side,
     )
     write_merged_domain(out_dir, train=merged["train"], sidecar=merged["sidecar"])
-    export_summary = write_exports(out_dir, sidecar_path=out_dir / "sidecar.jsonl")
+    export_summary = write_exports(
+        out_dir,
+        sidecar_path=out_dir / "sidecar.jsonl",
+        train_path=out_dir / "train.jsonl",
+    )
     log(
         f"hub {repo_id}: merged train "
         f"{merged['train_stats']['kept_existing']}+{merged['train_stats']['appended']} "
@@ -189,6 +193,29 @@ def list_export_configs(out_dir: Path) -> list[dict[str, Any]]:
     return configs
 
 
+def list_hub_configs(out_dir: Path, *, include_sidecar: bool = True) -> list[dict[str, Any]]:
+    """Viewer configs: method exports plus optional sidecar (full attempt history)."""
+    configs = list_export_configs(out_dir)
+    if not include_sidecar:
+        return configs
+    path = out_dir / "sidecar.jsonl"
+    n = count_jsonl_rows(path)
+    if n < 1:
+        return configs
+    configs.append(
+        {
+            "name": "sidecar",
+            "filename": "sidecar.jsonl",
+            "path": path,
+            "rows": n,
+            "bytes": path.stat().st_size,
+            "hub_path": HUB_SIDECAR,
+            "upload": False,  # uploaded via the dedicated sidecar path in publish_domain
+        }
+    )
+    return configs
+
+
 def _yaml_configs_block(export_configs: Sequence[Mapping[str, Any]]) -> str:
     lines = [
         "configs:",
@@ -213,19 +240,26 @@ def _files_section(export_configs: Sequence[Mapping[str, Any]]) -> str:
     lines = [
         "## Files\n",
         "- `data/train.jsonl` — SFT kept rows only (`id`, `messages`). Config `default`, split `train`.",
-        "- `sidecar.jsonl` — every attempt (kept and rejected), with teacher texts, checks, meta, "
-        "and source provenance. Not a training split.",
     ]
     blurb = {
         "dpo": "offline preference (ODP) pairs for DPO/SMPO",
         "grpo_offline": "offline GRPO groups (`completions` + `rewards`)",
         "prompts": "online RL prompts (`prompt` + gold `answer`)",
         "traces": "structured tool/agent traces",
+        "enriched": (
+            "kept SFT rows plus flat analysis columns "
+            "(`gold`, `difficulty_seed`, `difficulty_student`, `topic`, `tags`, judge, …)"
+        ),
+        "sidecar": (
+            "every attempt (kept and rejected), with teacher texts, checks, meta, "
+            "and source provenance"
+        ),
     }
     for cfg in export_configs:
         name = str(cfg["name"])
+        hub = str(cfg["hub_path"])
         lines.append(
-            f"- `data/{cfg['filename']}` — {blurb.get(name, name)} "
+            f"- `{hub}` — {blurb.get(name, name)} "
             f"({cfg['rows']} rows). Config `{name}`."
         )
     return "\n".join(lines) + "\n"
@@ -328,11 +362,13 @@ def dataset_card(
         f"# {pretty}\n\n"
         "Synthetic data for the "
         "[White Circle Halo Competition](https://whitecircle.com/halo/competition).\n\n"
-        "The default config is slim SFT chat (`messages`). "
+        "The default config is slim SFT chat (`messages`) for Halo SFT loaders. "
         "Assistant text keeps teacher reasoning inside `content` "
-        "(no separate `reasoning_content` field). "
-        "Difficulty, topic, and provenance live on `sidecar.jsonl` and on the method exports — "
-        "not inside student `messages`.\n\n"
+        "(no separate `reasoning_content` field).\n\n"
+        "- **`enriched`**: same kept rows plus flat columns for curriculum / filtering "
+        "(`gold`, `difficulty_seed` heuristic prior, `difficulty_student` / `student_pass_rate` "
+        "from pass@k after `synth filter`, `topic`, `tags`, judge, teacher, source).\n"
+        "- **`sidecar`**: every attempt (kept and rejected) with full provenance.\n\n"
         "Publishing **appends** by default: if this repo already exists, new runs pull Hub rows, "
         "dedupe by user/question text, and republish the union. Pass `--replace` to overwrite.\n\n"
         "## Generation\n\n"
@@ -349,7 +385,8 @@ def dataset_card(
         "```python\n"
         "from datasets import load_dataset\n\n"
         f'ds = load_dataset("<org>/halo-synth-{domain}", split="train")  # SFT\n'
-        f'# dpo = load_dataset("<org>/halo-synth-{domain}", name="dpo", split="train")\n'
+        f'# rich = load_dataset("<org>/halo-synth-{domain}", name="enriched", split="train")\n'
+        f'# side = load_dataset("<org>/halo-synth-{domain}", name="sidecar", split="train")\n'
         "print(ds[0][\"messages\"])\n"
         "```\n\n"
         "Replace `<org>` with your Hub namespace. "
@@ -441,7 +478,9 @@ def publish_domain(
     )
     api.create_repo(repo_id, repo_type="dataset", private=settings.private, exist_ok=True)
     _ensure_visibility(api, repo_id, private=settings.private)
-    export_configs = list_export_configs(out_dir)
+    # Rebuild enriched (+ other exports) so Hub always sees join of current train/sidecar.
+    write_exports(out_dir, sidecar_path=sidecar_path, train_path=train_path)
+    hub_configs = list_hub_configs(out_dir, include_sidecar=bool(settings.sidecar))
     train_bytes = train_path.stat().st_size if train_path.is_file() else 0
     card = dataset_card(
         domain=domain,
@@ -450,7 +489,7 @@ def publish_domain(
         source_note=source_note,
         n_kept=rows,
         train_bytes=train_bytes,
-        export_configs=export_configs,
+        export_configs=hub_configs,
         licenses=source_licenses,
         card_license=card_license,
     )
@@ -471,7 +510,9 @@ def publish_domain(
         commit_message=f"halo-synth {domain} train ({rows} rows)",
     )
     uploaded_exports: list[str] = []
-    for cfg in export_configs:
+    for cfg in hub_configs:
+        if cfg.get("upload") is False:
+            continue
         api.upload_file(
             path_or_fileobj=str(cfg["path"]),
             path_in_repo=str(cfg["hub_path"]),
@@ -488,6 +529,8 @@ def publish_domain(
             repo_type="dataset",
             commit_message=f"halo-synth {domain} sidecar",
         )
+        if "sidecar" not in uploaded_exports:
+            uploaded_exports.append("sidecar")
     return {
         "status": "pushed",
         "repo_id": repo_id,

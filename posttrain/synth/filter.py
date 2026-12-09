@@ -26,7 +26,8 @@ def _decontam_failed(row: Mapping[str, Any]) -> bool:
 def _band_failed(row: Mapping[str, Any]) -> bool:
     st = (row.get("check") or {}).get("student") or {}
     if "keep_band" not in st:
-        return True
+        # Legacy / partial annotate: only drop when a band decision exists.
+        return False
     return not bool(st.get("keep_band"))
 
 

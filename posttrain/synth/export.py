@@ -12,7 +12,7 @@ from posttrain.datasets.fr_regulated.build_examples import make_messages
 from posttrain.synth.check import check_template_answer, is_checkable_answer
 from posttrain.synth.log import log
 
-EXPORT_NAMES = ("dpo", "grpo_offline", "prompts", "traces")
+EXPORT_NAMES = ("dpo", "grpo_offline", "prompts", "traces", "enriched")
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -226,14 +226,150 @@ def build_traces_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, An
     return rows
 
 
+def _side_get(side: Mapping[str, Any], key: str) -> Any:
+    if side.get(key) not in (None, ""):
+        return side[key]
+    meta = side.get("meta") if isinstance(side.get("meta"), dict) else {}
+    if meta.get(key) not in (None, ""):
+        return meta[key]
+    return None
+
+
+def _derive_tags(side: Mapping[str, Any], *, difficulty_student: str | None) -> list[str]:
+    tags: list[str] = []
+    for key in ("domain", "topic", "answer_type"):
+        value = _side_get(side, key)
+        if value not in (None, ""):
+            tags.append(str(value))
+    if difficulty_student not in (None, ""):
+        tags.append(f"student_{difficulty_student}")
+    else:
+        seed = _side_get(side, "difficulty_seed") or _side_get(side, "difficulty")
+        if seed not in (None, ""):
+            tags.append(f"seed_{seed}")
+    # Dedupe, preserve order.
+    seen: set[str] = set()
+    out: list[str] = []
+    for tag in tags:
+        if tag not in seen:
+            seen.add(tag)
+            out.append(tag)
+    return out
+
+
+def build_enriched_rows(
+    train: Sequence[Mapping[str, Any]],
+    sidecar: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Kept SFT rows with flat analysis columns (gold, difficulties, judge, tags, …)."""
+    by_id = group_by_id(sidecar)
+    rows: list[dict[str, Any]] = []
+    for train_row in train:
+        rid = str(train_row.get("id") or "")
+        if not rid:
+            continue
+        messages = train_row.get("messages")
+        if not isinstance(messages, list) or not messages:
+            continue
+        attempts = by_id.get(rid) or []
+        kept = next(
+            (a for a in sorted(attempts, key=lambda x: int(x.get("sample") or 0)) if a.get("kept")),
+            None,
+        )
+        if kept is None and attempts:
+            kept = attempts[0]
+        if kept is None:
+            # Train row without sidecar — still emit slim + empty analysis fields.
+            rows.append(
+                {
+                    "id": rid,
+                    "messages": messages,
+                    "gold": "",
+                    "question": "",
+                    "topic": "",
+                    "difficulty_seed": "",
+                    "difficulty_student": "",
+                    "student_pass_rate": None,
+                    "answer_type": "",
+                    "task_type": "",
+                    "language": "",
+                    "hinted": False,
+                    "teacher_name": "",
+                    "judge_verdict": "",
+                    "controller_revised": False,
+                    "tags": [],
+                    "source_hub": "",
+                    "source_license": "",
+                }
+            )
+            continue
+        check = kept.get("check") if isinstance(kept.get("check"), dict) else {}
+        student = check.get("student") if isinstance(check.get("student"), dict) else {}
+        judge = check.get("judge") if isinstance(check.get("judge"), dict) else {}
+        teachers = kept.get("teachers") if isinstance(kept.get("teachers"), dict) else {}
+        reasoning = teachers.get("reasoning") if isinstance(teachers.get("reasoning"), dict) else {}
+        controller = kept.get("controller") if isinstance(kept.get("controller"), dict) else {}
+        source = kept.get("source") if isinstance(kept.get("source"), dict) else {}
+        difficulty_seed = (
+            _side_get(kept, "difficulty_seed")
+            or _side_get(kept, "difficulty")
+            or ""
+        )
+        difficulty_student = (
+            _side_get(kept, "difficulty_student")
+            or student.get("difficulty")
+            or ""
+        )
+        pass_rate = kept.get("student_pass_rate")
+        if pass_rate is None:
+            pass_rate = student.get("pass_rate")
+        gold = kept.get("gold")
+        if gold is None or str(gold).strip() == "":
+            gold = kept.get("support_span") or ""
+        question = str(kept.get("question") or "")
+        if not question and messages and isinstance(messages[0], dict):
+            question = str(messages[0].get("content") or "")
+        row = {
+            "id": rid,
+            "messages": messages,
+            "gold": str(gold),
+            "question": question,
+            "topic": str(_side_get(kept, "topic") or ""),
+            "difficulty_seed": str(difficulty_seed or ""),
+            "difficulty_student": str(difficulty_student or ""),
+            "student_pass_rate": float(pass_rate) if pass_rate is not None else None,
+            "answer_type": str(_side_get(kept, "answer_type") or ""),
+            "task_type": str(_side_get(kept, "task_type") or ""),
+            "language": str(_side_get(kept, "language") or ""),
+            "hinted": bool(kept.get("hinted")),
+            "teacher_name": str(reasoning.get("name") or teachers.get("name") or ""),
+            "judge_verdict": str(judge.get("verdict") or ""),
+            "controller_revised": bool(controller.get("revised")),
+            "tags": _derive_tags(kept, difficulty_student=str(difficulty_student or "") or None),
+            "source_hub": str(source.get("hub") or source.get("dataset") or ""),
+            "source_license": str(source.get("license") or ""),
+        }
+        rows.append(row)
+    return rows
+
+
 def write_exports(
     out_dir: Path,
     *,
     sidecar_path: Path | None = None,
     sidecar_rows: Sequence[Mapping[str, Any]] | None = None,
+    train_path: Path | None = None,
+    train_rows: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Write method JSONL files next to train/sidecar. Returns per-export counts and paths."""
-    rows = list(sidecar_rows) if sidecar_rows is not None else read_jsonl(sidecar_path or (out_dir / "sidecar.jsonl"))
+    rows = list(sidecar_rows) if sidecar_rows is not None else read_jsonl(
+        sidecar_path or (out_dir / "sidecar.jsonl")
+    )
+    train = (
+        list(train_rows)
+        if train_rows is not None
+        else read_jsonl(train_path or (out_dir / "train.jsonl"))
+    )
     builders = {
         "dpo": build_dpo_rows,
         "grpo_offline": build_grpo_offline_rows,
@@ -247,6 +383,11 @@ def write_exports(
         n = write_jsonl(path, built)
         summary["exports"][name] = {"path": str(path), "rows": n}
         log(f"export {name}: {n} rows → {path}")
+    enriched = build_enriched_rows(train, rows)
+    enriched_path = out_dir / "enriched.jsonl"
+    n_enriched = write_jsonl(enriched_path, enriched)
+    summary["exports"]["enriched"] = {"path": str(enriched_path), "rows": n_enriched}
+    log(f"export enriched: {n_enriched} rows → {enriched_path}")
     return summary
 
 

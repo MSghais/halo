@@ -18,6 +18,8 @@ META_KEYS = (
     "subtopic",
     "task_type",
     "difficulty",
+    "difficulty_seed",
+    "difficulty_student",
     "answer_type",
     "language",
     "persona",
@@ -141,7 +143,11 @@ def guess_answer_type(gold: str) -> str:
 
 
 def guess_difficulty(*, question: str, gold: str) -> str:
-    """Cheap seed-claimed difficulty from length and answer shape (not student pass-rate)."""
+    """Cheap seed/teacher-prior difficulty from length and answer shape (not student pass-rate).
+
+    Stored as both ``difficulty`` (legacy) and ``difficulty_seed``. Student learning-signal
+    difficulty lives in ``difficulty_student`` / ``check.student`` after pass@k scoring.
+    """
     q = question or ""
     g = gold or ""
     score = 0
@@ -226,6 +232,7 @@ def build_meta(
         "topic": resolved_topic,
         "task_type": resolved_task,
         "difficulty": resolved_diff,
+        "difficulty_seed": resolved_diff,
         "answer_type": resolved_answer,
         "language": language or str(spec.get("language") or "en"),
     }
@@ -265,6 +272,9 @@ def stamp_seed_meta(seed: dict[str, Any], *, domain: str, mode: str) -> dict[str
     for key, value in existing.items():
         if value not in (None, ""):
             meta[key] = value
+    # Keep difficulty_seed aligned with the seed heuristic unless explicitly set.
+    if meta.get("difficulty_seed") in (None, "") and meta.get("difficulty") not in (None, ""):
+        meta["difficulty_seed"] = meta["difficulty"]
     out["meta"] = meta
     return out
 
@@ -275,4 +285,10 @@ def flatten_meta_for_sidecar(meta: Mapping[str, Any]) -> dict[str, Any]:
     for key in META_KEYS:
         if key in meta and meta[key] not in (None, ""):
             side[key] = meta[key]
+    # Always expose difficulty_seed when difficulty is present (back-compat rows).
+    if "difficulty_seed" not in side and side.get("difficulty") not in (None, ""):
+        side["difficulty_seed"] = side["difficulty"]
+        nested = dict(side["meta"])
+        nested.setdefault("difficulty_seed", side["difficulty"])
+        side["meta"] = nested
     return side

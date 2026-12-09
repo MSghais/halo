@@ -45,6 +45,7 @@ from posttrain.synth.difficulty import (
 )
 from posttrain.synth.export import (
     build_dpo_rows,
+    build_enriched_rows,
     build_grpo_offline_rows,
     build_prompts_rows,
     write_exports,
@@ -63,6 +64,7 @@ from posttrain.synth.merge import merge_train_and_sidecar, user_fingerprint
 from posttrain.synth.publish import (
     dataset_card,
     list_export_configs,
+    list_hub_configs,
     publish_domain,
     resolve_card_license,
 )
@@ -393,6 +395,7 @@ class MetaTests(unittest.TestCase):
         self.assertEqual(meta["task_type"], "worked_solution")
         self.assertEqual(meta["answer_type"], "numeric")
         self.assertIn(meta["difficulty"], {"easy", "medium", "hard"})
+        self.assertEqual(meta["difficulty_seed"], meta["difficulty"])
 
     def test_stamp_seed_meta_is_idempotent_on_explicit_keys(self):
         seed = stamp_seed_meta(
@@ -407,6 +410,7 @@ class MetaTests(unittest.TestCase):
         )
         self.assertEqual(seed["meta"]["topic"], "optics")
         self.assertEqual(seed["meta"]["difficulty"], "hard")
+        self.assertEqual(seed["meta"]["difficulty_seed"], "hard")
         self.assertEqual(seed["meta"]["answer_type"], "numeric")
 
 
@@ -1016,18 +1020,51 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(rows[0]["rewards"], [0.0, 1.0])
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
+            side = self._sidecar()
             (out / "sidecar.jsonl").write_text(
-                "\n".join(json.dumps(r) for r in self._sidecar()) + "\n", encoding="utf-8"
+                "\n".join(json.dumps(r) for r in side) + "\n", encoding="utf-8"
             )
-            summary = write_exports(out, sidecar_path=out / "sidecar.jsonl")
+            write_jsonl(
+                out / "train.jsonl",
+                [
+                    {
+                        "id": "phys-00000",
+                        "messages": [
+                            {"role": "user", "content": "2+2?"},
+                            {"role": "assistant", "content": "Because.\nFinal: 4"},
+                        ],
+                    }
+                ],
+            )
+            summary = write_exports(
+                out, sidecar_path=out / "sidecar.jsonl", train_path=out / "train.jsonl"
+            )
             self.assertEqual(summary["exports"]["dpo"]["rows"], 1)
             self.assertEqual(summary["exports"]["prompts"]["rows"], 1)
             self.assertEqual(summary["exports"]["grpo_offline"]["rows"], 1)
             self.assertEqual(summary["exports"]["traces"]["rows"], 0)
+            self.assertEqual(summary["exports"]["enriched"]["rows"], 1)
             configs = list_export_configs(out)
             names = {c["name"] for c in configs}
-            self.assertEqual(names, {"dpo", "grpo_offline", "prompts"})
+            self.assertEqual(names, {"dpo", "grpo_offline", "prompts", "enriched"})
             self.assertNotIn("traces", names)
+            hub = list_hub_configs(out)
+            self.assertIn("sidecar", {c["name"] for c in hub})
+            enriched = build_enriched_rows(
+                [
+                    {
+                        "id": "phys-00000",
+                        "messages": [
+                            {"role": "user", "content": "2+2?"},
+                            {"role": "assistant", "content": "Because.\nFinal: 4"},
+                        ],
+                    }
+                ],
+                side,
+            )
+            self.assertEqual(enriched[0]["gold"], "4")
+            self.assertEqual(enriched[0]["difficulty_seed"], "easy")
+            self.assertIn("physics", enriched[0]["tags"])
 
 
 class VerdictExportTests(unittest.TestCase):
@@ -1226,9 +1263,30 @@ class PublishTests(unittest.TestCase):
                 '{"role":"assistant","content":"Final: 1"}]}\n',
                 encoding="utf-8",
             )
-            side.write_text("{}\n", encoding="utf-8")
-            (Path(tmp) / "prompts.jsonl").write_text(
-                '{"id":"phys-00000","prompt":[{"role":"user","content":"q"}],"answer":"1"}\n',
+            side.write_text(
+                json.dumps(
+                    {
+                        "id": "phys-00000",
+                        "kept": True,
+                        "sample": 0,
+                        "question": "q",
+                        "gold": "1",
+                        "assistant": "Final: 1",
+                        "check": {
+                            "method": "final_answer",
+                            "ok": True,
+                            "verdict": "match",
+                        },
+                        "domain": "physics",
+                        "mode": "template",
+                        "topic": "physics",
+                        "difficulty": "easy",
+                        "difficulty_seed": "easy",
+                        "source": {"hub": "test", "license": "apache-2.0"},
+                        "teachers": {"reasoning": {"name": "deepseek-v4-flash"}},
+                    }
+                )
+                + "\n",
                 encoding="utf-8",
             )
             (Path(tmp) / "dpo.jsonl").write_text("", encoding="utf-8")
@@ -1247,11 +1305,15 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(got["repo_id"], "tester/halo-synth-physics")
         self.assertEqual(hub.repo[2], True)  # private by default
         self.assertEqual(hub.visibility, ("tester/halo-synth-physics", True, "dataset"))
-        self.assertEqual(got["exports"], ["prompts"])
+        self.assertEqual(
+            got["exports"], ["grpo_offline", "prompts", "enriched", "sidecar"]
+        )
         paths = {p for p, _ in hub.files}
         self.assertIn("README.md", paths)
         self.assertIn("data/train.jsonl", paths)
         self.assertIn("data/prompts.jsonl", paths)
+        self.assertIn("data/grpo_offline.jsonl", paths)
+        self.assertIn("data/enriched.jsonl", paths)
         self.assertNotIn("data/dpo.jsonl", paths)
         self.assertIn("sidecar.jsonl", paths)
         card = next(body for p, body in hub.files if p == "README.md")
@@ -1259,6 +1321,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn("configs:", card)
         self.assertIn("path: data/train.jsonl", card)
         self.assertIn("config_name: prompts", card)
+        self.assertIn("config_name: enriched", card)
+        self.assertIn("config_name: sidecar", card)
         self.assertIn("num_examples: 3", card)
         self.assertIn("halo-competition", dataset_card(
             domain="physics", mode="template", teachers=["deepseek-v4-flash"], source_note="x", n_kept=1
@@ -1761,10 +1825,52 @@ class FilterTests(unittest.TestCase):
         self.assertFalse(by_id["hard-id"]["check"]["student"]["keep_band"])
         self.assertTrue(by_id["mid-id"]["check"]["student"]["keep_band"])
         self.assertFalse(by_id["easy-id"]["check"]["student"]["keep_band"])
-        self.assertEqual(by_id["mid-id"]["difficulty"], "medium")
+        self.assertEqual(by_id["mid-id"]["difficulty_student"], "medium")
         self.assertEqual(stats["dropped_hard"], 1)
         self.assertEqual(stats["dropped_easy"], 1)
         self.assertEqual(stats["kept_band_ids"], 1)
+
+    def test_unscored_under_n_limit_keeps_band(self):
+        spec = load_config().model("inkling-2-small")
+        rows = [
+            {
+                "id": "scored",
+                "question": "Q1?",
+                "gold": "1",
+                "kept": True,
+                "sample": 0,
+                "assistant": "Final: 1",
+                "check": {"ok": True},
+                "difficulty": "easy",
+            },
+            {
+                "id": "later",
+                "question": "Q2?",
+                "gold": "2",
+                "kept": True,
+                "sample": 0,
+                "assistant": "Final: 2",
+                "check": {"ok": True},
+                "difficulty": "easy",
+            },
+        ]
+        client = FakeCompleter(["Final: 1", "Final: no"])
+        out, _stats = annotate_pass_at_k(
+            rows,
+            client=client,
+            spec=spec,
+            k=2,
+            temperature=0.4,
+            max_tokens=64,
+            drop_extremes=True,
+            n_limit=1,
+        )
+        by_id = {r["id"]: r for r in out}
+        self.assertTrue(by_id["later"]["check"]["student"]["keep_band"])
+        self.assertEqual(by_id["later"]["check"]["student"]["detail"], "unscored")
+        self.assertEqual(by_id["scored"]["difficulty_student"], "medium")
+        self.assertEqual(by_id["scored"]["difficulty_seed"], "easy")
+        self.assertEqual(surviving_ids(out), {"scored", "later"})
 
     def test_pass_at_k_counts_only_program_checked_answers(self):
         spec = load_config().model("inkling-2-small")

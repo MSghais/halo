@@ -277,12 +277,15 @@ def annotate_pass_at_k(
                     "method": "student_pass_at_k",
                     "ok": False,
                     "detail": "skipped_decontam",
+                    "keep_band": False,
                 }
             else:
+                # n_limit / no-gold rows: do not treat as a band drop until scored.
                 check["student"] = {
                     "method": "student_pass_at_k",
                     "ok": False,
                     "detail": "unscored",
+                    "keep_band": True,
                 }
                 if rid and rid not in seen_unscored:
                     seen_unscored.add(rid)
@@ -301,10 +304,26 @@ def annotate_pass_at_k(
             side["check"] = check
             out.append(side)
             continue
-        difficulty = str(student_public.get("difficulty") or "")
-        side["difficulty"] = difficulty
+        # Preserve seed/teacher prior; student band is a separate learning-signal field.
+        seed_diff = (
+            side.get("difficulty_seed")
+            or (side.get("meta") or {}).get("difficulty_seed")
+            or side.get("difficulty")
+            or (side.get("meta") or {}).get("difficulty")
+        )
+        student_diff = str(student_public.get("difficulty") or "")
         meta = dict(side.get("meta") or {})
-        meta["difficulty"] = difficulty
+        if seed_diff not in (None, ""):
+            side["difficulty_seed"] = seed_diff
+            side["difficulty"] = seed_diff
+            meta["difficulty_seed"] = seed_diff
+            meta["difficulty"] = seed_diff
+        if student_diff:
+            side["difficulty_student"] = student_diff
+            meta["difficulty_student"] = student_diff
+        if student_public.get("pass_rate") is not None:
+            side["student_pass_rate"] = float(student_public["pass_rate"])
+            meta["student_pass_rate"] = float(student_public["pass_rate"])
         side["meta"] = meta
         side["check"] = check
         out.append(side)
