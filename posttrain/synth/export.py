@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from posttrain.datasets.fr_regulated.build_examples import make_messages
+from posttrain.synth.check import check_template_answer, is_checkable_answer
 from posttrain.synth.log import log
 
 EXPORT_NAMES = ("dpo", "grpo_offline", "prompts", "traces")
@@ -91,12 +92,31 @@ def _meta_from_side(side: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _answer_verdict(attempt: Mapping[str, Any]) -> str | None:
+    """A template attempt's program verdict (match / mismatch / unverifiable), recomputed for
+    sidecars written before verdicts were stored; None for attempts with no gold-answer check."""
+    check = attempt.get("check") or {}
+    if check.get("method") != "final_answer":
+        return None
+    if "verdict" in check:
+        return str(check["verdict"])
+    assistant, gold = str(attempt.get("assistant") or ""), str(attempt.get("gold") or "")
+    return str(check_template_answer(assistant, gold)["verdict"])
+
+
+def _reliably_rejected(attempt: Mapping[str, Any]) -> bool:
+    """A rejected attempt is a safe DPO 'rejected' side only when a program or the judge said wrong."""
+    verdict = _answer_verdict(attempt)
+    detail = (attempt.get("check") or {}).get("detail")
+    return verdict is None or verdict == "mismatch" or detail == "judge_rejected"
+
+
 def build_dpo_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """One preference pair per id that has a kept and a rejected sample."""
     rows: list[dict[str, Any]] = []
     for rid, attempts in group_by_id(sidecar).items():
         kept = [a for a in attempts if a.get("kept")]
-        rejected = [a for a in attempts if not a.get("kept")]
+        rejected = [a for a in attempts if not a.get("kept") and _reliably_rejected(a)]
         if not kept or not rejected:
             continue
         chosen_side = kept[0]
@@ -121,17 +141,21 @@ def build_grpo_offline_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[s
     rows: list[dict[str, Any]] = []
     for rid, attempts in group_by_id(sidecar).items():
         attempts = sorted(attempts, key=lambda a: int(a.get("sample") or 0))
-        if not attempts:
-            continue
+        verdicts = [_answer_verdict(a) for a in attempts]
+        if not attempts or "unverifiable" in verdicts:
+            continue  # RL rewards must come from a program, not the judge
         completions: list[list[dict[str, str]]] = []
         rewards: list[float] = []
-        for attempt in attempts:
+        for attempt, verdict in zip(attempts, verdicts, strict=True):
             text = str(attempt.get("assistant") or "")
             if not text.strip():
                 continue
             completions.append(_assistant_turn(text))
             check = attempt.get("check") or {}
-            ok = bool(attempt.get("kept")) or bool(check.get("ok"))
+            if verdict is None:
+                ok = bool(attempt.get("kept")) or bool(check.get("ok"))
+            else:
+                ok = verdict == "match" and check.get("detail") != "judge_rejected"
             rewards.append(1.0 if ok else 0.0)
         if len(completions) < 1:
             continue
@@ -153,6 +177,8 @@ def build_prompts_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, A
     for rid, attempts in group_by_id(sidecar).items():
         preferred = next((a for a in attempts if a.get("kept")), attempts[0])
         gold = preferred.get("gold")
+        if _answer_verdict(preferred) is not None and not is_checkable_answer(str(gold or "")):
+            continue  # no program can score answers against this gold
         if gold is None or str(gold).strip() == "":
             # Grounded answer rows: support span is the graded target.
             if preferred.get("label_type") == "answer":

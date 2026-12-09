@@ -923,11 +923,13 @@ halo = [
 hub = [
     { name = "huggingface-hub" },
     { name = "jinja2" },
+    { name = "sympy" },
 ]
 local = [
     { name = "datasets" },
     { name = "jinja2" },
     { name = "pyarrow" },
+    { name = "sympy" },
     { name = "trackio" },
     { name = "transformers" },
 ]
@@ -954,11 +956,13 @@ halo = [{ name = "whitehalo", specifier = "==1.3.0" }]
 hub = [
     { name = "huggingface-hub", specifier = ">=1.0" },
     { name = "jinja2", specifier = ">=3" },
+    { name = "sympy", specifier = ">=1.13" },
 ]
 local = [
     { name = "datasets", specifier = ">=3" },
     { name = "jinja2", specifier = ">=3" },
     { name = "pyarrow", specifier = ">=15" },
+    { name = "sympy", specifier = ">=1.13" },
     { name = "trackio", specifier = ">=0.21.1,<1" },
     { name = "transformers", specifier = ">=5" },
 ]

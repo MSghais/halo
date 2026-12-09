@@ -15,13 +15,15 @@ from posttrain.synth.config import SynthConfig
 from posttrain.synth.export import read_jsonl
 from posttrain.synth.log import log, log_check
 from posttrain.synth.merge import user_fingerprint
-from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
+from posttrain.synth.meta import flatten_meta_for_sidecar, resolve_template_source, stamp_seed_meta
 from posttrain.synth.teachers import RoleClients, judge_reasoning_supports_final, run_template_chain
 from posttrain.synth.writer import OUT_ROOT, RunWriter
 
-PHYSICS_HUB = "TIGER-Lab/WebInstruct-verified"
-PHYSICS_REVISION = "3e8a350b3a93"
-PHYSICS_CATEGORY = "Physics"
+# Back-compat aliases: values come from taxonomy physics.template_source.
+_PHYSICS_SRC = resolve_template_source("physics")
+PHYSICS_HUB = str(_PHYSICS_SRC["dataset"])
+PHYSICS_REVISION = str(_PHYSICS_SRC.get("revision") or "")
+PHYSICS_CATEGORY = str(_PHYSICS_SRC.get("category") or "Physics")
 
 
 def seed_id_from_question(question: str, *, prefix: str = "phys") -> str:
@@ -133,16 +135,9 @@ def iter_physics_hub(
     *, n: int, seed: int = 0, offset: int = 0, known: set[str] | None = None
 ) -> Iterator[dict[str, Any]]:
     """Stream the pinned Physics training rows used by the default template source."""
+    src = resolve_template_source("physics")
     return iter_hub_dataset(
-        dataset=PHYSICS_HUB,
-        config="default",
-        split="train",
-        revision=PHYSICS_REVISION,
-        question_field="question",
-        answer_field="answer",
-        category_field="category",
-        category=PHYSICS_CATEGORY,
-        source_license="apache-2.0",
+        **src,
         domain="physics",
         n=n,
         seed=seed,
@@ -201,19 +196,15 @@ def generate_template(
     if not paths:
         paths = [writer.sidecar_path, writer.train_path, OUT_ROOT / domain / "sidecar.jsonl"]
     known = load_known_question_fingerprints(paths)
+    resolved_source: Mapping[str, Any] | None = source
     if seeds is not None:
         stream: Iterable[dict[str, Any]] = seeds
-    elif source is not None:
-        stream = iter_hub_dataset(
-            **source,
-            domain=domain,
-            n=cfg.limits.n,
-            seed=cfg.limits.seed,
-            offset=cfg.limits.offset,
-            known=known,
-        )
     else:
-        stream = iter_physics_hub(
+        if resolved_source is None:
+            resolved_source = resolve_template_source(domain)
+        stream = iter_hub_dataset(
+            **resolved_source,
+            domain=domain,
             n=cfg.limits.n,
             seed=cfg.limits.seed,
             offset=cfg.limits.offset,
@@ -235,7 +226,7 @@ def generate_template(
         if fp in known:
             log(f"skip_known {rid}")
             continue
-        source = seed.get("source") or {}
+        row_source = seed.get("source") or {}
         meta = seed["meta"]
         seed_i += 1
         log(
@@ -263,7 +254,7 @@ def generate_template(
                 "sample": sample_i,
                 "check": check,
                 "teachers": teachers,
-                "source": source,
+                "source": row_source,
                 "prompt_hash": phash,
                 "question": question,
                 "gold": gold,
@@ -290,6 +281,13 @@ def generate_template(
                     continue
         if not wrote_train:
             log(f"{rid}: all {cfg.limits.samples} samples rejected")
+    if seeds is not None:
+        source_note = f"injected seeds ({domain})"
+    else:
+        hub = (resolved_source or {}).get("dataset") or PHYSICS_HUB
+        category = (resolved_source or {}).get("category") or domain
+        license_note = (resolved_source or {}).get("source_license") or "unknown-license"
+        source_note = f"{hub} train/{category} ({license_note})"
     log(
         f"done domain={domain} kept={writer.kept} attempted={writer.attempted} "
         f"rejects={dict(reject_reasons.most_common(5))}"
@@ -301,5 +299,5 @@ def generate_template(
         "attempted": writer.attempted,
         "teachers": sorted(teacher_names),
         "reject_reasons": dict(reject_reasons),
-        "source_note": f"{PHYSICS_HUB} train/{PHYSICS_CATEGORY} (Apache-2.0)",
+        "source_note": source_note,
     }

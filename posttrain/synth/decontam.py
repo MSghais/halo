@@ -32,8 +32,37 @@ PHYSICS_BENCHMARK_IDS: tuple[str, ...] = (
     "hle_diamond_physics",
 )
 
+MATH_BENCHMARK_IDS: tuple[str, ...] = (
+    "gsm8k",
+    "mmlu_pro_math",
+    "hle_diamond_math",
+    "aime25",
+    # math_500 has task: null / no reliable Hub text path in benchmarks.yaml — skip.
+)
+
+BIOLOGY_BENCHMARK_IDS: tuple[str, ...] = (
+    "supergpqa_biology",
+    "mmlu_pro_biology",
+    "hle_diamond_biology_medicine",
+)
+
+ENGINEERING_BENCHMARK_IDS: tuple[str, ...] = (
+    "supergpqa_engineering",
+    "mmlu_pro_engineering",
+    "hle_diamond_engineering",
+)
+
+CHEMISTRY_BENCHMARK_IDS: tuple[str, ...] = (
+    "mmlu_pro_chemistry",
+    "hle_diamond_chemistry",
+)
+
 DOMAIN_BENCHMARKS: dict[str, tuple[str, ...]] = {
     "physics": PHYSICS_BENCHMARK_IDS,
+    "math": MATH_BENCHMARK_IDS,
+    "biology": BIOLOGY_BENCHMARK_IDS,
+    "engineering": ENGINEERING_BENCHMARK_IDS,
+    "chemistry": CHEMISTRY_BENCHMARK_IDS,
 }
 
 
@@ -79,15 +108,19 @@ def _row_matches_benchmark(benchmark_id: str, row: Mapping[str, Any], spec: Mapp
     """Subset filters when one Hub dataset backs several catalog ids."""
     if benchmark_id == "supergpqa_physics":
         return str(row.get("field") or "") == "Physics"
-    if benchmark_id == "mmlu_pro_physics":
+    if benchmark_id.startswith("mmlu_pro_"):
+        want = benchmark_id.removeprefix("mmlu_pro_").replace("_", " ")
         cat = str(row.get("category") or row.get("subject") or "").casefold()
-        return "physics" in cat
+        return want in cat or want.replace(" ", "") in cat.replace(" ", "")
     if benchmark_id.startswith("hle_diamond_"):
+        want = benchmark_id.removeprefix("hle_diamond_").replace("_", " ")
+        # biology_medicine → match biology or medicine
+        tokens = [t for t in want.split() if t]
         blob = " ".join(
             str(row.get(k) or "")
             for k in ("category", "subject", "field", "discipline", "raw_subject")
         ).casefold()
-        return "physics" in blob
+        return any(t in blob for t in tokens)
     _ = spec
     return True
 

@@ -1,4 +1,5 @@
 # Domain taxonomy for synth seeds. Caps are soft targets for balancing, not hard stops.
+# Template domains declare template_source (Hub Q/A defaults). CLI --dataset overrides.
 version: 1
 
 difficulties:
@@ -20,6 +21,17 @@ task_types:
   - abstain
   - tool_trace
 
+# Shared WebInstruct pin used by STEM template domains (catalog phys_webinstruct et al.).
+_webinstruct: &webinstruct
+  dataset: TIGER-Lab/WebInstruct-verified
+  config: default
+  split: train
+  revision: "3e8a350b3a93"
+  question_field: question
+  answer_field: answer
+  category_field: category
+  source_license: apache-2.0
+
 domains:
   physics:
     language: en
@@ -39,6 +51,89 @@ domains:
     caps:
       per_topic: 50
       per_difficulty: 80
+    template_source:
+      <<: *webinstruct
+      category: Physics
+
+  math:
+    language: en
+    mode: template
+    default_topic: math
+    default_task_type: worked_solution
+    default_answer_type: numeric
+    topics:
+      - algebra
+      - geometry
+      - calculus
+      - number_theory
+      - probability
+      - statistics
+      - discrete
+      - general
+    caps:
+      per_topic: 50
+      per_difficulty: 80
+    template_source:
+      <<: *webinstruct
+      category: Math
+
+  biology:
+    language: en
+    mode: template
+    default_topic: biology
+    default_task_type: worked_solution
+    default_answer_type: short_text
+    topics:
+      - cell
+      - genetics
+      - ecology
+      - physiology
+      - molecular
+      - general
+    caps:
+      per_topic: 40
+      per_difficulty: 60
+    template_source:
+      <<: *webinstruct
+      category: Biology
+
+  engineering:
+    language: en
+    mode: template
+    default_topic: engineering
+    default_task_type: worked_solution
+    default_answer_type: short_text
+    topics:
+      - electrical
+      - mechanical
+      - civil
+      - chemical
+      - general
+    caps:
+      per_topic: 30
+      per_difficulty: 40
+    template_source:
+      <<: *webinstruct
+      category: Engineering
+
+  chemistry:
+    language: en
+    mode: template
+    default_topic: chemistry
+    default_task_type: worked_solution
+    default_answer_type: numeric
+    topics:
+      - organic
+      - inorganic
+      - physical
+      - analytical
+      - general
+    caps:
+      per_topic: 40
+      per_difficulty: 60
+    template_source:
+      <<: *webinstruct
+      category: Chemistry
 
   insurance:
     language: fr

@@ -54,6 +54,81 @@ def domain_spec(domain: str, *, taxonomy: Mapping[str, Any] | None = None) -> di
     return dict(spec)
 
 
+_TEMPLATE_SOURCE_REQUIRED = (
+    "dataset",
+    "split",
+    "question_field",
+    "answer_field",
+    "source_license",
+)
+
+_EVAL_SPLIT_TOKENS = frozenset({"test", "eval", "evaluation", "validation", "valid"})
+
+
+def template_domains(*, taxonomy: Mapping[str, Any] | None = None) -> list[str]:
+    """Domain ids that declare a ``template_source`` default."""
+    tax = taxonomy or load_taxonomy()
+    out: list[str] = []
+    for name, spec in (tax.get("domains") or {}).items():
+        if isinstance(spec, dict) and isinstance(spec.get("template_source"), dict):
+            out.append(str(name))
+    return sorted(out)
+
+
+def resolve_template_source(
+    domain: str, *, taxonomy: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Hub Q/A defaults for ``synth template --domain …`` when ``--dataset`` is omitted."""
+    tax = taxonomy or load_taxonomy()
+    domains = tax.get("domains") or {}
+    if domain not in domains:
+        known = ", ".join(template_domains(taxonomy=tax)) or "(none)"
+        raise ValueError(
+            f"unknown synth domain {domain!r}; template defaults exist for: {known}"
+        )
+    spec = domain_spec(domain, taxonomy=tax)
+    mode = str(spec.get("mode") or "")
+    raw = spec.get("template_source")
+    if not isinstance(raw, dict) or not raw:
+        if mode == "grounded":
+            raise ValueError(
+                f"domain {domain!r} is grounded-only; use `synth grounded` "
+                f"(template defaults: {', '.join(template_domains(taxonomy=tax)) or 'none'})"
+            )
+        raise ValueError(
+            f"domain {domain!r} has no taxonomy template_source; "
+            f"pass --dataset or pick one of: {', '.join(template_domains(taxonomy=tax)) or 'none'}"
+        )
+    missing = [k for k in _TEMPLATE_SOURCE_REQUIRED if not str(raw.get(k) or "").strip()]
+    if missing:
+        raise ValueError(
+            f"domain {domain!r} template_source missing required keys: {missing}"
+        )
+    split = str(raw["split"])
+    split_tokens = set(split.casefold().replace("-", "_").split("_"))
+    if _EVAL_SPLIT_TOKENS & split_tokens:
+        raise ValueError(
+            f"domain {domain!r} template_source split {split!r} looks like an eval split"
+        )
+    category_field = raw.get("category_field")
+    category = raw.get("category")
+    if category is not None and not category_field:
+        raise ValueError(
+            f"domain {domain!r} template_source sets category without category_field"
+        )
+    return {
+        "dataset": str(raw["dataset"]),
+        "config": raw.get("config"),
+        "split": split,
+        "revision": raw.get("revision"),
+        "question_field": str(raw["question_field"]),
+        "answer_field": str(raw["answer_field"]),
+        "category_field": str(category_field) if category_field else None,
+        "category": str(category) if category is not None else None,
+        "source_license": str(raw["source_license"]),
+    }
+
+
 def guess_answer_type(gold: str) -> str:
     if parse_leading_number(gold) is not None:
         return "numeric"

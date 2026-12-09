@@ -69,6 +69,7 @@ def score_pass_at_k(
     """Draw k student answers; score each with check_template_answer against gold."""
     k = max(1, int(k))
     n_pass = 0
+    n_unverifiable = 0
     finals: list[str | None] = []
     msgs = [
         {"role": "system", "content": STUDENT_SYSTEM},
@@ -92,13 +93,30 @@ def score_pass_at_k(
             )
         check = check_template_answer(text or "", gold)
         finals.append(check.get("final"))
-        if check.get("ok"):
+        if check["verdict"] == "unverifiable":
+            n_unverifiable += 1
+        elif check["ok"]:
             n_pass += 1
         log(
             f"pass@k sample={i} ok={bool(check.get('ok'))} "
             f"final={check.get('final')!r} gold={gold!r}"
         )
-    pass_rate = n_pass / k
+    n_checked = k - n_unverifiable
+    if n_checked == 0:
+        return {
+            "method": "student_pass_at_k",
+            "ok": False,
+            "detail": "unverifiable",
+            "pass_rate": None,
+            "n_pass": 0,
+            "n_try": k,
+            "n_unverifiable": n_unverifiable,
+            "difficulty": None,
+            "finals": finals,
+            "student": teacher,
+        }
+    # Only program-checked samples count: a judge-only answer says nothing about difficulty.
+    pass_rate = n_pass / n_checked
     difficulty = difficulty_from_pass_rate(pass_rate)
     return {
         "method": "student_pass_at_k",
@@ -106,6 +124,7 @@ def score_pass_at_k(
         "pass_rate": pass_rate,
         "n_pass": n_pass,
         "n_try": k,
+        "n_unverifiable": n_unverifiable,
         "difficulty": difficulty,
         "finals": finals,
         "student": teacher,
@@ -163,6 +182,10 @@ def annotate_pass_at_k(
     dropped_hard = 0
     band_hist: dict[str, int] = {"easy": 0, "medium": 0, "hard": 0, "unscored": 0}
     for rid, student in scores.items():
+        if not student["ok"]:
+            band_hist["unscored"] += 1
+            id_keep[rid] = not drop_extremes
+            continue
         pass_rate = float(student["pass_rate"])
         difficulty = str(student["difficulty"])
         band_hist[difficulty] = band_hist.get(difficulty, 0) + 1
@@ -203,7 +226,7 @@ def annotate_pass_at_k(
         student_public = {k: v for k, v in student.items() if k != "student"}
         keep = id_keep.get(rid, False)
         student_public["keep_band"] = keep
-        if not keep:
+        if not keep and student["ok"]:
             pass_rate = float(student["pass_rate"])
             student_public["detail"] = (
                 "drop_easy" if pass_rate >= EASY_PASS_RATE else "drop_hard"
@@ -213,6 +236,10 @@ def annotate_pass_at_k(
             teachers = dict(side.get("teachers") or {})
             teachers["student"] = student["student"]
             side["teachers"] = teachers
+        if not student["ok"]:
+            side["check"] = check
+            out.append(side)
+            continue
         difficulty = str(student["difficulty"])
         side["difficulty"] = difficulty
         meta = dict(side.get("meta") or {})

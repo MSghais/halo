@@ -10,10 +10,11 @@ from unittest.mock import patch
 
 from posttrain.providers import ChatClient, resolve_endpoint
 from posttrain.synth.check import (
-    answers_match,
     check_refuse_or_abstain,
     check_template_answer,
+    compare_answers,
     extract_final,
+    is_checkable_answer,
     normalize_answer,
     parse_json_verdict,
     strip_eq_markup,
@@ -126,7 +127,7 @@ def _roles_with_decisions(cfg, writer, *, judge=None, label=None) -> RoleClients
 class CheckTests(unittest.TestCase):
     def test_normalize_and_match(self):
         self.assertEqual(normalize_answer("  Yes. "), "yes")
-        self.assertTrue(answers_match("Yes.", "yes"))
+        self.assertEqual(compare_answers("Yes.", "yes"), ("match", "exact"))
         self.assertEqual(extract_final("steps\nFinal: 42\n"), "42")
         self.assertTrue(check_template_answer("…\nFinal: 42", "42")["ok"])
         self.assertFalse(check_template_answer("no final", "42")["ok"])
@@ -134,9 +135,49 @@ class CheckTests(unittest.TestCase):
         self.assertFalse(check_template_answer("", "42")["ok"])
 
     def test_latex_and_scientific_numbers_match(self):
-        self.assertTrue(answers_match(r"\(1.1\times 10^4\ \text{m}\)", "1.1e4 m"))
+        self.assertEqual(compare_answers(r"\(1.1\times 10^4\ \text{m}\)", "1.1e4 m")[0], "match")
         self.assertTrue(check_template_answer("work\nFinal: 3.70e9 m", "3.7036e9 m")["ok"])
-        self.assertFalse(answers_match(r"\(1.1\times 10^4\ \text{m}\)", "3.7036e9 m"))
+        self.assertEqual(compare_answers(r"\(1.1\times 10^4\ \text{m}\)", "3.7036e9 m")[0], "mismatch")
+        self.assertEqual(compare_answers("12 N", "12")[0], "match")
+        self.assertEqual(compare_answers("9.8 m/s^2", "9.81 m/s^2")[0], "match")
+
+    def test_symbolic_answers_compare_by_value_not_leading_number(self):
+        # Rows from a real WebInstruct math run: the old first-number rule got rows 1 and 3 wrong.
+        self.assertEqual(compare_answers("1088*pi/15 cubic units", "1088π/15"), ("match", "symbolic"))
+        self.assertEqual(
+            compare_answers(
+                "f_U,V(u,v) = (5/8)(v-u)(v+u)^2 for 0<u<1 and u<v<2-u; 0 otherwise.",
+                "fU,V(u,v) = 5/8(v^3 - u^3 - vu^2 + uv^2)",
+            ),
+            ("match", "symbolic"),
+        )
+        self.assertEqual(
+            compare_answers("dx/dy = ((3x+1)y^(3x)+2)/(1-3y^(3x+1)ln y)", "(3x+1)y^(3x)+2"),
+            ("mismatch", "symbolic"),
+        )
+        self.assertEqual(compare_answers("x^2 + 2x + 1", "(x+1)^2")[0], "match")
+        self.assertEqual(compare_answers("sqrt(2)/2", r"\frac{\sqrt{2}}{2}")[0], "match")
+        self.assertEqual(compare_answers("2 sin(x)cos(x)", r"\sin(2x)")[0], "match")
+        self.assertEqual(compare_answers("2", r"\sqrt[3]{8}")[0], "match")
+        self.assertEqual(compare_answers("1/2", "0.5")[0], "match")
+        self.assertEqual(compare_answers("3x", "3y")[0], "mismatch")
+        self.assertEqual(compare_answers("3", "3x")[0], "mismatch")
+
+    def test_answers_no_program_can_compare_are_unverifiable(self):
+        laplace_gold = r"\mathcal{L}\left\{\frac{\sin t-t\cos t}{2}\right\}"
+        verdict = check_template_answer(
+            "steps\nFinal: 1/(s^2+1)^2 = L{(sin t - t cos t)/2}", laplace_gold
+        )
+        self.assertEqual((verdict["ok"], verdict["verdict"]), (False, "unverifiable"))
+        self.assertEqual(compare_answers("f_n = H_n on I_n and 0 elsewhere", "f = sum g_i")[0], "unverifiable")
+        self.assertEqual(compare_answers("x = 3, y = 4", "(3, 4)")[0], "unverifiable")
+        self.assertFalse(is_checkable_answer(laplace_gold))
+        self.assertTrue(is_checkable_answer("1088π/15"))
+        self.assertTrue(is_checkable_answer("3.7e9 m"))
+
+    def test_code_in_an_answer_is_never_evaluated(self):
+        self.assertEqual(compare_answers("__import__('os').system('true')", "x")[0], "unverifiable")
+        self.assertEqual(compare_answers("(1).__class__", "x")[0], "unverifiable")
 
     def test_parse_json_verdict(self):
         self.assertEqual(parse_json_verdict('{"verdict": "supported"}'), {"verdict": "supported"})
@@ -305,7 +346,7 @@ class MetaTests(unittest.TestCase):
         self.assertEqual(physics["revision"], "3e8a350b3a93")
         self.assertEqual(physics["category"], "Physics")
         math = resolve_template_source("math")
-        self.assertEqual(math["category"], "Math")
+        self.assertEqual(math["category"], "Mathematics")
         self.assertEqual(math["question_field"], "question")
         self.assertEqual(math["source_license"], "apache-2.0")
         self.assertIn("math", template_domains())
@@ -480,6 +521,52 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(len(writer.calls), 2)
         self.assertEqual(judge.kwargs[0]["temperature"], 0.0)
         self.assertEqual(judge.kwargs[0]["response_format"]["type"], "json_schema")
+
+    def test_unverifiable_answer_goes_to_judge_without_a_hint(self):
+        laplace_gold = r"\mathcal{L}\left\{\frac{\sin t-t\cos t}{2}\right\}"
+        seeds = [{"id": "math-a", "question": "Relate 1/(s^2+1)^2 to L{sin t - t cos t}.",
+                  "gold": laplace_gold, "source": {"hub": "test", "license": "apache-2.0"}}]
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True)
+        writer = FakeCompleter(["Partial fractions.\nFinal: 1/(s^2+1)^2 = L{(sin t - t cos t)/2}"])
+        judge = FakeCompleter(['{"verdict": "supported", "reason": "ok"}'], "judge")
+        roles = _roles_with_decisions(cfg, writer, judge=judge)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = RunWriter.open("math", root=Path(tmp))
+            with out:
+                summary = generate_template(domain="math", cfg=cfg, roles=roles, writer=out, seeds=seeds)
+            side = [json.loads(line) for line in out.sidecar_path.read_text().splitlines() if line]
+        self.assertEqual(summary["kept"], 1)
+        self.assertEqual(len(writer.calls), 1)  # no hinted retry: nothing was proven wrong
+        self.assertNotIn(laplace_gold, writer.calls[0][-1]["content"])
+        self.assertEqual(side[0]["check"]["verdict"], "unverifiable")
+        self.assertFalse(side[0].get("hinted"))
+
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        writer = FakeCompleter(["Partial fractions.\nFinal: 1/(s^2+1)^2 = L{(sin t - t cos t)/2}"])
+        roles = _roles_with_decisions(cfg, writer)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = RunWriter.open("math", root=Path(tmp))
+            with out:
+                summary = generate_template(domain="math", cfg=cfg, roles=roles, writer=out, seeds=seeds)
+            side = [json.loads(line) for line in out.sidecar_path.read_text().splitlines() if line]
+        self.assertEqual(summary["kept"], 0)
+        self.assertEqual(side[0]["check"]["detail"], "unverifiable_no_judge")
+
+    def test_symbolic_mismatch_gets_a_hint_and_coincident_leading_number_does_not_pass(self):
+        # The old rule passed this row because both answers start with 3.
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        writer = FakeCompleter(["Final: (3x+1)/(1-3y)", "Final: (3x+1)/(1-3y)"])
+        roles = _roles_with_decisions(cfg, writer)
+        seeds = [{"id": "math-b", "question": "Differentiate.", "gold": "(3x+1)y^(3x)+2",
+                  "source": {"hub": "test", "license": "apache-2.0"}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = RunWriter.open("math", root=Path(tmp))
+            with out:
+                summary = generate_template(domain="math", cfg=cfg, roles=roles, writer=out, seeds=seeds)
+            side = [json.loads(line) for line in out.sidecar_path.read_text().splitlines() if line]
+        self.assertEqual(summary["kept"], 0)
+        self.assertEqual(len(writer.calls), 2)
+        self.assertEqual((side[0]["check"]["verdict"], side[0]["check"]["detail"]), ("mismatch", "gold_mismatch"))
 
     def test_mismatch_then_hint_keeps_with_hinted_flag(self):
         cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
@@ -887,6 +974,44 @@ class ExportTests(unittest.TestCase):
             names = {c["name"] for c in configs}
             self.assertEqual(names, {"dpo", "grpo_offline", "prompts"})
             self.assertNotIn("traces", names)
+
+
+class VerdictExportTests(unittest.TestCase):
+    @staticmethod
+    def _attempt(sample: int, assistant: str, gold: str, check: dict, kept: bool) -> dict:
+        return {"id": "math-x", "sample": sample, "question": "Q?", "gold": gold,
+                "assistant": assistant, "kept": kept, "domain": "math", "mode": "template",
+                "check": {"method": "final_answer", **check}}
+
+    def test_dpo_never_uses_an_unchecked_or_misjudged_rejection(self):
+        # The live run's DPO pair: a correct answer rejected by the first-number rule (1 vs 2).
+        gold = r"\mathcal{L}\left\{\frac{\sin t-t\cos t}{2}\right\}"
+        legacy_reject = self._attempt(0, "Final: 1/(s^2+1)^2 = L{(sin t - t cos t)/2}", gold,
+                                      {"ok": False, "detail": "gold_mismatch"}, False)
+        kept = self._attempt(1, "Final: L(sin t - t cos t) = 2/(s^2+1)^2", gold,
+                             {"ok": True, "verdict": "unverifiable"}, True)
+        self.assertEqual(build_dpo_rows([legacy_reject, kept]), [])
+        judged = {**legacy_reject, "check": {"method": "final_answer", "ok": False,
+                                             "verdict": "unverifiable", "detail": "judge_rejected"}}
+        self.assertEqual(len(build_dpo_rows([judged, kept])), 1)
+        wrong = self._attempt(0, "Final: 41", "42", {"ok": False, "verdict": "mismatch"}, False)
+        right = self._attempt(1, "Final: 42", "42", {"ok": True, "verdict": "match"}, True)
+        self.assertEqual(len(build_dpo_rows([wrong, right])), 1)
+
+    def test_rl_exports_skip_answers_no_program_can_score(self):
+        gold = r"\mathcal{L}\left\{\frac{\sin t-t\cos t}{2}\right\}"
+        kept = self._attempt(0, "Final: L(sin t - t cos t) = 2/(s^2+1)^2", gold,
+                             {"ok": True, "verdict": "unverifiable"}, True)
+        self.assertEqual(build_grpo_offline_rows([kept]), [])
+        self.assertEqual(build_prompts_rows([kept]), [])
+
+    def test_legacy_sidecar_rewards_are_recomputed(self):
+        # Written before verdicts: kept because "dx/dy = (3x+1)..." and gold both start with 3.
+        legacy = self._attempt(0, "Final: dx/dy = ((3x+1)y^(3x)+2)/(1-3y^(3x+1)ln y)",
+                               "(3x+1)y^(3x)+2", {"ok": True}, True)
+        good = self._attempt(1, "Final: 1088*pi/15", "1088π/15", {"ok": True}, True)
+        self.assertEqual(build_grpo_offline_rows([legacy])[0]["rewards"], [0.0])
+        self.assertEqual(build_grpo_offline_rows([good])[0]["rewards"], [1.0])
 
 
 class MergeTests(unittest.TestCase):
@@ -1586,6 +1711,34 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(stats["dropped_hard"], 1)
         self.assertEqual(stats["dropped_easy"], 1)
         self.assertEqual(stats["kept_band_ids"], 1)
+
+    def test_pass_at_k_counts_only_program_checked_answers(self):
+        spec = load_config().model("inkling-2-small")
+        rows = [
+            {"id": "sym", "question": "Volume?", "gold": "1088π/15", "kept": True, "sample": 0,
+             "assistant": "Final: 1088*pi/15", "check": {"ok": True}},
+            {"id": "proof", "question": "Construct f_n.", "gold": r"\mathcal{L}\{f\}", "kept": True,
+             "sample": 0, "assistant": "Final: x", "check": {"ok": True}},
+        ]
+        # sym: one right, one wrong, one prose; proof: nothing a program can compare.
+        client = FakeCompleter([
+            "Final: 1088*pi/15", "Final: 1000*pi/15", "Final: about one thousand cubic units",
+            "Final: take f_n as bumps", "Final: as above",
+        ])
+        out, stats = annotate_pass_at_k(rows, client=client, spec=spec, k=3, temperature=0.4,
+                                        max_tokens=64, drop_extremes=True, n_limit=1)
+        by_id = {r["id"]: r for r in out}
+        student = by_id["sym"]["check"]["student"]
+        self.assertEqual((student["pass_rate"], student["n_unverifiable"]), (0.5, 1))
+        self.assertTrue(student["keep_band"])
+
+        client = FakeCompleter(["Final: take f_n as bumps"] * 3)
+        out, stats = annotate_pass_at_k(rows[1:], client=client, spec=spec, k=3, temperature=0.4,
+                                        max_tokens=64, drop_extremes=True)
+        student = out[0]["check"]["student"]
+        self.assertEqual((student["ok"], student["detail"]), (False, "unverifiable"))
+        self.assertFalse(student["keep_band"])
+        self.assertEqual(stats["band_histogram"]["unscored"], 1)
 
     def test_filter_domain_rewrites_train_and_exports(self):
         cfg = load_config()

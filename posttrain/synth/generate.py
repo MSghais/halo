@@ -11,7 +11,7 @@ from posttrain.synth.config import apply_cli_overrides, load_config
 from posttrain.synth.export import write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
 from posttrain.synth.log import log
-from posttrain.synth.meta import domain_spec
+from posttrain.synth.meta import domain_spec, resolve_template_source
 from posttrain.synth.publish import (
     HUB_SIDECAR,
     HUB_TRAIN,
@@ -22,13 +22,7 @@ from posttrain.synth.publish import (
     repo_exists,
 )
 from posttrain.synth.teachers import open_roles
-from posttrain.synth.template import (
-    PHYSICS_CATEGORY,
-    PHYSICS_HUB,
-    PHYSICS_REVISION,
-    generate_template,
-    snapshot_known_paths,
-)
+from posttrain.synth.template import generate_template, snapshot_known_paths
 from posttrain.synth.webseeds import coverage_counts, require_grounded_web
 from posttrain.synth.writer import OUT_ROOT, RunWriter
 
@@ -135,19 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     template_source = None
     if args.mode == "template":
         if args.dataset is None:
-            if args.domain != "physics":
-                raise ValueError("template mode needs --dataset when --domain is not physics")
-            template_source = {
-                "dataset": PHYSICS_HUB,
-                "config": "default",
-                "split": "train",
-                "revision": PHYSICS_REVISION,
-                "question_field": "question",
-                "answer_field": "answer",
-                "category_field": "category",
-                "category": PHYSICS_CATEGORY,
-                "source_license": "apache-2.0",
-            }
+            template_source = resolve_template_source(args.domain)
         else:
             split_name = args.split.casefold().replace("-", "_").split("_")
             if {"test", "eval", "evaluation", "validation", "valid"} & set(split_name):

@@ -7,6 +7,8 @@ import math
 import re
 from typing import Any
 
+from posttrain.synth.symbolic import compare_expressions, parse_answer
+
 # Prefer a whole-line Final:, else the last Final: occurrence (truncated replies).
 FINAL_LINE_RE = re.compile(r"(?im)^Final:\s*(.+?)\s*$")
 FINAL_ANY_RE = re.compile(r"(?im)\bFinal:\s*([^\n]+)")
@@ -17,6 +19,8 @@ LATEX_WRAP_RE = re.compile(r"\$\$?|\\\(|\\\)|\\\[|\\\]")
 LATEX_TEXT_RE = re.compile(r"\\text\{([^}]*)\}")
 LATEX_CMD_RE = re.compile(r"\\[a-zA-Z]+")
 EQ_MARKUP_RE = re.compile(r"\{/?eq\}", re.IGNORECASE)
+UNIT_TAIL_RE = re.compile(r"^[a-zµμωΩ°%/·*\-().]+$")
+LONE_VARIABLES = frozenset({"x", "y", "z", "n", "k", "t", "i", "j"})
 REL_TOL = 0.02
 ABS_TOL = 1e-6
 
@@ -97,29 +101,67 @@ def parse_leading_number(text: str) -> float | None:
     return coef
 
 
-def answers_match(predicted: str, gold: str) -> bool:
-    """Exact normalized string match, or leading numbers within relative tolerance."""
+def _number_with_units(text: str) -> float | None:
+    """The value of an answer that is one number plus optional units (``3.7e9 m``, ``9.8 m/s^2``);
+    None for anything else, including an expression that merely starts with a number."""
+    cleaned = normalize_answer(text).replace(" ", "")
+    match = NUMBER_RE.match(cleaned)
+    if not match:
+        return None
+    rest = cleaned[match.end():]
+    # Units may carry exponents (s^2, m^-1); any other digit means an expression (1088pi/15).
+    units = re.sub(r"\^-?\d+", "", rest)
+    if (units and not UNIT_TAIL_RE.match(units)) or "pi" in units:
+        return None
+    # Normalization casefolds, so read case from the raw text: 3n is a variable, 3 N a unit.
+    last_letter = next((c for c in reversed(text or "") if c.isalpha()), "")
+    if rest in LONE_VARIABLES and last_letter.islower():
+        return None
+    return parse_leading_number(match.group(0))
+
+
+def is_checkable_answer(text: str) -> bool:
+    """Whether a program can compare answers with ``text``: one number with units, or one expression."""
+    return _number_with_units(text) is not None or parse_answer(text) is not None
+
+
+def compare_answers(predicted: str, gold: str) -> tuple[str, str]:
+    """``(verdict, method)``: verdict is ``match``, ``mismatch`` or ``unverifiable``; method is
+    ``exact``, ``numeric``, ``symbolic`` or ``none``. Unverifiable means no program can decide."""
     if normalize_answer(predicted) == normalize_answer(gold):
-        return True
-    pred_n = parse_leading_number(predicted)
-    gold_n = parse_leading_number(gold)
-    if pred_n is None or gold_n is None:
-        return False
-    return math.isclose(pred_n, gold_n, rel_tol=REL_TOL, abs_tol=ABS_TOL)
+        return "match", "exact"
+    gold_n = _number_with_units(gold)
+    pred_n = _number_with_units(predicted)
+    if gold_n is not None and pred_n is not None:
+        close = math.isclose(pred_n, gold_n, rel_tol=REL_TOL, abs_tol=ABS_TOL)
+        return ("match" if close else "mismatch"), "numeric"
+    pred_expr, gold_expr = parse_answer(predicted), parse_answer(gold)
+    if gold_n is not None and pred_expr is None and not re.search(r"\d", predicted or ""):
+        return "mismatch", "numeric"  # a number was asked for and the answer holds none
+    if pred_expr is None or gold_expr is None:
+        return "unverifiable", "none"
+    verdict = compare_expressions(pred_expr, gold_expr, numeric_rel_tol=REL_TOL)
+    return verdict, ("symbolic" if verdict != "unverifiable" else "none")
 
 
 def check_template_answer(assistant: str, gold: str) -> dict[str, Any]:
-    """Pass when the assistant's ``Final:`` line matches ``gold`` (string or numeric)."""
+    """Compare the assistant's ``Final:`` line with ``gold``; ``ok`` only on a program-checked match.
+    ``verdict`` (match / mismatch / unverifiable) says whether a program could decide at all."""
     if not (assistant or "").strip():
-        return {"method": "final_answer", "ok": False, "detail": "empty assistant text"}
+        return {"method": "final_answer", "ok": False, "verdict": "mismatch", "detail": "empty assistant text"}
     final = extract_final(assistant)
     if final is None:
-        return {"method": "final_answer", "ok": False, "detail": "no Final: line"}
-    ok = answers_match(final, gold)
+        return {"method": "final_answer", "ok": False, "verdict": "mismatch", "detail": "no Final: line"}
+    verdict, compare = compare_answers(final, gold)
+    detail = {"match": f"final={final!r} gold={gold!r}", "mismatch": "gold_mismatch"}.get(
+        verdict, "unverifiable"
+    )
     return {
         "method": "final_answer",
-        "ok": ok,
-        "detail": "gold_mismatch" if not ok else f"final={final!r} gold={gold!r}",
+        "ok": verdict == "match",
+        "verdict": verdict,
+        "compare": compare,
+        "detail": detail,
         "final": final,
         "pred_number": parse_leading_number(final),
         "gold_number": parse_leading_number(gold),
