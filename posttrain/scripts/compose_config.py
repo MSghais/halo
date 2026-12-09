@@ -12,6 +12,9 @@ Usage (repo root; --track defaults to $POSTTRAIN_TRACK, else the only track):
       --method teacher-distill --domain general --student ministral3-3b-base \\
       --teacher ministral3-8b-base
     python posttrain/scripts/compose_config.py compose \\
+      --method teacher-distill --domain math --student ministral3-3b-base \\
+      --teacher ministral3-8b-base --data synth
+    python posttrain/scripts/compose_config.py compose \\
       --method dpo --domain math --student ministral3-8b-instruct
     python posttrain/scripts/compose_config.py compose \\
       --method grpo/offline --domain math --student ministral3-8b-instruct
@@ -21,7 +24,8 @@ Usage (repo root; --track defaults to $POSTTRAIN_TRACK, else the only track):
 Reads the track's models.yaml and configs/templates/, writes its configs/generated/.
 Does not launch Modal. Domains with halo_ready: false need a prepare sidecar
 (``datasets/prepare.py``) listing Hub messages datasets. Distill refuses
-tokenizer_family mismatch. DPO and offline GRPO read
+tokenizer_family mismatch. ``--data synth`` for sft / teacher-distill reads
+``datasets/out/synth/<domain>/train.jsonl``. DPO and offline GRPO always read
 ``datasets/out/synth/<domain>/{dpo,grpo_offline}.jsonl``
 (built by ``python -m posttrain.synth.export --domain <domain>``).
 """
@@ -75,6 +79,10 @@ SYNTH_EXPORT_METHODS = {
     "dpo": "dpo",
     "grpo/offline": "grpo_offline",
 }
+
+# Chat methods that may take --data synth → train.jsonl.
+MESSAGE_SYNTH_METHODS = frozenset({"sft", "teacher-distill"})
+DATA_SOURCES = ("catalog", "synth")
 
 
 def load_models(track: Track) -> dict:
@@ -221,14 +229,26 @@ def compose_payload(
     teacher_id: str | None,
     catalog: dict,
     track: Track,
+    data: str = "catalog",
 ) -> tuple[dict, dict, str]:
     if method not in METHODS:
         raise ValueError(f"unsupported method: {method}; expected {METHODS}")
+    if data not in DATA_SOURCES:
+        raise ValueError(f"unsupported data source: {data!r}; expected {DATA_SOURCES}")
 
     dom = _require_domain(catalog, domain_id)
     export_name = SYNTH_EXPORT_METHODS.get(method)
     if export_name is not None:
+        if data == "synth":
+            raise ValueError(
+                f"--data synth is only for sft / teacher-distill; "
+                f"{method} already uses datasets/out/synth/<domain>/{export_name}.jsonl"
+            )
         halo_dataset = resolve_synth_export(domain_id, export_name)
+    elif data == "synth":
+        if method not in MESSAGE_SYNTH_METHODS:
+            raise ValueError(f"--data synth is not supported for method {method!r}")
+        halo_dataset = resolve_synth_export(domain_id, "train")
     elif dom.get("halo_ready"):
         halo_dataset = resolve_domain_halo_dataset(catalog, domain_id)
     else:
@@ -302,6 +322,7 @@ def compose_payload(
         "teacher_id": teacher_id,
         "domain": domain_id,
         "method": method,
+        "data": data,
         "halo_dataset": cfg["dataset"],
         "eval_benchmarks": evals,
         "tokenizer_family": student.get("tokenizer_family"),
@@ -468,6 +489,7 @@ def cmd_compose(args: argparse.Namespace) -> int:
             teacher_id=args.teacher,
             catalog=catalog,
             track=track,
+            data=args.data,
         )
     except (ValueError, FileNotFoundError) as e:
         print(e, file=sys.stderr)
@@ -487,6 +509,7 @@ def cmd_matrix(args: argparse.Namespace) -> int:
     track = load_track(args.track)
     models = load_models(track)
     method = args.method
+    data = args.data
     domains = {
         name: dom
         for name, dom in (catalog.get("domains") or {}).items()
@@ -511,7 +534,7 @@ def cmd_matrix(args: argparse.Namespace) -> int:
         print("no matrix cells (no halo_ready domains or no compatible pairs)", file=sys.stderr)
         return 2
 
-    print(f"# matrix method={method} cells={len(cells)} (write YAML + argv; no Modal)\n")
+    print(f"# matrix method={method} data={data} cells={len(cells)} (write YAML + argv; no Modal)\n")
     for domain_id, student_id, teacher_id in cells:
         try:
             cfg, meta, stem = compose_payload(
@@ -521,6 +544,7 @@ def cmd_matrix(args: argparse.Namespace) -> int:
                 teacher_id=teacher_id,
                 catalog=catalog,
                 track=track,
+                data=data,
             )
         except (ValueError, FileNotFoundError) as e:
             print(f"# skip {student_id}/{domain_id}/{teacher_id}: {e}", file=sys.stderr)
@@ -565,12 +589,24 @@ def main(argv: list[str] | None = None) -> int:
     compose_p.add_argument("--domain", required=True)
     compose_p.add_argument("--student", required=True)
     compose_p.add_argument("--teacher", default=None)
+    compose_p.add_argument(
+        "--data",
+        default="catalog",
+        choices=DATA_SOURCES,
+        help="catalog mix (default) or synth train.jsonl for sft / teacher-distill",
+    )
 
     matrix_p = sub.add_parser(
         "matrix",
         help="write halo_ready × student [× teacher] YAMLs and print dry-run argv",
     )
     matrix_p.add_argument("--method", required=True, choices=METHODS)
+    matrix_p.add_argument(
+        "--data",
+        default="catalog",
+        choices=DATA_SOURCES,
+        help="catalog mix (default) or synth train.jsonl for sft / teacher-distill",
+    )
 
     args = p.parse_args(argv)
     if args.cmd == "list":

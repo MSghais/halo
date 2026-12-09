@@ -38,7 +38,12 @@ python scripts/compose_config.py compose \
   --method dpo --domain math --student ministral3-8b-instruct
 python scripts/compose_config.py compose \
   --method grpo/offline --domain math --student ministral3-8b-instruct
+python scripts/compose_config.py compose \
+  --method teacher-distill --domain math --student ministral3-3b-base \
+  --teacher ministral3-8b-base --data synth
 # then --config generated/<stem>.yaml with launch_halo.py or Modal
+# Modal helper: bash modal-commands.sh train --method teacher-distill \
+#   --student ministral3-3b-base --teacher ministral3-8b-base --data synth
 ```
 
 ```bash

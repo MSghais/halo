@@ -20,4 +20,6 @@ python scripts/compose_config.py --track qwen compose \
 python -m posttrain.synth.export --domain math
 python scripts/compose_config.py --track qwen compose --method dpo --domain math --student qwen3.5-9b
 python scripts/compose_config.py --track qwen compose --method grpo/offline --domain math --student qwen3.5-9b
+python scripts/compose_config.py --track qwen compose --method teacher-distill \
+  --domain math --student qwen3.5-4b --teacher qwen3.5-9b --data synth
 ```

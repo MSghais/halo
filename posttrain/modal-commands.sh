@@ -33,7 +33,10 @@ Options:
                      default: ministral3-8b-instruct for mistral
                      other tracks require an explicit student
   --domain NAME      required for compose/parse/train/experiment/baseline
-  --method NAME      sft (default), dpo, grpo/offline (alias: offline)
+  --method NAME      sft (default), dpo, grpo/offline (alias: offline), teacher-distill
+  --teacher ID       required for teacher-distill (models.yaml teachers)
+  --data SOURCE      catalog (default) or synth; synth uses datasets/out/synth/<domain>/train.jsonl
+                     for sft / teacher-distill
   --steps N          training steps (default 10); 0 uses the recipe budget
   --eval-spec PATH   evaluation YAML, relative to your current directory or posttrain/
                      math defaults to tracks/mistral/evals/math-smoke.yaml
@@ -50,6 +53,8 @@ Examples:
   bash posttrain/modal-commands.sh parse --domain math --method dpo
   bash posttrain/modal-commands.sh train --domain math --method dpo --steps 10
   bash posttrain/modal-commands.sh train --domain math --method grpo/offline --steps 10
+  bash posttrain/modal-commands.sh experiment --domain math --method teacher-distill \
+    --student ministral3-3b-base --teacher ministral3-8b-base --data synth --steps 20
   bash posttrain/modal-commands.sh experiment --domain math --steps 100
   bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
   bash posttrain/modal-commands.sh experiment --domain general --eval-spec /path/to/general.yaml
@@ -57,14 +62,14 @@ Examples:
 
 The track selects the GPU/image. These are Halo runs; no local GPU is needed.
 Trackio logging follows the apps' defaults. Trained checkpoints are pushed to Hugging Face
-by default (HALO_HF_PUSH=1); pass --no-hf-push to skip. For SFT, a domain that is not
-halo_ready is converted with datasets/prepare.py first (on this machine). DPO and
-grpo/offline skip prepare and require datasets/out/synth/<domain>/{dpo,grpo_offline}.jsonl
-from `python -m posttrain.synth.export --domain <domain>`. Put HF_TOKEN in posttrain/.env to
-publish Hub datasets; without it, prepare writes local JSONL that Modal mounts. The Modal
-`huggingface` secret is only inside Modal — it does not feed prepare. --no-prepare keeps the
-hard failure. Extra options after -- go to the app (e.g. --resume ID); keep original inputs
-on resume. The math smoke eval uses 50 examples and one seed, not final competition evidence.
+by default (HALO_HF_PUSH=1); pass --no-hf-push to skip. For SFT / teacher-distill with
+--data catalog, a domain that is not halo_ready is converted with datasets/prepare.py first.
+DPO, grpo/offline, and --data synth skip prepare and require the matching file under
+datasets/out/synth/<domain>/. Put HF_TOKEN in posttrain/.env to publish Hub datasets;
+without it, prepare writes local JSONL that Modal mounts. The Modal `huggingface` secret
+is only inside Modal — it does not feed prepare. --no-prepare keeps the hard failure.
+Extra options after -- go to the app (e.g. --resume ID); keep original inputs on resume.
+The math smoke eval uses 50 examples and one seed, not final competition evidence.
 Install the workshop dependencies with `uv sync` in posttrain/ and authenticate with Modal.
 EOF
 }
@@ -91,6 +96,8 @@ track="${POSTTRAIN_TRACK:-mistral}"
 student="${STUDENT:-}"
 domain=""
 method=sft
+teacher=""
+data=catalog
 steps=10
 eval_spec=""
 dry=0
@@ -100,13 +107,15 @@ hf_push=1
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--steps|--eval-spec)
+    --track|--student|--model|--domain|--method|--teacher|--data|--steps|--eval-spec)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
         --student|--model) student="$2" ;;
         --domain) domain="$2" ;;
         --method) method="$2" ;;
+        --teacher) teacher="$2" ;;
+        --data) data="$2" ;;
         --steps) steps="$2" ;;
         --eval-spec) eval_spec="$2" ;;
       esac
@@ -133,11 +142,21 @@ case "$method" in
   offline) method=grpo/offline ;;
 esac
 case "$method" in
-  sft|dpo|grpo/offline) ;;
-  teacher-distill)
-    fail "teacher-distill needs --teacher; use scripts/compose_config.py compose directly" ;;
-  *) fail "unsupported method: $method (expected sft, dpo, or grpo/offline)" ;;
+  sft|dpo|grpo/offline|teacher-distill) ;;
+  *) fail "unsupported method: $method (expected sft, dpo, grpo/offline, or teacher-distill)" ;;
 esac
+case "$data" in
+  catalog|synth) ;;
+  *) fail "unsupported --data: $data (expected catalog or synth)" ;;
+esac
+if [[ "$method" == teacher-distill ]]; then
+  [[ -n "$teacher" ]] || fail "teacher-distill requires --teacher <id> (use models --track $track / teachers in models.yaml)"
+else
+  [[ -z "$teacher" ]] || fail "--teacher is only valid with --method teacher-distill"
+fi
+if [[ "$data" == synth && ( "$method" == dpo || "$method" == grpo/offline ) ]]; then
+  fail "--data synth is only for sft / teacher-distill; $method already uses its synth export"
+fi
 export POSTTRAIN_TRACK="$track"
 export HALO_HF_PUSH="$hf_push"
 compose=(uv run python scripts/compose_config.py --track "$track")
@@ -156,8 +175,8 @@ esac
 [[ -n "$student" || "$track" != mistral ]] || student=ministral3-8b-instruct
 [[ -n "$student" ]] || fail "select --student for track $track (use models --track $track)"
 [[ -n "$domain" ]] || fail "--domain is required (use domains)"
-for value in "$student" "$domain"; do
-  [[ "$value" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid student/domain identifier: $value"
+for value in "$student" "$domain" ${teacher:+"$teacher"}; do
+  [[ "$value" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid student/domain/teacher identifier: $value"
 done
 if [[ "$command" == experiment || "$command" == baseline ]]; then
   if [[ -z "$eval_spec" ]]; then
@@ -183,7 +202,11 @@ if [[ "$command" == compose && ${#extra[@]} -gt 0 ]]; then
 fi
 
 method_slug="${method//\//-}"
-config="generated/${student}__${domain}__${method_slug}.yaml"
+if [[ "$method" == teacher-distill ]]; then
+  config="generated/${student}__${domain}__${method_slug}__${teacher}.yaml"
+else
+  config="generated/${student}__${domain}__${method_slug}.yaml"
+fi
 case "$method" in
   dpo)
     synth_export="datasets/out/synth/${domain}/dpo.jsonl"
@@ -198,17 +221,28 @@ case "$method" in
     fi
     ;;
   *)
-    domain_ready=0
-    # Avoid multiline python -c (bash can split catalog_lib). --check-ready exits 0 when ready.
-    if uv run --group local python datasets/prepare.py --domain "$domain" --check-ready; then
-      domain_ready=1
-    fi
-    if (( ! no_prepare && ! domain_ready )); then
-      run uv run --group local python datasets/prepare.py --domain "$domain"
+    if [[ "$data" == synth ]]; then
+      synth_export="datasets/out/synth/${domain}/train.jsonl"
+      if [[ ! -s "$HERE/$synth_export" ]]; then
+        fail "missing synth train export: $synth_export; run synth generate for domain $domain"
+      fi
+    else
+      domain_ready=0
+      # Avoid multiline python -c (bash can split catalog_lib). --check-ready exits 0 when ready.
+      if uv run --group local python datasets/prepare.py --domain "$domain" --check-ready; then
+        domain_ready=1
+      fi
+      if (( ! no_prepare && ! domain_ready )); then
+        run uv run --group local python datasets/prepare.py --domain "$domain"
+      fi
     fi
     ;;
 esac
-run "${compose[@]}" compose --method "$method" --student "$student" --domain "$domain"
+compose_args=(compose --method "$method" --student "$student" --domain "$domain" --data "$data")
+if [[ -n "$teacher" ]]; then
+  compose_args+=(--teacher "$teacher")
+fi
+run "${compose[@]}" "${compose_args[@]}"
 [[ "$command" != compose ]] || exit 0
 
 modal=(uv run modal run)

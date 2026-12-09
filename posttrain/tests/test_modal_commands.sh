@@ -92,6 +92,39 @@ fi
 grep -q 'synth grpo_offline export' "$TEST_DIR/grpo-missing"
 
 : > "$MODAL_COMMAND_TEST_LOG"
+printf '%s\n' '{"messages":[{"role":"user","content":"1+1"},{"role":"assistant","content":"2"}]}' \
+  > "$ROOT/posttrain/datasets/out/synth/math/train.jsonl"
+bash "$HELPER" train --domain math --method teacher-distill \
+  --student ministral3-3b-base --teacher ministral3-8b-base --data synth --steps 5 \
+  --dry-run > "$TEST_DIR/distill-preview"
+grep -q 'compose .*--method teacher-distill' "$TEST_DIR/distill-preview"
+grep -q -- '--teacher' "$TEST_DIR/distill-preview"
+grep -q -- '--data synth' "$TEST_DIR/distill-preview"
+grep -q 'generated/ministral3-3b-base__math__teacher-distill__ministral3-8b-base.yaml' "$TEST_DIR/distill-preview"
+if grep -q 'datasets/prepare.py' "$TEST_DIR/distill-preview"; then
+  echo 'teacher-distill --data synth unexpectedly ran prepare' >&2
+  exit 1
+fi
+rm -f "$ROOT/posttrain/datasets/out/synth/math/train.jsonl"
+
+: > "$MODAL_COMMAND_TEST_LOG"
+if bash "$HELPER" train --domain math --method teacher-distill --data synth --dry-run \
+  > "$TEST_DIR/distill-no-teacher" 2>&1; then
+  echo 'expected missing --teacher failure' >&2
+  exit 1
+fi
+grep -q 'requires --teacher' "$TEST_DIR/distill-no-teacher"
+
+: > "$MODAL_COMMAND_TEST_LOG"
+if bash "$HELPER" train --domain math --method teacher-distill \
+  --student ministral3-3b-base --teacher ministral3-8b-base --data synth --dry-run \
+  > "$TEST_DIR/distill-missing-train" 2>&1; then
+  echo 'expected missing train.jsonl failure' >&2
+  exit 1
+fi
+grep -q 'synth train export' "$TEST_DIR/distill-missing-train"
+
+: > "$MODAL_COMMAND_TEST_LOG"
 bash "$HELPER" train --domain medicine --dry-run > "$TEST_DIR/medicine-preview"
 grep -q 'datasets/prepare.py' "$TEST_DIR/medicine-preview"
 grep -q 'compose' "$TEST_DIR/medicine-preview"

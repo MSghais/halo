@@ -705,5 +705,116 @@ class ComposeOfflineGRPO(unittest.TestCase):
             self.assertIn("need ≥2", str(ctx.exception))
 
 
+class ComposeTeacherDistill(unittest.TestCase):
+    def _load_compose(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "compose_config_distill_under_test",
+            POSTTRAIN / "scripts" / "compose_config.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _catalog(self) -> dict:
+        return {
+            "domains": {
+                "math": {
+                    "halo_ready": True,
+                    "halo_dataset": ["open-r1/OpenR1-Math-220k"],
+                    "train_sources": [],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [],
+        }
+
+    def _models(self) -> dict:
+        return {
+            "students": {
+                "ministral3-3b-base": {
+                    "model_name_or_path": "mistralai/Ministral-3-3B-Base-2512",
+                    "tokenizer_family": "ministral3-base-2512",
+                }
+            },
+            "teachers": {
+                "ministral3-8b-base": {
+                    "model_name_or_path": "mistralai/Ministral-3-8B-Base-2512",
+                    "tokenizer_family": "ministral3-base-2512",
+                }
+            },
+        }
+
+    def test_synth_distill_writes_train_jsonl_and_teacher(self) -> None:
+        mod = self._load_compose()
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "mistral" / "configs"
+        track.name = "mistral"
+        export_rel = "posttrain/datasets/out/synth/math/train.jsonl"
+        with mock.patch.object(
+            mod, "resolve_synth_export", return_value=export_rel
+        ) as resolve, mock.patch.object(
+            mod, "load_models", return_value=self._models()
+        ), mock.patch.object(mod, "domain_eval_benchmarks", return_value=[]):
+            cfg, meta, stem = mod.compose_payload(
+                method="teacher-distill",
+                domain_id="math",
+                student_id="ministral3-3b-base",
+                teacher_id="ministral3-8b-base",
+                catalog=self._catalog(),
+                track=track,
+                data="synth",
+            )
+        resolve.assert_called_once_with("math", "train")
+        self.assertEqual(cfg["dataset"], export_rel)
+        self.assertEqual(cfg["conversation_field"], "messages")
+        self.assertEqual(cfg["teacher_model"], "mistralai/Ministral-3-8B-Base-2512")
+        self.assertEqual(meta["data"], "synth")
+        self.assertEqual(stem, "ministral3-3b-base__math__teacher-distill__ministral3-8b-base")
+
+    def test_catalog_distill_unchanged(self) -> None:
+        mod = self._load_compose()
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "mistral" / "configs"
+        track.name = "mistral"
+        with mock.patch.object(
+            mod, "resolve_domain_halo_dataset", return_value=["open-r1/OpenR1-Math-220k"]
+        ), mock.patch.object(
+            mod, "load_models", return_value=self._models()
+        ), mock.patch.object(mod, "domain_eval_benchmarks", return_value=[]):
+            cfg, meta, stem = mod.compose_payload(
+                method="teacher-distill",
+                domain_id="math",
+                student_id="ministral3-3b-base",
+                teacher_id="ministral3-8b-base",
+                catalog=self._catalog(),
+                track=track,
+                data="catalog",
+            )
+        self.assertEqual(cfg["dataset"], ["open-r1/OpenR1-Math-220k"])
+        self.assertEqual(cfg["teacher_model"], "mistralai/Ministral-3-8B-Base-2512")
+        self.assertEqual(meta["data"], "catalog")
+        self.assertIn("teacher-distill", stem)
+
+    def test_data_synth_refuses_dpo(self) -> None:
+        mod = self._load_compose()
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "mistral" / "configs"
+        track.name = "mistral"
+        with self.assertRaises(ValueError) as ctx:
+            mod.compose_payload(
+                method="dpo",
+                domain_id="math",
+                student_id="ministral3-3b-base",
+                teacher_id=None,
+                catalog=self._catalog(),
+                track=track,
+                data="synth",
+            )
+        self.assertIn("--data synth", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
