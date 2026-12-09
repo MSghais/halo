@@ -179,7 +179,8 @@ overlap, publishes one public dataset per source, and writes `out/ready/<domain>
 for compose. It does not edit `catalog.yaml`.
 
 ```bash
-# needs HF_TOKEN; full train splits (medicine ≈ 196k rows) — use --limit for a smoke
+# full train splits (medicine ≈ 196k rows) — use --limit for a smoke
+# HF_TOKEN in posttrain/.env publishes Hub datasets; without it, local JSONL is enough for Modal
 uv run --group local python datasets/prepare.py --domain medicine
 uv run --group local python datasets/prepare.py --domain medicine --limit 200
 # then compose / modal-commands.sh train (train runs prepare automatically)
@@ -187,6 +188,7 @@ python scripts/compose_config.py compose \
   --method sft --domain medicine --student ministral3-8b-instruct
 ```
 
+Prepare runs on your laptop before Modal, so the Modal `huggingface` secret does not apply.
 A later prepare whose sidecar revisions still match the catalog skips the Hub upload.
 `--force` re-converts and re-uploads. Non-commercial or unresolved licenses are refused.
 

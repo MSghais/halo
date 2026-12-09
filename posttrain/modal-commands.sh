@@ -5,6 +5,20 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CALLER_DIR="$PWD"
 cd "$HERE"
+# Prepare runs on this machine before Modal; the Modal `huggingface` secret is not visible here.
+if [[ -f "$HERE/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$HERE/.env"
+  set +a
+fi
+# Prepare runs on this machine before Modal; the Modal `huggingface` secret is not visible here.
+if [[ -f "$HERE/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$HERE/.env"
+  set +a
+fi
 
 usage() {
   cat <<'EOF'
@@ -47,11 +61,12 @@ Examples:
 The track selects the GPU/image. These are Halo runs; no local GPU is needed.
 Trackio logging follows the apps' defaults. Trained checkpoints are pushed to Hugging Face
 by default (HALO_HF_PUSH=1); pass --no-hf-push to skip. A domain that is not halo_ready is
-converted and published with datasets/prepare.py first (needs HF_TOKEN); --no-prepare keeps
-the hard failure. Extra options after -- go to the app (e.g. --resume ID); keep original
-inputs on resume. The math smoke eval uses 50 examples and one seed, not final competition
-evidence. Install the workshop dependencies with `uv sync` in posttrain/ and authenticate
-with Modal.
+converted with datasets/prepare.py first (on this machine). Put HF_TOKEN in posttrain/.env to
+publish Hub datasets; without it, prepare writes local JSONL that Modal mounts. The Modal
+`huggingface` secret is only inside Modal — it does not feed prepare. --no-prepare keeps the
+hard failure. Extra options after -- go to the app (e.g. --resume ID); keep original inputs
+on resume. The math smoke eval uses 50 examples and one seed, not final competition evidence.
+Install the workshop dependencies with `uv sync` in posttrain/ and authenticate with Modal.
 EOF
 }
 

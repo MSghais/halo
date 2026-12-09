@@ -42,8 +42,19 @@ from catalog_lib import (  # noqa: E402
 )
 
 OUT_DIR = DATASETS_DIR / "out"
+POSTTRAIN_DIR = DATASETS_DIR.parent
+REPO_ROOT = POSTTRAIN_DIR.parent
 HUB_TRAIN = "data/train.jsonl"
 DEFAULT_REPO_PREFIX = "halo-ft"
+
+
+def checkout_relative_jsonl(path: Path) -> str:
+    """Repo-root-relative path Halo / Modal can mount (``posttrain/datasets/out/...``)."""
+    resolved = path.resolve()
+    try:
+        return str(resolved.relative_to(REPO_ROOT.resolve()))
+    except ValueError:
+        return str(resolved)
 
 
 class HubApi(Protocol):
@@ -332,13 +343,20 @@ def prepare_domain(
     repo_prefix: str = DEFAULT_REPO_PREFIX,
     private: bool = False,
     force: bool = False,
+    require_hub: bool = False,
+    local_only: bool = False,
     token: str | None = None,
     api: HubApi | None = None,
     convert_entry: ConvertFn | None = None,
     stream_rows: Callable[..., list[dict]] | None = None,
     owner: str | None = None,
 ) -> dict[str, Any]:
-    """Convert, decontaminate, and publish every train source the domain still needs."""
+    """Convert, decontaminate, and publish every train source the domain still needs.
+
+    When ``HF_TOKEN`` is unset, writes checkout-relative JSONL paths into the sidecar so
+    Modal can train from the mounted ``posttrain/`` tree. Pass ``require_hub=True`` to
+    refuse that fallback (competition publish). ``local_only=True`` skips Hub even with a token.
+    """
     catalog = catalog if catalog is not None else load_catalog()
     domains = catalog.get("domains") or {}
     if domain_id not in domains:
@@ -367,15 +385,26 @@ def prepare_domain(
     index = build_domain_eval_index(catalog, domain_id, stream_rows=stream_rows)
 
     needs_upload = any((ent.get("train") or {}).get("format") != "messages" for ent in entries)
-    if needs_upload and api is None:
-        key = token or os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
-        if not key:
-            raise RuntimeError(
-                "HF_TOKEN is unset; set it (or HUGGING_FACE_HUB_TOKEN) to publish converted datasets"
-            )
+    key = token or os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    publish_hub = bool(needs_upload and not local_only and (api is not None or key))
+    if needs_upload and require_hub and not publish_hub and api is None:
+        raise RuntimeError(
+            "HF_TOKEN is unset; prepare runs on this machine before Modal, so the Modal "
+            "`huggingface` secret is not visible here. Set HF_TOKEN in posttrain/.env "
+            "(or the environment), or omit --require-hub to train from local JSONL mounted "
+            "into Modal."
+        )
+    if publish_hub and api is None:
         from huggingface_hub import HfApi  # noqa: PLC0415
 
         api = HfApi(token=key)
+    elif needs_upload and not publish_hub:
+        print(
+            "note: HF_TOKEN unset (or --local-only); writing local JSONL for Modal mount "
+            "(posttrain/datasets/out/). Set HF_TOKEN in posttrain/.env to publish Hub datasets. "
+            "The Modal huggingface secret is only available inside Modal, not during prepare.",
+            file=sys.stderr,
+        )
     who = owner
     if who is None and api is not None:
         who = api.whoami()["name"]
@@ -421,53 +450,75 @@ def prepare_domain(
         stats = drop_overlap_jsonl(raw_path, clean_path, index)
         if stats["n_written"] < 1:
             raise ValueError(f"{ent['id']}: converted JSONL is empty after overlap drop")
-        if api is None:
-            raise RuntimeError("Hub API missing for converted upload")
-        repo_id = default_repo_id(who, domain_id, ent["id"], prefix=repo_prefix)
-        card = dataset_card(
-            domain=domain_id,
-            entry_id=ent["id"],
-            source_hf_path=train["hf_path"],
-            revision=revision,
-            split=train.get("split") or "train",
-            license_value=license_value,
-            n_rows=stats["n_written"],
-            held_out=held_out,
-        )
-        published = publish_messages_jsonl(
-            api=api,
-            repo_id=repo_id,
-            train_path=clean_path,
-            card=card,
-            private=private,
-            commit_message=f"halo-ft {domain_id}/{ent['id']}",
-        )
+
+        if publish_hub and api is not None:
+            repo_id = default_repo_id(who, domain_id, ent["id"], prefix=repo_prefix)
+            card = dataset_card(
+                domain=domain_id,
+                entry_id=ent["id"],
+                source_hf_path=train["hf_path"],
+                revision=revision,
+                split=train.get("split") or "train",
+                license_value=license_value,
+                n_rows=stats["n_written"],
+                held_out=held_out,
+            )
+            published = publish_messages_jsonl(
+                api=api,
+                repo_id=repo_id,
+                train_path=clean_path,
+                card=card,
+                private=private,
+                commit_message=f"halo-ft {domain_id}/{ent['id']}",
+            )
+            source_rows.append(
+                {
+                    "entry_id": ent["id"],
+                    "repo_id": repo_id,
+                    "revision": revision,
+                    "license": license_value,
+                    "source_hf_path": train.get("hf_path"),
+                    "split": train.get("split") or "train",
+                    "converted": True,
+                    "published": True,
+                    "n_rows": published["n_rows"],
+                    "n_dropped_overlap": stats["n_dropped_overlap"],
+                    "url": published["url"],
+                }
+            )
+            halo_dataset.append(repo_id)
+            continue
+
+        local_ref = checkout_relative_jsonl(clean_path)
         source_rows.append(
             {
                 "entry_id": ent["id"],
-                "repo_id": repo_id,
+                "repo_id": local_ref,
                 "revision": revision,
                 "license": license_value,
                 "source_hf_path": train.get("hf_path"),
                 "split": train.get("split") or "train",
                 "converted": True,
-                "n_rows": published["n_rows"],
+                "published": False,
+                "n_rows": stats["n_written"],
                 "n_dropped_overlap": stats["n_dropped_overlap"],
-                "url": published["url"],
+                "local_path": local_ref,
             }
         )
-        halo_dataset.append(repo_id)
+        halo_dataset.append(local_ref)
 
+    status = "prepared" if publish_hub else "prepared_local"
     payload = {
         "domain": domain_id,
         "halo_dataset": halo_dataset,
         "sources": source_rows,
         "private": private,
+        "published": publish_hub,
         "prepared_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "limit": limit,
     }
     path = write_ready_sidecar(domain_id, payload)
-    return {"status": "prepared", "domain": domain_id, "halo_dataset": halo_dataset, "sidecar": str(path), **payload}
+    return {"status": status, "domain": domain_id, "halo_dataset": halo_dataset, "sidecar": str(path), **payload}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -483,6 +534,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo-prefix", default=DEFAULT_REPO_PREFIX)
     p.add_argument("--private", action="store_true", help="create private Hub repos (draft only)")
     p.add_argument("--force", action="store_true", help="re-convert and re-upload even when the sidecar matches")
+    p.add_argument(
+        "--local-only",
+        action="store_true",
+        help="never publish; write checkout-relative JSONL paths for Modal mount",
+    )
+    p.add_argument(
+        "--require-hub",
+        action="store_true",
+        help="fail when HF_TOKEN is unset instead of falling back to local JSONL",
+    )
     args = p.parse_args(argv)
     limit = None if args.limit == 0 else args.limit
     try:
@@ -493,6 +554,8 @@ def main(argv: list[str] | None = None) -> int:
             repo_prefix=args.repo_prefix,
             private=args.private,
             force=args.force,
+            local_only=args.local_only,
+            require_hub=args.require_hub,
         )
     except Exception as exc:  # noqa: BLE001
         print(f"prepare failed: {exc}", file=sys.stderr)

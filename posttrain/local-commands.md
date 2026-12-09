@@ -28,6 +28,15 @@ bash local-commands.sh list math      # one domain's entries (✓ trainable here
 bash local-commands.sh preview math_gsm8k_train   # converted rows of a source
 ```
 
+Local train already converts medicine / alpaca / MetaMath rows at load (no Hub step). To write
+JSONL or publish Hub datasets for Halo / Modal:
+
+```bash
+bash local-commands.sh convert --entry med_medqa -n 200          # datasets/out/*.messages.jsonl
+bash local-commands.sh prepare --domain medicine --limit 200     # convert + public Hub (needs HF_TOKEN)
+bash local-commands.sh prepare --domain medicine                 # full train splits
+```
+
 Without the script:
 
 | What | Command |

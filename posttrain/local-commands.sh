@@ -137,6 +137,8 @@ Commands:
   domains                  catalog domains (train/eval counts, Halo-ready)
   list [domain]            domains as small_train sees them, or one domain's entries
   preview <sources>        show converted rows (comma-separated entry ids)
+  convert --entry ID [-n N]   Hub → messages JSONL under datasets/out/ (CPU; -n 0 = all)
+  prepare --domain NAME [flags]  convert a non-halo_ready domain, drop eval overlap, publish Hub
   smoke                    4-step run on UltraChat (~2 min), loss only
   experiment [flags]       base benchmarks (cached) -> train -> tuned benchmarks -> table
   baseline [flags]         base-model benchmarks only; cached tasks are not rerun
@@ -159,6 +161,16 @@ train flags (all optional except --domain, --sources, or --jsonl; any local_run.
   --eval-tasks gsm8k --eval-limit 50   --extra-tasks arc_easy  --skip-lm-eval
   --eval-points 4  --seed 0  --tag NAME  --mode qlora  --dry-run (print the command only)
 
+  convert / prepare (CPU; same as datasets/convert.py and datasets/prepare.py):
+  convert --entry med_medqa -n 200
+  convert --entry med_medmcqa -n 0
+  prepare --domain medicine                 # needs HF_TOKEN; publishes public Hub datasets
+  prepare --domain medicine --limit 200     # smoke size
+  prepare --domain medicine --force         # re-convert + re-upload
+  prepare --domain medicine --private       # draft Hub repos
+  # Local train already converts medicine / alpaca / MetaMath at load (no Hub publish).
+  # prepare is for Halo / Modal when the catalog still has halo_ready: false.
+
   synth flags (keys in .env; no GPU):
   template --domain physics [--n 200] [--model deepseek-v4-flash] [--reasoning-model glm-5.4] [--answer-model …]
   template --domain chemistry --dataset org/questions --question-field problem --answer-field solution
@@ -178,7 +190,10 @@ Examples:
   bash posttrain/local-commands.sh experiment --domain math --steps 100 --eval-tasks gsm8k --eval-limit 50
   bash posttrain/local-commands.sh baseline --domain math --student qwen2.5-0.5b --tasks gsm8k
   bash posttrain/local-commands.sh train --domain math --student qwen2.5-0.5b --steps 100 --lr 1e-4 --eval-tasks gsm8k --eval-limit 50
+  bash posttrain/local-commands.sh train --domain medicine --student qwen2.5-0.5b --steps 50 --skip-lm-eval
   bash posttrain/local-commands.sh train --sources code_python_alpaca --epochs 1 --n-train 400 --lora-r 8 --dry-run
+  bash posttrain/local-commands.sh convert --entry med_medqa -n 200
+  bash posttrain/local-commands.sh prepare --domain medicine --limit 200
   bash posttrain/local-commands.sh smoke
   bash posttrain/local-commands.sh domain math
   EVAL_TASKS=gsm8k EVAL_LIMIT=50 bash posttrain/local-commands.sh domain math
@@ -220,6 +235,16 @@ case "$cmd" in
   domains) "$PY" datasets/list_catalog.py --domains ;;
   list) if [[ $# -gt 0 ]]; then "${DATA[@]}" list --domain "$1"; else "${DATA[@]}" list; fi ;;
   preview) "${DATA[@]}" preview --sources "${1:?entry ids}" -n 2 ;;
+  convert)
+    [[ -x "$PY" ]] || { echo "missing $PY: run 'uv sync --group local' in posttrain/" >&2; exit 1; }
+    [[ -f "$HERE/.env" ]] && set -a && # shellcheck disable=SC1091
+      source "$HERE/.env" && set +a
+    exec "$PY" datasets/convert.py "$@" ;;
+  prepare)
+    [[ -x "$PY" ]] || { echo "missing $PY: run 'uv sync --group local' in posttrain/" >&2; exit 1; }
+    [[ -f "$HERE/.env" ]] && set -a && # shellcheck disable=SC1091
+      source "$HERE/.env" && set +a
+    exec "$PY" datasets/prepare.py "$@" ;;
   smoke) N_TRAIN=40 N_EVAL=20 EVAL_POINTS=2 TAG="${TAG:-smoke}" train --sources chat_ultrachat --max-steps 4 "$@" ;;
   train) train_custom "$@" ;;
   experiment) EXPERIMENT=1 train_custom "$@" ;;

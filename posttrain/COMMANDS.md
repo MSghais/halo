@@ -11,7 +11,8 @@ their own location, so `python posttrain/scripts/…` from the repo root works t
 | Dataset catalog (domains / sectors) | Yes — [`datasets/catalog.yaml`](datasets/catalog.yaml) |
 | List domains / `halo_ready` entries | Yes — `datasets/list_catalog.py` |
 | Data validate / convert (CPU) | Yes — `datasets/validate.py`, `convert.py`, `capture_fixtures.py` |
-| Prepare non-ready domain → Hub | Yes — `datasets/prepare.py` (auto from `modal-commands.sh train`) |
+| Prepare non-ready domain → Hub | Yes — `datasets/prepare.py` (auto from `modal-commands.sh train`; also `local-commands.sh prepare`) |
+| Local convert / prepare | Yes — `local-commands.sh convert|prepare` (CPU; local train converts at load too) |
 | Local preflight (option 2) | Yes — [`scripts/local_sft.py`](scripts/local_sft.py) (not Halo) |
 | Modal `::parse_config` (CPU) | Yes — HaloArgumentParser; `parse_fail_bad_key.yaml` must FAIL |
 | Modal + Halo path smoke (Gemma 4 E2B) | Yes — plumbing, not a Mistral claim |
