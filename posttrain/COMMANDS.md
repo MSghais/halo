@@ -11,6 +11,7 @@ their own location, so `python posttrain/scripts/…` from the repo root works t
 | Dataset catalog (domains / sectors) | Yes — [`datasets/catalog.yaml`](datasets/catalog.yaml) |
 | List domains / `halo_ready` entries | Yes — `datasets/list_catalog.py` |
 | Data validate / convert (CPU) | Yes — `datasets/validate.py`, `convert.py`, `capture_fixtures.py` |
+| Prepare non-ready domain → Hub | Yes — `datasets/prepare.py` (auto from `modal-commands.sh train`) |
 | Local preflight (option 2) | Yes — [`scripts/local_sft.py`](scripts/local_sft.py) (not Halo) |
 | Modal `::parse_config` (CPU) | Yes — HaloArgumentParser; `parse_fail_bad_key.yaml` must FAIL |
 | Modal + Halo path smoke (Gemma 4 E2B) | Yes — plumbing, not a Mistral claim |
@@ -246,7 +247,10 @@ python scripts/compose_config.py matrix --method sft
 
 Rules:
 
-- Compose **refuses** `halo_ready: false` domains (code / finance / language until converted).
+- Domains with `halo_ready: false` need `datasets/prepare.py` first (convert + public Hub
+  publish; writes `datasets/out/ready/<domain>.yaml`). `modal-commands.sh train` runs
+  prepare automatically unless `--no-prepare`. Compose reads that sidecar; it still
+  refuses when the sidecar is missing.
 - Distill **refuses** `tokenizer_family` mismatch.
 - Never put `eval_benchmarks` into `dataset:` (`train_policy: never`).
 - Modal `::launch` stays one cell per call; `matrix` only writes YAMLs + prints argv.

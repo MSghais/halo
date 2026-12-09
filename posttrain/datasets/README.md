@@ -171,6 +171,25 @@ no final assistant turn or more than `max_total_chars` is dropped. `exclude_over
 uv run --group local python datasets/convert.py --entry cyber_heimdall -n 0
 ```
 
+## Prepare a domain for Halo (convert + Hub publish)
+
+Domains with `halo_ready: false` (for example `medicine`) cannot be composed until their
+train sources are messages on the Hub. `prepare.py` converts each source, drops eval
+overlap, publishes one public dataset per source, and writes `out/ready/<domain>.yaml`
+for compose. It does not edit `catalog.yaml`.
+
+```bash
+# needs HF_TOKEN; full train splits (medicine ≈ 196k rows) — use --limit for a smoke
+uv run --group local python datasets/prepare.py --domain medicine
+uv run --group local python datasets/prepare.py --domain medicine --limit 200
+# then compose / modal-commands.sh train (train runs prepare automatically)
+python scripts/compose_config.py compose \
+  --method sft --domain medicine --student ministral3-8b-instruct
+```
+
+A later prepare whose sidecar revisions still match the catalog skips the Hub upload.
+`--force` re-converts and re-uploads. Non-commercial or unresolved licenses are refused.
+
 ## Contamination
 
 1. Never train on `eval.*.train_policy: never` or test splits under `train_split_only`.
@@ -218,5 +237,5 @@ python scripts/compose_config.py compose \
 ```
 
 Registry: [`../tracks/mistral/models.yaml`](../tracks/mistral/models.yaml).
-Operator card: [`../COMMANDS.md`](../COMMANDS.md) §4. Domains that are not `halo_ready` are
-refused until train sources convert to messages.
+Operator card: [`../COMMANDS.md`](../COMMANDS.md) §4. Domains that are not `halo_ready` need
+`datasets/prepare.py` (or `modal-commands.sh train`, which runs it) before compose.

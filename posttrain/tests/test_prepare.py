@@ -1,0 +1,345 @@
+"""Prepare converts non-halo_ready domains, drops eval overlap, and publishes Hub datasets."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+POSTTRAIN = Path(__file__).resolve().parents[1]
+DATASETS = POSTTRAIN / "datasets"
+sys.path.insert(0, str(DATASETS))
+sys.path.insert(0, str(POSTTRAIN.parent))
+
+import prepare  # noqa: E402
+from catalog_lib import load_catalog, write_ready_sidecar  # noqa: E402
+
+
+def _chat(user: str, assistant: str = "A. Answer") -> dict:
+    return {"messages": [{"role": "user", "content": user}, {"role": "assistant", "content": assistant}]}
+
+
+class FakeHub:
+    def __init__(self, name: str = "tester") -> None:
+        self.name = name
+        self.repos: list[tuple[str, bool]] = []
+        self.uploads: list[dict] = []
+        self.visibility: list[tuple[str, bool]] = []
+
+    def whoami(self) -> dict:
+        return {"name": self.name}
+
+    def create_repo(self, repo_id: str, *, repo_type: str, private: bool, exist_ok: bool) -> None:
+        self.repos.append((repo_id, private))
+
+    def update_repo_settings(self, repo_id: str, *, private: bool, repo_type: str = "dataset") -> None:
+        self.visibility.append((repo_id, private))
+
+    def upload_file(self, *, path_or_fileobj, path_in_repo, repo_id, repo_type, commit_message) -> None:
+        self.uploads.append(
+            {
+                "path": str(path_or_fileobj),
+                "path_in_repo": path_in_repo,
+                "repo_id": repo_id,
+                "commit_message": commit_message,
+            }
+        )
+
+
+class PrepareUnit(unittest.TestCase):
+    def test_medicine_selects_three_train_entries(self) -> None:
+        catalog = load_catalog()
+        entries = prepare.domain_prepare_entries(catalog, "medicine")
+        self.assertEqual(
+            [e["id"] for e in entries],
+            ["med_medmcqa", "med_medqa", "med_frenchmedmcqa"],
+        )
+        for ent in entries:
+            prepare.require_publishable_license(ent["id"], ent.get("license"))
+            prepare.require_converter(ent)
+
+    def test_missing_converter_names_entry(self) -> None:
+        entry = {
+            "id": "phys_webinstruct",
+            "license": "apache-2.0",
+            "train": {"hf_path": "TIGER-Lab/WebInstruct-verified", "format": "question_answer"},
+        }
+        with self.assertRaises(ValueError) as ctx:
+            prepare.require_converter(entry)
+        self.assertIn("phys_webinstruct", str(ctx.exception))
+
+    def test_noncommercial_license_refused(self) -> None:
+        with self.assertRaises(ValueError) as ctx:
+            prepare.require_publishable_license("phys_megascience", "cc-by-nc-sa-4.0")
+        self.assertIn("non-commercial", str(ctx.exception))
+
+    def test_missing_license_refused(self) -> None:
+        with self.assertRaises(ValueError) as ctx:
+            prepare.require_publishable_license("instruct_alpaca", None)
+        self.assertIn("missing license", str(ctx.exception))
+
+    def test_drop_overlap_removes_matching_rows(self) -> None:
+        index = prepare.contamination.BenchmarkIndex()
+        question = (
+            "Which antibiotic is preferred for uncomplicated cystitis in pregnancy "
+            "according to current guidelines?"
+        )
+        self.assertTrue(index.add("medqa", 0, question))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "raw.jsonl"
+            dest = root / "clean.jsonl"
+            rows = [_chat(question), _chat("Unrelated anatomy question about the femur shaft?")]
+            src.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            stats = prepare.drop_overlap_jsonl(src, dest, index)
+            self.assertEqual(stats, {"n_written": 1, "n_dropped_overlap": 1})
+            kept = [json.loads(line) for line in dest.read_text(encoding="utf-8").splitlines()]
+            self.assertIn("femur", kept[0]["messages"][0]["content"])
+
+    def test_sidecar_reuse_skips_upload(self) -> None:
+        catalog = {
+            "domains": {
+                "medicine": {
+                    "halo_ready": False,
+                    "halo_dataset": None,
+                    "train_sources": [
+                        {"ref": "med_medqa", "include_in_halo": False},
+                    ],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [
+                {
+                    "id": "med_medqa",
+                    "license": "cc-by-4.0",
+                    "revision": "abc123",
+                    "halo_ready": False,
+                    "train": {
+                        "hf_path": "GBaker/MedQA-USMLE-4-options",
+                        "split": "train",
+                        "format": "multiple_choice",
+                        "halo_dataset": None,
+                    },
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            side = Path(tmp) / "medicine.yaml"
+            write_ready_sidecar(
+                "medicine",
+                {
+                    "domain": "medicine",
+                    "halo_dataset": ["tester/halo-ft-medicine-med_medqa"],
+                    "sources": [
+                        {
+                            "entry_id": "med_medqa",
+                            "repo_id": "tester/halo-ft-medicine-med_medqa",
+                            "revision": "abc123",
+                        }
+                    ],
+                },
+                path=side,
+            )
+            with mock.patch.object(prepare, "load_ready_sidecar", return_value=json.loads(
+                json.dumps(
+                    {
+                        "domain": "medicine",
+                        "halo_dataset": ["tester/halo-ft-medicine-med_medqa"],
+                        "sources": [
+                            {
+                                "entry_id": "med_medqa",
+                                "repo_id": "tester/halo-ft-medicine-med_medqa",
+                                "revision": "abc123",
+                            }
+                        ],
+                    }
+                )
+            )), mock.patch.object(prepare, "ready_sidecar_path", return_value=side):
+                api = FakeHub()
+                convert = mock.Mock()
+                result = prepare.prepare_domain(
+                    "medicine",
+                    catalog=catalog,
+                    api=api,
+                    convert_entry=convert,
+                    stream_rows=lambda *a, **k: [],
+                    owner="tester",
+                )
+            self.assertEqual(result["status"], "reused")
+            convert.assert_not_called()
+            self.assertEqual(api.uploads, [])
+
+    def test_prepare_publishes_converted_source(self) -> None:
+        catalog = {
+            "domains": {
+                "medicine": {
+                    "halo_ready": False,
+                    "halo_dataset": None,
+                    "train_sources": [{"ref": "med_medqa", "include_in_halo": False}],
+                    "eval_benchmarks": [{"ref": "eval_medqa", "role": "primary"}],
+                }
+            },
+            "entries": [
+                {
+                    "id": "med_medqa",
+                    "license": "cc-by-4.0",
+                    "revision": "rev1",
+                    "halo_ready": False,
+                    "train": {
+                        "hf_path": "GBaker/MedQA-USMLE-4-options",
+                        "split": "train",
+                        "format": "multiple_choice",
+                        "halo_dataset": None,
+                    },
+                },
+                {
+                    "id": "eval_medqa",
+                    "train": None,
+                    "eval": [
+                        {
+                            "benchmark": "medqa_usmle",
+                            "hf_path": "GBaker/MedQA-USMLE-4-options",
+                            "split": "test",
+                        }
+                    ],
+                },
+            ],
+        }
+        overlap_q = (
+            "A 34-year-old woman at 12 weeks gestation has dysuria; which antibiotic "
+            "is preferred for uncomplicated cystitis in pregnancy?"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            raw = out_dir / "med_medqa.messages.jsonl"
+            raw.write_text(
+                "\n".join(
+                    json.dumps(r)
+                    for r in [_chat(overlap_q), _chat("Train-only clinical question about lipids?")]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            def fake_convert(entry_id, *, n, out_dir):  # noqa: ANN001
+                self.assertEqual(entry_id, "med_medqa")
+                return raw
+
+            def fake_stream(hf_path, *, split, subset, n, revision=None):  # noqa: ANN001
+                self.assertEqual(split, "test")
+                return [{"question": overlap_q}]
+
+            api = FakeHub()
+            side_path = Path(tmp) / "ready" / "medicine.yaml"
+
+            with mock.patch.object(prepare, "load_ready_sidecar", return_value=None), mock.patch.object(
+                prepare, "write_ready_sidecar", side_effect=lambda domain_id, payload, path=None: (
+                    side_path.parent.mkdir(parents=True, exist_ok=True),
+                    side_path.write_text(json.dumps(payload), encoding="utf-8"),
+                    side_path,
+                )[-1]
+            ):
+                result = prepare.prepare_domain(
+                    "medicine",
+                    catalog=catalog,
+                    out_dir=out_dir,
+                    api=api,
+                    convert_entry=fake_convert,
+                    stream_rows=fake_stream,
+                    owner="tester",
+                )
+
+            self.assertEqual(result["status"], "prepared")
+            self.assertEqual(result["halo_dataset"], ["tester/halo-ft-medicine-med_medqa"])
+            self.assertEqual(api.repos, [("tester/halo-ft-medicine-med_medqa", False)])
+            train_uploads = [u for u in api.uploads if u["path_in_repo"] == "data/train.jsonl"]
+            self.assertEqual(len(train_uploads), 1)
+            clean = out_dir / "med_medqa.ready.messages.jsonl"
+            kept = [json.loads(line) for line in clean.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(kept), 1)
+            self.assertIn("Train-only", kept[0]["messages"][0]["content"])
+
+
+class ComposePrepared(unittest.TestCase):
+    def test_compose_uses_sidecar_and_fails_without(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "compose_config_under_test",
+            POSTTRAIN / "scripts" / "compose_config.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        catalog = {
+            "domains": {
+                "medicine": {
+                    "halo_ready": False,
+                    "halo_dataset": None,
+                    "train_sources": [{"ref": "med_medqa", "include_in_halo": False}],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [{"id": "med_medqa", "train": {"halo_dataset": None}}],
+        }
+        with mock.patch.object(mod, "resolve_prepared_halo_dataset", return_value=None):
+            with self.assertRaises(ValueError) as ctx:
+                mod.compose_payload(
+                    method="sft",
+                    domain_id="medicine",
+                    student_id="ministral3-8b-instruct",
+                    teacher_id=None,
+                    catalog=catalog,
+                    track=mock.Mock(),
+                )
+        self.assertIn("prepare.py", str(ctx.exception))
+
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "mistral" / "configs"
+        track.name = "mistral"
+
+        with mock.patch.object(
+            mod, "resolve_prepared_halo_dataset", return_value=["tester/halo-ft-medicine-med_medqa"]
+        ), mock.patch.object(
+            mod,
+            "load_ready_sidecar",
+            return_value={
+                "domain": "medicine",
+                "halo_dataset": ["tester/halo-ft-medicine-med_medqa"],
+                "sources": [{"entry_id": "med_medqa", "repo_id": "tester/halo-ft-medicine-med_medqa"}],
+            },
+        ), mock.patch.object(
+            mod,
+            "load_models",
+            return_value={
+                "students": {
+                    "ministral3-8b-instruct": {
+                        "model_name_or_path": "mistralai/Ministral-3-8B-Instruct-2512",
+                        "tokenizer_family": "mistral",
+                    }
+                }
+            },
+        ), mock.patch.object(
+            mod,
+            "load_template",
+            return_value={"conversation_field": "messages", "dataset": []},
+        ), mock.patch.object(mod, "domain_eval_benchmarks", return_value=[]):
+            cfg, _meta, stem = mod.compose_payload(
+                method="sft",
+                domain_id="medicine",
+                student_id="ministral3-8b-instruct",
+                teacher_id=None,
+                catalog=catalog,
+                track=track,
+            )
+        self.assertEqual(cfg["dataset"], ["tester/halo-ft-medicine-med_medqa"])
+        self.assertIn("medicine", stem)
+
+
+if __name__ == "__main__":
+    unittest.main()

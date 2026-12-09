@@ -7,7 +7,8 @@
 | [`compose_config.py`](compose_config.py) | Student × domain YAML composer. |
 | [`../datasets/list_catalog.py`](../datasets/list_catalog.py) | List domains / `halo_ready` catalog entries. |
 | [`../datasets/validate.py`](../datasets/validate.py) | CPU Halo data checks (before Modal). |
-| [`../datasets/convert.py`](../datasets/convert.py) | alpaca / MetaMath / GSM8K → messages JSONL. |
+| [`../datasets/convert.py`](../datasets/convert.py) | alpaca / MetaMath / GSM8K / medicine MCQ → messages JSONL. |
+| [`../datasets/prepare.py`](../datasets/prepare.py) | Convert a non-ready domain, drop eval overlap, publish Hub datasets. |
 | [`build_model_card.py`](build_model_card.py) | Run meta + config + eval JSON → Hub `README.md` with `model-index` ([`../hub/README.md`](../hub/README.md)). |
 | *(prune — not yet)* | Deterministic depth prune only after path check passes. |
 

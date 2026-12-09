@@ -15,7 +15,8 @@ Usage (repo root; --track defaults to $POSTTRAIN_TRACK, else the only track):
       --method sft
 
 Reads the track's models.yaml and configs/templates/, writes its configs/generated/.
-Does not launch Modal. Refuses domains with halo_ready: false. Distill refuses
+Does not launch Modal. Domains with halo_ready: false need a prepare sidecar
+(``datasets/prepare.py``) listing Hub messages datasets. Distill refuses
 tokenizer_family mismatch.
 """
 
@@ -49,7 +50,9 @@ if str(DATASETS_DIR) not in sys.path:
 from catalog_lib import (  # noqa: E402
     domain_eval_benchmarks,
     load_catalog,
+    load_ready_sidecar,
     resolve_domain_halo_dataset,
+    resolve_prepared_halo_dataset,
 )
 
 METHODS = ("sft", "teacher-distill")
@@ -160,12 +163,28 @@ def compose_payload(
         raise ValueError(f"unsupported method: {method}; expected {METHODS}")
 
     dom = _require_domain(catalog, domain_id)
-    if not dom.get("halo_ready"):
-        raise ValueError(
-            f"domain {domain_id!r} is not halo_ready; "
-            "convert train sources to messages before compose"
-        )
-    halo_dataset = resolve_domain_halo_dataset(catalog, domain_id)
+    if dom.get("halo_ready"):
+        halo_dataset = resolve_domain_halo_dataset(catalog, domain_id)
+    else:
+        halo_dataset = resolve_prepared_halo_dataset(domain_id)
+        if not halo_dataset:
+            raise ValueError(
+                f"domain {domain_id!r} is not halo_ready; "
+                f"run: uv run --group local python datasets/prepare.py --domain {domain_id}"
+            )
+        side = load_ready_sidecar(domain_id) or {}
+        needed = {
+            src.get("ref")
+            for src in dom.get("train_sources") or []
+            if src.get("ref") and not src.get("include_in_halo", True)
+        }
+        prepared = {row.get("entry_id") for row in side.get("sources") or []}
+        missing = sorted(needed - prepared)
+        if missing:
+            raise ValueError(
+                f"domain {domain_id!r} prepare sidecar missing sources {missing}; "
+                f"run: uv run --group local python datasets/prepare.py --domain {domain_id}"
+            )
     if not halo_dataset:
         raise ValueError(f"domain {domain_id!r} has empty resolved halo_dataset")
 
@@ -299,8 +318,14 @@ def cmd_list(args: argparse.Namespace) -> int:
         for name, dom in sorted(domains.items()):
             n_train = len(dom.get("train_sources") or [])
             n_eval = len(dom.get("eval_benchmarks") or [])
+            if dom.get("halo_ready"):
+                ready = "true"
+            elif load_ready_sidecar(name):
+                ready = "prep"
+            else:
+                ready = "false"
             print(
-                f"{name:12} {str(bool(dom.get('halo_ready'))):5} "
+                f"{name:12} {ready:5} "
                 f"{n_train:<6} {n_eval:<5} {dom.get('sector') or ''}"
             )
         return 0
@@ -343,13 +368,20 @@ def cmd_show(args: argparse.Namespace) -> int:
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
+    prepared = resolve_prepared_halo_dataset(domain_id)
+    resolved = (
+        resolve_domain_halo_dataset(catalog, domain_id)
+        if dom.get("halo_ready")
+        else prepared
+    )
     payload = {
         "id": domain_id,
         "sector": dom.get("sector"),
         "halo_ready": dom.get("halo_ready"),
+        "prepared": bool(prepared),
         "train_sources": dom.get("train_sources") or [],
         "eval_benchmarks": domain_eval_benchmarks(catalog, domain_id),
-        "resolved_halo_dataset": resolve_domain_halo_dataset(catalog, domain_id),
+        "resolved_halo_dataset": resolved,
         "notes": dom.get("notes"),
     }
     print(json.dumps(payload, indent=2, sort_keys=True))

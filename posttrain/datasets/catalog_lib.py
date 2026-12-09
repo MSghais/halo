@@ -16,6 +16,7 @@ except ImportError:  # pragma: no cover
 
 CATALOG_PATH = Path(__file__).resolve().parent / "catalog.yaml"
 BENCHMARKS_PATH = Path(__file__).resolve().parent.parent / "hub" / "benchmarks.yaml"
+READY_DIR = Path(__file__).resolve().parent / "out" / "ready"
 
 
 def require_yaml() -> None:
@@ -27,6 +28,39 @@ def load_catalog(path: Path | None = None) -> dict:
     require_yaml()
     target = path or CATALOG_PATH
     return yaml.safe_load(target.read_text(encoding="utf-8"))
+
+
+def ready_sidecar_path(domain_id: str) -> Path:
+    """Path of the prepare sidecar for a domain (gitignored under datasets/out/)."""
+    return READY_DIR / f"{domain_id}.yaml"
+
+
+def load_ready_sidecar(domain_id: str, path: Path | None = None) -> dict | None:
+    """Load ``out/ready/<domain>.yaml`` when present; otherwise None."""
+    require_yaml()
+    target = path or ready_sidecar_path(domain_id)
+    if not target.is_file():
+        return None
+    data = yaml.safe_load(target.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else None
+
+
+def write_ready_sidecar(domain_id: str, payload: dict, path: Path | None = None) -> Path:
+    """Write the prepare sidecar; returns the path written."""
+    require_yaml()
+    target = path or ready_sidecar_path(domain_id)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return target
+
+
+def resolve_prepared_halo_dataset(domain_id: str, path: Path | None = None) -> list | None:
+    """Hub dataset list from the prepare sidecar, or None when missing/empty."""
+    side = load_ready_sidecar(domain_id, path=path)
+    if not side:
+        return None
+    refs = as_list(side.get("halo_dataset"))
+    return refs or None
 
 
 def load_benchmarks(path: Path | None = None) -> dict:

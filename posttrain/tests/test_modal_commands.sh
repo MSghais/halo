@@ -23,12 +23,33 @@ unset STUDENT POSTTRAIN_TRACK
 cd "$TEST_DIR"
 
 bash "$HELPER" experiment --domain math --dry-run > "$TEST_DIR/preview"
-test ! -e "$MODAL_COMMAND_TEST_LOG"
+# readiness probe may hit the uv stub; dry-run must not compose or launch Modal for real
+if [[ -f "$MODAL_COMMAND_TEST_LOG" ]] && grep -qE 'compose_config|modal/' "$MODAL_COMMAND_TEST_LOG"; then
+  echo 'dry-run composed a recipe or called Modal' >&2
+  exit 1
+fi
 grep -q 'modal/experiment_app.py::run' "$TEST_DIR/preview"
 
 bash "$HELPER" train --track qwen --student qwen3.5-9b --domain math --steps 7 -- --report-to-none
-grep -q 'track=qwen push=0.*<--student> <qwen3.5-9b> <--domain> <math>' "$MODAL_COMMAND_TEST_LOG"
+grep -q 'track=qwen push=1.*<--student> <qwen3.5-9b> <--domain> <math>' "$MODAL_COMMAND_TEST_LOG"
 grep -q '<modal/halo_app.py::launch>.*<generated/qwen3.5-9b__math__sft.yaml> <--max-steps> <7> <--report-to-none>' "$MODAL_COMMAND_TEST_LOG"
+if grep -q 'datasets/prepare.py' "$MODAL_COMMAND_TEST_LOG"; then
+  echo 'halo_ready math unexpectedly called prepare.py' >&2
+  exit 1
+fi
+
+: > "$MODAL_COMMAND_TEST_LOG"
+bash "$HELPER" train --domain math --no-hf-push --steps 3
+grep -q 'track=mistral push=0' "$MODAL_COMMAND_TEST_LOG"
+
+: > "$MODAL_COMMAND_TEST_LOG"
+bash "$HELPER" train --domain medicine --dry-run > "$TEST_DIR/medicine-preview"
+grep -q 'datasets/prepare.py' "$TEST_DIR/medicine-preview"
+grep -q 'compose' "$TEST_DIR/medicine-preview"
+if grep -q 'modal/halo_app.py\|modal/experiment_app.py' "$MODAL_COMMAND_TEST_LOG"; then
+  echo 'medicine dry-run called Modal' >&2
+  exit 1
+fi
 
 : > "$MODAL_COMMAND_TEST_LOG"
 bash "$HELPER" baseline --domain math --foreground

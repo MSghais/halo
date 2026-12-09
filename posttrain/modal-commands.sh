@@ -30,22 +30,28 @@ Options:
   --eval-spec PATH   evaluation YAML, relative to your current directory or posttrain/
                      math defaults to tracks/mistral/evals/math-smoke.yaml
   --foreground      keep Modal attached (default: --detach)
+  --no-prepare      do not auto-convert/publish a domain that is not halo_ready
+  --no-hf-push      skip pushing the trained model to Hugging Face (HALO_HF_PUSH=0)
   --dry-run         print commands only; no files, downloads or Modal calls
 
 Examples:
   bash posttrain/modal-commands.sh models --track qwen
   bash posttrain/modal-commands.sh domains
   bash posttrain/modal-commands.sh train --domain math --steps 100
+  bash posttrain/modal-commands.sh train --domain medicine --steps 100
   bash posttrain/modal-commands.sh experiment --domain math --steps 100
   bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
   bash posttrain/modal-commands.sh experiment --domain general --eval-spec /path/to/general.yaml
   bash posttrain/modal-commands.sh experiment --domain math -- --rerun-baseline --report-to-none
 
 The track selects the GPU/image. These are Halo runs; no local GPU is needed.
-Trackio logging follows the apps' defaults. Hub uploads are disabled by this helper.
-Extra options after -- go to the app (e.g. --resume ID); keep original inputs on resume.
-The math smoke eval uses 50 examples and one seed, not final competition evidence.
-Install the workshop dependencies with `uv sync` in posttrain/ and authenticate with Modal.
+Trackio logging follows the apps' defaults. Trained checkpoints are pushed to Hugging Face
+by default (HALO_HF_PUSH=1); pass --no-hf-push to skip. A domain that is not halo_ready is
+converted and published with datasets/prepare.py first (needs HF_TOKEN); --no-prepare keeps
+the hard failure. Extra options after -- go to the app (e.g. --resume ID); keep original
+inputs on resume. The math smoke eval uses 50 examples and one seed, not final competition
+evidence. Install the workshop dependencies with `uv sync` in posttrain/ and authenticate
+with Modal.
 EOF
 }
 
@@ -74,6 +80,8 @@ steps=10
 eval_spec=""
 dry=0
 detached=1
+no_prepare=0
+hf_push=1
 extra=()
 while (( $# )); do
   case "$1" in
@@ -89,6 +97,8 @@ while (( $# )); do
       shift 2 ;;
     --dry-run) dry=1; shift ;;
     --foreground) detached=0; shift ;;
+    --no-prepare) no_prepare=1; shift ;;
+    --no-hf-push) hf_push=0; shift ;;
     --) shift; extra=("$@"); break ;;
     *) fail "unknown option: $1 (app options go after --)" ;;
   esac
@@ -104,10 +114,10 @@ done
 [[ "$track" =~ ^[a-zA-Z0-9._-]+$ && -f "tracks/$track/track.yaml" ]] || fail "unknown track: $track"
 [[ "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
 export POSTTRAIN_TRACK="$track"
-export HALO_HF_PUSH=0
+export HALO_HF_PUSH="$hf_push"
 compose=(uv run python scripts/compose_config.py --track "$track")
 if (( dry )); then
-  printf 'cd %q\nexport POSTTRAIN_TRACK=%q HALO_HF_PUSH=0\n' "$HERE" "$track"
+  printf 'cd %q\nexport POSTTRAIN_TRACK=%q HALO_HF_PUSH=%q\n' "$HERE" "$track" "$hf_push"
 fi
 case "$command" in
   models|domains)
@@ -148,6 +158,20 @@ if [[ "$command" == compose && ${#extra[@]} -gt 0 ]]; then
 fi
 
 config="generated/${student}__${domain}__sft.yaml"
+domain_ready=0
+if uv run python -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path("datasets").resolve()))
+from catalog_lib import load_catalog
+dom = (load_catalog().get("domains") or {}).get(sys.argv[1]) or {}
+raise SystemExit(0 if dom.get("halo_ready") else 1)
+' "$domain"; then
+  domain_ready=1
+fi
+if (( ! no_prepare && ! domain_ready )); then
+  run uv run --group local python datasets/prepare.py --domain "$domain"
+fi
 run "${compose[@]}" compose --method sft --student "$student" --domain "$domain"
 [[ "$command" != compose ]] || exit 0
 
