@@ -157,7 +157,8 @@ def build_grpo_offline_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[s
             else:
                 ok = verdict == "match" and check.get("detail") != "judge_rejected"
             rewards.append(1.0 if ok else 0.0)
-        if len(completions) < 1:
+        # Size-1 groups have no GRPO learning signal.
+        if len(completions) < 2:
             continue
         head = attempts[0]
         row = {

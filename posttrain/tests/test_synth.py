@@ -1101,8 +1101,10 @@ class VerdictExportTests(unittest.TestCase):
         legacy = self._attempt(0, "Final: dx/dy = ((3x+1)y^(3x)+2)/(1-3y^(3x+1)ln y)",
                                "(3x+1)y^(3x)+2", {"ok": True}, True)
         good = self._attempt(1, "Final: 1088*pi/15", "1088π/15", {"ok": True}, True)
-        self.assertEqual(build_grpo_offline_rows([legacy])[0]["rewards"], [0.0])
-        self.assertEqual(build_grpo_offline_rows([good])[0]["rewards"], [1.0])
+        # A lone completion is skipped (no GRPO signal); a pair recomputes rewards.
+        self.assertEqual(build_grpo_offline_rows([legacy]), [])
+        self.assertEqual(build_grpo_offline_rows([good]), [])
+        self.assertEqual(build_grpo_offline_rows([legacy, good])[0]["rewards"], [0.0, 1.0])
 
 
 class MergeTests(unittest.TestCase):

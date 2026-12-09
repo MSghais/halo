@@ -333,9 +333,18 @@ def _halo_parser_dataclasses(method: str):
         from trl import DPOConfig
 
         return (DPOScriptArguments, DPOConfig, ModelArguments, ParallelismArguments)
+    if method in ("grpo/offline", "offline"):
+        from halo.configs.grpo_offline import OfflineGRPOConfig, OfflineGRPOScriptArguments
+
+        return (
+            OfflineGRPOScriptArguments,
+            OfflineGRPOConfig,
+            ModelArguments,
+            ParallelismArguments,
+        )
     raise ValueError(
-        f"parse_config supports sft, teacher-distill, and dpo only (got {method!r}). "
-        "Extend _halo_parser_dataclasses when adding methods."
+        f"parse_config supports sft, teacher-distill, dpo, and grpo/offline only "
+        f"(got {method!r}). Extend _halo_parser_dataclasses when adding methods."
     )
 
 

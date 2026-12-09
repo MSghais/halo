@@ -24,6 +24,7 @@ Ministral-3-**Base** has no shipped `chat_template`. Path-check YAMLs set
 | [`templates/sft_base.yaml`](templates/sft_base.yaml) | `sft` | Method skeleton for `compose_config.py` (no model/dataset). |
 | [`templates/distill_base.yaml`](templates/distill_base.yaml) | `teacher-distill` | Method skeleton for compose (no model/teacher/dataset). |
 | [`templates/dpo_base.yaml`](templates/dpo_base.yaml) | `dpo` | LoRA preference skeleton; dataset is `datasets/out/synth/<domain>/dpo.jsonl`. |
+| [`templates/grpo_offline_base.yaml`](templates/grpo_offline_base.yaml) | `grpo/offline` | LoRA offline GRPO; dataset is `datasets/out/synth/<domain>/grpo_offline.jsonl` (≥2 completions/group). |
 | `generated/*.yaml` | varies | **Gitignored.** Written by [`scripts/compose_config.py`](../../../scripts/compose_config.py) from catalog domain + [`../models.yaml`](../models.yaml). |
 
 Switch domain / student / teacher:
@@ -35,6 +36,8 @@ python scripts/compose_config.py compose \
 python -m posttrain.synth.export --domain math
 python scripts/compose_config.py compose \
   --method dpo --domain math --student ministral3-8b-instruct
+python scripts/compose_config.py compose \
+  --method grpo/offline --domain math --student ministral3-8b-instruct
 # then --config generated/<stem>.yaml with launch_halo.py or Modal
 ```
 

@@ -358,6 +358,8 @@ def build(args: argparse.Namespace) -> str:
         "teacher-distill": "Teacher distillation",
         "dpo": "Direct preference optimization",
         "preference/dpo": "Direct preference optimization",
+        "grpo/offline": "Offline GRPO",
+        "offline": "Offline GRPO",
     }.get(method, method) + (" (LoRA)" if is_adapter else " (full fine-tune)")
 
     env = Environment(

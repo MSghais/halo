@@ -70,6 +70,28 @@ fi
 grep -q 'synth DPO export' "$TEST_DIR/dpo-missing"
 
 : > "$MODAL_COMMAND_TEST_LOG"
+printf '%s\n' '{"id":"g1","prompt":[{"role":"user","content":"1+1"}],"completions":[[{"role":"assistant","content":"2"}],[{"role":"assistant","content":"3"}]],"rewards":[1.0,0.0]}' \
+  > "$ROOT/posttrain/datasets/out/synth/math/grpo_offline.jsonl"
+bash "$HELPER" train --domain math --method grpo/offline --steps 5 --dry-run > "$TEST_DIR/grpo-preview"
+grep -q 'compose .*--method grpo/offline' "$TEST_DIR/grpo-preview"
+grep -q 'halo_app.py::launch .*--method grpo/offline' "$TEST_DIR/grpo-preview"
+grep -q 'generated/ministral3-8b-instruct__math__grpo-offline.yaml' "$TEST_DIR/grpo-preview"
+if grep -q 'datasets/prepare.py' "$TEST_DIR/grpo-preview"; then
+  echo 'grpo/offline unexpectedly ran prepare' >&2
+  exit 1
+fi
+bash "$HELPER" train --domain math --method offline --steps 5 --dry-run > "$TEST_DIR/grpo-alias-preview"
+grep -q 'compose .*--method grpo/offline' "$TEST_DIR/grpo-alias-preview"
+rm -f "$ROOT/posttrain/datasets/out/synth/math/grpo_offline.jsonl"
+
+: > "$MODAL_COMMAND_TEST_LOG"
+if bash "$HELPER" train --domain math --method grpo/offline --dry-run > "$TEST_DIR/grpo-missing" 2>&1; then
+  echo 'expected missing grpo_offline export failure' >&2
+  exit 1
+fi
+grep -q 'synth grpo_offline export' "$TEST_DIR/grpo-missing"
+
+: > "$MODAL_COMMAND_TEST_LOG"
 bash "$HELPER" train --domain medicine --dry-run > "$TEST_DIR/medicine-preview"
 grep -q 'datasets/prepare.py' "$TEST_DIR/medicine-preview"
 grep -q 'compose' "$TEST_DIR/medicine-preview"

@@ -52,6 +52,8 @@ METHOD_COLUMNS: dict[str, tuple[str, ...]] = {
     "teacher-distill": ("messages",),
     "dpo": ("prompt", "chosen", "rejected"),
     "smpo": ("chosen", "rejected"),
+    "grpo/offline": ("prompt", "completions", "rewards"),
+    "offline": ("prompt", "completions", "rewards"),
 }
 
 NGRAM_N = 13
@@ -639,7 +641,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", help="Halo YAML under the track's configs/ (or a path)")
     p.add_argument("--domain", help="catalog domain id")
     p.add_argument("--entry", help="catalog entry id")
-    p.add_argument("--method", default="sft", help="sft | teacher-distill | dpo | smpo")
+    p.add_argument(
+        "--method",
+        default="sft",
+        help="sft | teacher-distill | dpo | smpo | grpo/offline",
+    )
     p.add_argument("-n", type=int, default=500, help="rows to sample per train source")
     p.add_argument("--fixtures-only", action="store_true", help="read datasets/fixtures only")
     p.add_argument("--skip-length", action="store_true")

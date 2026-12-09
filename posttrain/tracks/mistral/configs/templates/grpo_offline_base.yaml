@@ -1,0 +1,55 @@
+# Offline GRPO skeleton for compose_config.py — no model / dataset (filled at compose time).
+# LoRA path-check on one H100. Dataset is posttrain/datasets/out/synth/<domain>/grpo_offline.jsonl
+# (prompt / completions / rewards; each group needs ≥2 completions).
+
+# --- Model knobs ---
+use_liger_kernel: false
+
+# --- LoRA (language model only; a bare name list also hits Pixtral) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Offline GRPO ---
+loss_type: dapo
+initial_min_log_prob: -0.5
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 5.0e-06
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 2
+
+# --- Sequence Lengths ---
+max_prompt_length: 512
+max_completion_length: 2048
+test_size: 0.01
+
+# --- Held-out eval ---
+eval_strategy: steps
+eval_steps: 0.25
+eval_on_start: true
+num_eval_examples: 4
+
+# --- Output ---
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true

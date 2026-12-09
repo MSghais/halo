@@ -33,7 +33,7 @@ Options:
                      default: ministral3-8b-instruct for mistral
                      other tracks require an explicit student
   --domain NAME      required for compose/parse/train/experiment/baseline
-  --method NAME      sft (default) or dpo
+  --method NAME      sft (default), dpo, grpo/offline (alias: offline)
   --steps N          training steps (default 10); 0 uses the recipe budget
   --eval-spec PATH   evaluation YAML, relative to your current directory or posttrain/
                      math defaults to tracks/mistral/evals/math-smoke.yaml
@@ -49,6 +49,7 @@ Examples:
   bash posttrain/modal-commands.sh train --domain medicine --steps 100
   bash posttrain/modal-commands.sh parse --domain math --method dpo
   bash posttrain/modal-commands.sh train --domain math --method dpo --steps 10
+  bash posttrain/modal-commands.sh train --domain math --method grpo/offline --steps 10
   bash posttrain/modal-commands.sh experiment --domain math --steps 100
   bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
   bash posttrain/modal-commands.sh experiment --domain general --eval-spec /path/to/general.yaml
@@ -57,9 +58,9 @@ Examples:
 The track selects the GPU/image. These are Halo runs; no local GPU is needed.
 Trackio logging follows the apps' defaults. Trained checkpoints are pushed to Hugging Face
 by default (HALO_HF_PUSH=1); pass --no-hf-push to skip. For SFT, a domain that is not
-halo_ready is converted with datasets/prepare.py first (on this machine). DPO skips prepare
-and requires datasets/out/synth/<domain>/dpo.jsonl from
-`python -m posttrain.synth.export --domain <domain>`. Put HF_TOKEN in posttrain/.env to
+halo_ready is converted with datasets/prepare.py first (on this machine). DPO and
+grpo/offline skip prepare and require datasets/out/synth/<domain>/{dpo,grpo_offline}.jsonl
+from `python -m posttrain.synth.export --domain <domain>`. Put HF_TOKEN in posttrain/.env to
 publish Hub datasets; without it, prepare writes local JSONL that Modal mounts. The Modal
 `huggingface` secret is only inside Modal — it does not feed prepare. --no-prepare keeps the
 hard failure. Extra options after -- go to the app (e.g. --resume ID); keep original inputs
@@ -129,10 +130,13 @@ done
 [[ "$track" =~ ^[a-zA-Z0-9._-]+$ && -f "tracks/$track/track.yaml" ]] || fail "unknown track: $track"
 [[ "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
 case "$method" in
-  sft|dpo) ;;
+  offline) method=grpo/offline ;;
+esac
+case "$method" in
+  sft|dpo|grpo/offline) ;;
   teacher-distill)
     fail "teacher-distill needs --teacher; use scripts/compose_config.py compose directly" ;;
-  *) fail "unsupported method: $method (expected sft or dpo)" ;;
+  *) fail "unsupported method: $method (expected sft, dpo, or grpo/offline)" ;;
 esac
 export POSTTRAIN_TRACK="$track"
 export HALO_HF_PUSH="$hf_push"
@@ -180,21 +184,30 @@ fi
 
 method_slug="${method//\//-}"
 config="generated/${student}__${domain}__${method_slug}.yaml"
-if [[ "$method" == dpo ]]; then
-  synth_export="datasets/out/synth/${domain}/dpo.jsonl"
-  if [[ ! -s "$HERE/$synth_export" ]]; then
-    fail "missing synth DPO export: $synth_export; run: python -m posttrain.synth.export --domain $domain"
-  fi
-else
-  domain_ready=0
-  # Avoid multiline python -c (bash can split catalog_lib). --check-ready exits 0 when ready.
-  if uv run --group local python datasets/prepare.py --domain "$domain" --check-ready; then
-    domain_ready=1
-  fi
-  if (( ! no_prepare && ! domain_ready )); then
-    run uv run --group local python datasets/prepare.py --domain "$domain"
-  fi
-fi
+case "$method" in
+  dpo)
+    synth_export="datasets/out/synth/${domain}/dpo.jsonl"
+    if [[ ! -s "$HERE/$synth_export" ]]; then
+      fail "missing synth DPO export: $synth_export; run: python -m posttrain.synth.export --domain $domain"
+    fi
+    ;;
+  grpo/offline)
+    synth_export="datasets/out/synth/${domain}/grpo_offline.jsonl"
+    if [[ ! -s "$HERE/$synth_export" ]]; then
+      fail "missing synth grpo_offline export: $synth_export; run: python -m posttrain.synth.export --domain $domain"
+    fi
+    ;;
+  *)
+    domain_ready=0
+    # Avoid multiline python -c (bash can split catalog_lib). --check-ready exits 0 when ready.
+    if uv run --group local python datasets/prepare.py --domain "$domain" --check-ready; then
+      domain_ready=1
+    fi
+    if (( ! no_prepare && ! domain_ready )); then
+      run uv run --group local python datasets/prepare.py --domain "$domain"
+    fi
+    ;;
+esac
 run "${compose[@]}" compose --method "$method" --student "$student" --domain "$domain"
 [[ "$command" != compose ]] || exit 0
 

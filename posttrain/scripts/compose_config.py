@@ -13,13 +13,16 @@ Usage (repo root; --track defaults to $POSTTRAIN_TRACK, else the only track):
       --teacher ministral3-8b-base
     python posttrain/scripts/compose_config.py compose \\
       --method dpo --domain math --student ministral3-8b-instruct
+    python posttrain/scripts/compose_config.py compose \\
+      --method grpo/offline --domain math --student ministral3-8b-instruct
     python posttrain/scripts/compose_config.py matrix \\
       --method sft
 
 Reads the track's models.yaml and configs/templates/, writes its configs/generated/.
 Does not launch Modal. Domains with halo_ready: false need a prepare sidecar
 (``datasets/prepare.py``) listing Hub messages datasets. Distill refuses
-tokenizer_family mismatch. DPO reads ``datasets/out/synth/<domain>/dpo.jsonl``
+tokenizer_family mismatch. DPO and offline GRPO read
+``datasets/out/synth/<domain>/{dpo,grpo_offline}.jsonl``
 (built by ``python -m posttrain.synth.export --domain <domain>``).
 """
 
@@ -58,17 +61,19 @@ from catalog_lib import (  # noqa: E402
     resolve_prepared_halo_dataset,
 )
 
-METHODS = ("sft", "teacher-distill", "dpo")
+METHODS = ("sft", "teacher-distill", "dpo", "grpo/offline")
 
 TEMPLATE_NAMES = {
     "sft": "sft_base.yaml",
     "teacher-distill": "distill_base.yaml",
     "dpo": "dpo_base.yaml",
+    "grpo/offline": "grpo_offline_base.yaml",
 }
 
 # Preference / offline methods that train on synth exports, not catalog chat mixes.
 SYNTH_EXPORT_METHODS = {
     "dpo": "dpo",
+    "grpo/offline": "grpo_offline",
 }
 
 
@@ -106,21 +111,45 @@ def load_template(method: str, track: Track) -> dict:
 
 
 def resolve_synth_export(domain_id: str, export_name: str) -> str:
-    """Return the checkout-relative path of a non-empty synth method export."""
+    """Return the checkout-relative path of a non-empty synth method export.
+
+    For ``grpo_offline``, every kept row must have at least two completions
+    (size-1 groups have no GRPO signal).
+    """
     path = DATASETS_DIR / "out" / "synth" / domain_id / f"{export_name}.jsonl"
     if not path.is_file():
         raise ValueError(
             f"missing synth export for domain {domain_id!r}: {path}; "
             f"run: python -m posttrain.synth.export --domain {domain_id}"
         )
+    n_rows = 0
     with path.open(encoding="utf-8") as handle:
         for line in handle:
-            if line.strip():
-                return checkout_relative(path)
-    raise ValueError(
-        f"empty synth export for domain {domain_id!r}: {path}; "
-        f"run: python -m posttrain.synth.export --domain {domain_id}"
-    )
+            text = line.strip()
+            if not text:
+                continue
+            n_rows += 1
+            if export_name == "grpo_offline":
+                row = json.loads(text)
+                completions = row.get("completions") or []
+                rewards = row.get("rewards") or []
+                if len(completions) < 2:
+                    raise ValueError(
+                        f"grpo_offline row {row.get('id')!r} has "
+                        f"{len(completions)} completion(s); need ≥2. "
+                        f"Rebuild: python -m posttrain.synth.export --domain {domain_id}"
+                    )
+                if len(rewards) != len(completions):
+                    raise ValueError(
+                        f"grpo_offline row {row.get('id')!r}: "
+                        f"len(rewards)={len(rewards)} != len(completions)={len(completions)}"
+                    )
+    if n_rows == 0:
+        raise ValueError(
+            f"empty synth export for domain {domain_id!r}: {path}; "
+            f"run: python -m posttrain.synth.export --domain {domain_id}"
+        )
+    return checkout_relative(path)
 
 
 def resolve_checkout_path(raw: str | None, track: Track) -> str | None:
