@@ -172,8 +172,7 @@ train flags (all optional except --domain, --sources, or --jsonl; any local_run.
   # prepare is for Halo / Modal when the catalog still has halo_ready: false.
 
   synth flags (keys in .env; no GPU):
-  template --domain physics [--n 200] [--model deepseek-v4-flash] [--reasoning-model glm-5.4] [--answer-model …]
-  template --domain chemistry --dataset org/questions --question-field problem --answer-field solution
+  template --domain physics|math|biology|… [--n 200]  # Hub defaults from synth/taxonomy.yaml; --dataset overrides
   grounded --domain insurance --doc conditions_generales [--web QUERY] [--no-publish]
   export --domain physics   rebuild dpo / grpo_offline / prompts / traces from sidecar.jsonl
   filter --domain physics [--student-model inkling-2-small] [--pass-k 4] [--n-limit N]
@@ -200,10 +199,10 @@ Examples:
   STUDENT=qwen2.5-0.5b bash posttrain/local-commands.sh sources code_python_alpaca
   bash posttrain/local-commands.sh sweep general,math --seed 1
   bash posttrain/local-commands.sh synth template --domain physics --n 50 --no-publish
+  bash posttrain/local-commands.sh synth template --domain math --n 10 --no-publish
   bash posttrain/local-commands.sh synth template --domain physics --reasoning-model glm-5.4 --answer-model deepseek-v4-flash --n 50 --no-publish
-  bash posttrain/local-commands.sh synth template --domain chemistry \
-    --dataset org/questions --dataset-config default --split train --revision <commit> \
-    --question-field problem --answer-field solution --source-license apache-2.0 --n 50
+  bash posttrain/local-commands.sh synth template --domain chemistry --n 20 --no-publish
+  # override Hub defaults: --dataset … --question-field … --answer-field … --source-license …
   bash posttrain/local-commands.sh synth grounded --domain insurance --doc conditions_generales --no-publish
   bash posttrain/local-commands.sh synth export --domain physics
   bash posttrain/local-commands.sh synth filter --domain physics --pass-k 2 --n-limit 4

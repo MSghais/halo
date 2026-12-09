@@ -173,6 +173,66 @@ class PrepareUnit(unittest.TestCase):
             convert.assert_not_called()
             self.assertEqual(api.uploads, [])
 
+    def test_prepare_falls_back_to_local_jsonl_without_token(self) -> None:
+        catalog = {
+            "domains": {
+                "medicine": {
+                    "halo_ready": False,
+                    "halo_dataset": None,
+                    "train_sources": [{"ref": "med_medqa", "include_in_halo": False}],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [
+                {
+                    "id": "med_medqa",
+                    "license": "cc-by-4.0",
+                    "revision": "rev1",
+                    "halo_ready": False,
+                    "train": {
+                        "hf_path": "GBaker/MedQA-USMLE-4-options",
+                        "split": "train",
+                        "format": "multiple_choice",
+                        "halo_dataset": None,
+                    },
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            raw = out_dir / "med_medqa.messages.jsonl"
+            raw.write_text(json.dumps(_chat("Train-only clinical question about lipids?")) + "\n", encoding="utf-8")
+            side_path = Path(tmp) / "ready" / "medicine.yaml"
+
+            def fake_convert(entry_id, *, n, out_dir):  # noqa: ANN001
+                return raw
+
+            with mock.patch.dict(os.environ, {"HF_TOKEN": "", "HUGGING_FACE_HUB_TOKEN": ""}, clear=False), mock.patch.object(
+                prepare, "load_ready_sidecar", return_value=None
+            ), mock.patch.object(
+                prepare,
+                "write_ready_sidecar",
+                side_effect=lambda domain_id, payload, path=None: (
+                    side_path.parent.mkdir(parents=True, exist_ok=True),
+                    side_path.write_text(json.dumps(payload), encoding="utf-8"),
+                    side_path,
+                )[-1],
+            ), mock.patch.object(prepare, "checkout_relative_jsonl", return_value="posttrain/datasets/out/med_medqa.ready.messages.jsonl"):
+                result = prepare.prepare_domain(
+                    "medicine",
+                    catalog=catalog,
+                    out_dir=out_dir,
+                    convert_entry=fake_convert,
+                    stream_rows=lambda *a, **k: [],
+                )
+            self.assertEqual(result["status"], "prepared_local")
+            self.assertEqual(
+                result["halo_dataset"],
+                ["posttrain/datasets/out/med_medqa.ready.messages.jsonl"],
+            )
+            self.assertFalse(result["published"])
+
     def test_prepare_publishes_converted_source(self) -> None:
         catalog = {
             "domains": {

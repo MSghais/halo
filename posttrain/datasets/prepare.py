@@ -521,9 +521,21 @@ def prepare_domain(
     return {"status": status, "domain": domain_id, "halo_dataset": halo_dataset, "sidecar": str(path), **payload}
 
 
+def domain_is_halo_ready(domain_id: str, catalog: dict | None = None) -> bool:
+    """True when the catalog marks the domain halo_ready (no prepare needed)."""
+    catalog = catalog if catalog is not None else load_catalog()
+    dom = (catalog.get("domains") or {}).get(domain_id) or {}
+    return bool(dom.get("halo_ready"))
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--domain", required=True, help="catalog domain id")
+    p.add_argument(
+        "--check-ready",
+        action="store_true",
+        help="exit 0 if domain is halo_ready, 1 if prepare is needed (no convert)",
+    )
     p.add_argument(
         "--limit",
         type=int,
@@ -545,6 +557,12 @@ def main(argv: list[str] | None = None) -> int:
         help="fail when HF_TOKEN is unset instead of falling back to local JSONL",
     )
     args = p.parse_args(argv)
+    if args.check_ready:
+        try:
+            return 0 if domain_is_halo_ready(args.domain) else 1
+        except Exception as exc:  # noqa: BLE001
+            print(f"prepare failed: {exc}", file=sys.stderr)
+            return 2
     limit = None if args.limit == 0 else args.limit
     try:
         result = prepare_domain(

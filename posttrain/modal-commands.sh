@@ -12,13 +12,6 @@ if [[ -f "$HERE/.env" ]]; then
   source "$HERE/.env"
   set +a
 fi
-# Prepare runs on this machine before Modal; the Modal `huggingface` secret is not visible here.
-if [[ -f "$HERE/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$HERE/.env"
-  set +a
-fi
 
 usage() {
   cat <<'EOF'
@@ -174,14 +167,8 @@ fi
 
 config="generated/${student}__${domain}__sft.yaml"
 domain_ready=0
-if uv run python -c '
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path("datasets").resolve()))
-from catalog_lib import load_catalog
-dom = (load_catalog().get("domains") or {}).get(sys.argv[1]) or {}
-raise SystemExit(0 if dom.get("halo_ready") else 1)
-' "$domain"; then
+# Avoid multiline python -c (bash can split catalog_lib). --check-ready exits 0 when ready.
+if uv run --group local python datasets/prepare.py --domain "$domain" --check-ready; then
   domain_ready=1
 fi
 if (( ! no_prepare && ! domain_ready )); then

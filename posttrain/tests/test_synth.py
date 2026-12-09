@@ -29,6 +29,7 @@ from posttrain.synth.config import (
     teacher_record,
 )
 from posttrain.synth.decontam import (
+    DOMAIN_BENCHMARKS,
     annotate_decontam,
     build_eval_corpus,
     check_question_contamination,
@@ -48,7 +49,13 @@ from posttrain.synth.export import (
 )
 from posttrain.synth.filter import filter_domain, surviving_ids
 from posttrain.synth.grounded import generate_grounded, require_train_doc
-from posttrain.synth.meta import build_meta, load_taxonomy, stamp_seed_meta
+from posttrain.synth.meta import (
+    build_meta,
+    load_taxonomy,
+    resolve_template_source,
+    stamp_seed_meta,
+    template_domains,
+)
 from posttrain.synth.merge import merge_train_and_sidecar, user_fingerprint
 from posttrain.synth.publish import (
     dataset_card,
@@ -291,6 +298,21 @@ class MetaTests(unittest.TestCase):
         web = tax["domains"]["insurance"]["web"]
         self.assertIn("legifrance.gouv.fr", web["domains"])
         self.assertIn("franchise", web["topics"])
+
+    def test_resolve_template_source_defaults(self):
+        physics = resolve_template_source("physics")
+        self.assertEqual(physics["dataset"], "TIGER-Lab/WebInstruct-verified")
+        self.assertEqual(physics["revision"], "3e8a350b3a93")
+        self.assertEqual(physics["category"], "Physics")
+        math = resolve_template_source("math")
+        self.assertEqual(math["category"], "Math")
+        self.assertEqual(math["question_field"], "question")
+        self.assertEqual(math["source_license"], "apache-2.0")
+        self.assertIn("math", template_domains())
+        with self.assertRaisesRegex(ValueError, "grounded-only"):
+            resolve_template_source("insurance")
+        with self.assertRaisesRegex(ValueError, "unknown synth domain"):
+            resolve_template_source("not-a-domain")
 
     def test_build_meta_defaults_and_guesses(self):
         meta = build_meta(
@@ -1480,6 +1502,11 @@ class FilterTests(unittest.TestCase):
         self.assertIn("mmlu_college_physics", hit["benchmarks"])
         clean = check_question_contamination("totally unrelated short prompt xyz", corpus)
         self.assertTrue(clean["ok"])
+
+    def test_math_domain_benchmark_allowlist(self):
+        self.assertIn("gsm8k", DOMAIN_BENCHMARKS["math"])
+        self.assertIn("mmlu_pro_math", DOMAIN_BENCHMARKS["math"])
+        self.assertIn("math", DOMAIN_BENCHMARKS)
 
     def test_near_duplicate_drops_second_copy(self):
         q = "What is the force on a charge in a uniform field?"

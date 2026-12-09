@@ -16,6 +16,12 @@ if [[ "${1:-}" == run && "${2:-}" == python && "${3:-}" == -c ]]; then
   shift 2
   exec "$MODAL_COMMAND_TEST_PYTHON" "$@"
 fi
+# Run prepare --check-ready for real so domain readiness routing stays correct.
+if [[ "$*" == *datasets/prepare.py* && "$*" == *--check-ready* ]]; then
+  while [[ $# -gt 0 && "$1" != python ]]; do shift; done
+  shift
+  exec "$MODAL_COMMAND_TEST_PYTHON" "$@"
+fi
 EOF
 chmod +x "$TEST_DIR/uv"
 export PATH="$TEST_DIR:$PATH"
@@ -33,8 +39,8 @@ grep -q 'modal/experiment_app.py::run' "$TEST_DIR/preview"
 bash "$HELPER" train --track qwen --student qwen3.5-9b --domain math --steps 7 -- --report-to-none
 grep -q 'track=qwen push=1.*<--student> <qwen3.5-9b> <--domain> <math>' "$MODAL_COMMAND_TEST_LOG"
 grep -q '<modal/halo_app.py::launch>.*<generated/qwen3.5-9b__math__sft.yaml> <--max-steps> <7> <--report-to-none>' "$MODAL_COMMAND_TEST_LOG"
-if grep -q 'datasets/prepare.py' "$MODAL_COMMAND_TEST_LOG"; then
-  echo 'halo_ready math unexpectedly called prepare.py' >&2
+if grep 'datasets/prepare.py' "$MODAL_COMMAND_TEST_LOG" | grep -vq -- '--check-ready'; then
+  echo 'halo_ready math unexpectedly ran a full prepare' >&2
   exit 1
 fi
 
