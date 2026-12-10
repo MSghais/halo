@@ -16,8 +16,9 @@ No imports from Halo; reads track configs through posttrain/layout.py.
     uv run --group local python scripts/local_sft.py \
         --config sft_path_check.yaml --template-only
     # Small GPU: 4-bit LoRA smoke (needs local-gpu group).
-    # Writes runs/trackio (project halo-competition-local): step loss plus
-    # held-out test loss before and after. --no-trackio skips the database.
+    # Writes runs/trackio (project halo-competition-local): loss, perplexity,
+    # tokens_seen, throughput, peak_mem_gb, held-out eval before/after.
+    # --no-trackio skips the database.
     uv sync --group local --group local-gpu
     uv run --group local --group local-gpu python scripts/local_sft.py \
         --config sft_path_check_minicpm.yaml --steps 10 --max-length 384 --load-4bit
@@ -31,14 +32,17 @@ import itertools
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "small_train"))
 
 from posttrain.layout import POSTTRAIN_DIR, checkout_file, load_track  # noqa: E402
+import trackio_metrics  # noqa: E402
 
 # Local SQLite for this smoke. Not the Modal project (halo-competition-modal).
 TRACKIO_LOCAL_DIR = POSTTRAIN_DIR / "runs" / "trackio"
@@ -365,11 +369,13 @@ def main() -> int:
                 "steps": args.steps,
                 "max_length": args.max_length,
                 "grad_accum": args.grad_accum,
-                "train_n": len(train_ex),
-                "test_n": len(test_ex),
+                "batch_size": 1,
+                "n_train": len(train_ex),
+                "n_eval": len(test_ex),
+                "lr": lr,
+                "lora_r": cfg.get("lora_r", 16),
                 "load_4bit": args.load_4bit,
                 "trackio_run": args.trackio_run,
-                "learning_rate": lr,
                 "domain": sidecar.get("domain"),
                 "student": sidecar.get("student_id"),
                 "mode": "sft",
@@ -383,17 +389,22 @@ def main() -> int:
     if base_eval is not None:
         print(f"test loss before: {base_eval:.4f}  (n={len(test_ex)})")
         if tracker is not None:
-            tracker.log({"eval_loss": base_eval}, step=0)
+            eval_payload = trackio_metrics.enrich_eval_logs({"eval_loss": base_eval})
+            tracker.log(eval_payload, step=0)
 
     step_losses = []
+    tokens_seen = 0
+    t_prev = time.perf_counter()
     it = iter(train_ex)
     try:
         for step in range(1, args.steps + 1):
             total = 0.0
+            step_tokens = 0
             for _ in range(args.grad_accum):
                 ids, labels, _ = encode(tok, next(it), marker, end_marker, args.max_length)
                 if all(l == -100 for l in labels):  # truncated before any assistant token
                     continue
+                step_tokens += sum(lab != -100 for lab in labels)
                 x = torch.tensor([ids], device="cuda")
                 y = torch.tensor([labels], device="cuda")
                 loss = model(input_ids=x, labels=y).loss / args.grad_accum
@@ -403,16 +414,27 @@ def main() -> int:
             opt.step()
             opt.zero_grad(set_to_none=True)
             step_losses.append(total)
+            tokens_seen += step_tokens
+            now = time.perf_counter()
+            step_seconds = max(now - t_prev, 0.0)
+            t_prev = now
             peak = torch.cuda.max_memory_allocated() / 2**30
             print(f"step {step:3d} loss {total:.4f}  peak_mem {peak:.2f} GiB")
             if tracker is not None:
-                tracker.log(
-                    {"loss": total, "learning_rate": lr, "peak_mem_gb": round(peak, 3)},
-                    step=step,
+                payload = trackio_metrics.enrich_train_logs(
+                    {"loss": total, "learning_rate": lr},
+                    tokens_per_step=step_tokens,
+                    tokens_seen=tokens_seen,
+                    step_seconds=step_seconds,
+                    peak_mem_gb=peak,
                 )
+                tracker.log(payload, step=step)
         tuned_eval = mean_nll(model, tok, test_ex, marker, end_marker, args.max_length)
         if tracker is not None and tuned_eval is not None:
-            tracker.log({"eval_loss": tuned_eval}, step=args.steps)
+            eval_payload = trackio_metrics.enrich_eval_logs({"eval_loss": tuned_eval})
+            if base_eval is not None:
+                eval_payload["eval_heldout_delta"] = float(tuned_eval) - float(base_eval)
+            tracker.log(eval_payload, step=args.steps)
     finally:
         if tracker is not None:
             tracker.finish()

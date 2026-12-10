@@ -104,6 +104,25 @@ class PublishTrackioRunTests(unittest.TestCase):
                 self.assertIsNone(SQLiteStorage.get_run_config("halo-small-train", name), name)
                 self.assertEqual(SQLiteStorage.get_logs("halo-small-train", name), [])
 
+    def test_write_trackio_config_enables_efficiency_metrics(self):
+        from ruamel.yaml import YAML
+
+        from posttrain.launch import write_trackio_config
+
+        src = Path(tempfile.mkdtemp()) / "base.yaml"
+        dest = Path(tempfile.mkdtemp()) / "config.trackio.yaml"
+        src.write_text(
+            "model_name_or_path: openai/gpt-oss-20b\nreport_to: none\nlearning_rate: 1.0e-4\n",
+            encoding="utf-8",
+        )
+        write_trackio_config(src, dest, project="ft-mistral", run_name="arm@stamp")
+        data = YAML(typ="safe").load(dest)
+        self.assertEqual(data["report_to"], "trackio")
+        self.assertEqual(data["project"], "ft-mistral")
+        self.assertEqual(data["run_name"], "arm@stamp")
+        self.assertIs(data["trackio_static_space_id"], False)
+        self.assertIs(data["enable_efficiency_metrics"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -207,7 +207,9 @@ latest logs `small_train/runs/last-baseline.log` and `last-train.log`.
 `<model>_<domain>[_src-<sources>]_<mode>` with no stamp: re-running the same recipe
 overwrites that run and its `_base` / `_tuned` score arms. Pass `--trackio-run unique`
 to keep stamped history. Artifact folders under `runs/` stay stamped either way. Use
-**Group by** `domain` in the sidebar for train curves and score arms.
+**Group by** `domain` in the sidebar for train curves (`loss`, `perplexity`,
+`tokens_seen`, `tokens_per_second`, …) and score arms (`score/loss/...`,
+`score/perplexity/...`, tuned `score/delta/loss/...`).
 
 How to read a run:
 

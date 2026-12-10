@@ -78,8 +78,10 @@ The training stage logs to Trackio. Its SQLite is `/runs/<run id>/trackio` on
 the run name is the training run id stored at `results.train.run_id` in the experiment
 state. `--no-trackio` leaves logging off. `--report-to-none` also leaves it off, and
 that flag wins when both are set. The saved `training-config.yaml` keeps
-`report_to: none`. The job launches `config.trackio.yaml`. Section 7 shows how to open
-the database.
+`report_to: none`. The job launches `config.trackio.yaml`, which also sets
+`enable_efficiency_metrics: true` so Halo's EfficiencyCallback writes tokens/s, step
+time and peak memory into the same Trackio run. Section 7 shows how to open the
+database.
 
 Ministral 3 Hub configs are `mistral3` composites. `AutoModelForCausalLM` rejects that class.
 Evaluation loads `Mistral3ForConditionalGeneration` and runs text tasks with no images, which

@@ -92,9 +92,11 @@ What the Trainer records, and where to see it:
 
 | What | When | Where |
 | --- | --- | --- |
-| `loss`, `learning_rate`, `grad_norm`, `epoch` | every `--logging-steps` (default ≈ 50 points per run) | `modal run` stdout, TensorBoard, Trackio, `trainer_log.jsonl` |
-| `eval_heldout_loss` + `eval_<source>_loss` for each source in a mix | step 0 (base model), every `total_steps / --eval-points`, end | same |
-| lm-eval tasks base → tuned | before / after training | `result.json`, `::report`, Trackio bar charts `score/...` from the `<run>_base` and `<run>_tuned` arms |
+| `loss`, `perplexity`, `learning_rate`, `grad_norm`, `epoch` | every `--logging-steps` (default ≈ 50 points per run) | `modal run` stdout (loss-focused), TensorBoard, Trackio, `trainer_log.jsonl` |
+| `tokens_per_step`, `tokens_seen`, `step_seconds`, `tokens_per_second`, `peak_mem_gb` | same logging steps | TensorBoard, Trackio |
+| `dataset_tokens`, `dataset_supervised_tokens` | once at first log | Trackio / TensorBoard |
+| `eval_<set>_loss` + `eval_<set>_perplexity` (`heldout` + each source) | step 0 (base model), every `total_steps / --eval-points`, end | same |
+| lm-eval + loss/perplexity/delta bars | before / after training | `result.json`, `::report`, Trackio `score/...` on `<run>_base` / `<run>_tuned` |
 
 ```bash
 # step table for one run (any unique substring of the run id)
@@ -108,10 +110,11 @@ modal volume get hf-cache trackio ./trackio
 TRACKIO_DIR=./trackio uvx 'trackio<0.21' show --project halo-small-train
 ```
 
-Group by `domain` in the Trackio sidebar includes the training run (loss / held-out
-curves) and the `_base` / `_tuned` score arms. Default `--trackio-run stable` overwrites
-the same sidebar name on redo; `--trackio-run unique` keeps stamped history. Local GPU
-runs use the same keys under `small_train/runs/trackio`.
+Group by `domain` in the Trackio sidebar includes the training run (loss / perplexity /
+tokens / held-out curves) and the `_base` / `_tuned` score arms (`score/loss/...`,
+`score/perplexity/...`, tuned-only `score/delta/loss/...`). Default `--trackio-run stable`
+overwrites the same sidebar name on redo; `--trackio-run unique` keeps stamped history.
+Local GPU runs use the same keys under `small_train/runs/trackio`.
 
 How to read it: a source whose `eval_<source>_loss` falls steadily is being learned; a
 flat curve means the model already knows it (or it is noise); a rising curve on another

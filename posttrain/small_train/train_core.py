@@ -35,6 +35,7 @@ import yaml
 import cells
 import data as catalog_data
 import domain_mix
+import trackio_metrics
 
 HERE = Path(__file__).resolve().parent
 STUDENTS_PATH = HERE / "students.yaml"
@@ -915,6 +916,8 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
     trainer.remove_callback(PrinterCallback)
     trainer.remove_callback(ProgressCallback)
     trainer.add_callback(step_log_callback(progress, list(eval_sets)))
+    # Enrich before Trackio/TensorBoard so both see perplexity / tokens / throughput.
+    trackio_metrics.install_metrics_callback(trainer, train_counts)
     if "trackio" in report_to:
         _install_domain_trackio(trainer, cfg, result.get("student") or cfg.get("student"))
     log(f"[train] {len(train_ds)} rows, {total_steps} steps × batch {bs * ga}, lr {lr}, "

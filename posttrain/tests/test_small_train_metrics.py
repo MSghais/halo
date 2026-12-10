@@ -1,5 +1,6 @@
 """small_train scores must be real scores, kept base and tuned, under a run id naming the domain."""
 
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "small_train"))
 
 import cells  # noqa: E402
 import data  # noqa: E402
+import trackio_metrics  # noqa: E402
 
 
 def scores(strict, flexible):
@@ -31,15 +33,28 @@ class MetricTests(unittest.TestCase):
         self.assertTrue(run.startswith("minicpm5-1b_math_src-math_gsm8k_train_qlora_"), run)
 
     def test_eval_arms_share_metric_names_and_drop_counts(self):
-        result = {"eval_loss": {"base": 1.0, "tuned": 0.5},
+        result = {"eval_loss": {"base": 1.0, "tuned": 0.5, "delta": -0.5},
                   "lm_eval": {"tasks": {"gsm8k": data.compare_scores(
                       {"gsm8k": scores(0.1, 0.4)}, {"gsm8k": scores(0.4, 0.5)})["gsm8k"],
                       "arc_easy": {"metric": "sample_len", "base": 50.0, "tuned": 50.0}}}}
         arms = cells.eval_arms(result)
-        self.assertEqual(set(arms["base"]), set(arms["tuned"]))
-        self.assertEqual(set(arms["base"]), {"score/loss/heldout", "score/gsm8k/exact_match_strict-match",
-                                             "score/gsm8k/exact_match_flexible-extract"})
+        self.assertIn("score/loss/heldout", arms["base"])
+        self.assertIn("score/perplexity/heldout", arms["base"])
+        self.assertIn("score/perplexity/heldout", arms["tuned"])
+        self.assertAlmostEqual(arms["base"]["score/perplexity/heldout"], math.e)
+        self.assertAlmostEqual(arms["tuned"]["score/perplexity/heldout"], math.exp(0.5))
+        self.assertEqual(arms["tuned"]["score/delta/loss/heldout"], -0.5)
+        self.assertNotIn("score/delta/loss/heldout", arms["base"])
         self.assertEqual(arms["tuned"]["score/gsm8k/exact_match_flexible-extract"], 0.5)
+        self.assertEqual(
+            set(arms["base"]),
+            {
+                "score/loss/heldout",
+                "score/perplexity/heldout",
+                "score/gsm8k/exact_match_strict-match",
+                "score/gsm8k/exact_match_flexible-extract",
+            },
+        )
 
     def test_trackio_run_config_stamps_train_and_eval_arms(self):
         cfg = {"domain": "math", "student": "minicpm5-1b", "mode": "qlora"}
@@ -55,6 +70,26 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(source_only["domain"], "math")
         self.assertEqual(source_only["arm"], "base")
 
+    def test_trackio_run_config_includes_recipe_scalars(self):
+        cfg = {
+            "domain": "math",
+            "student": "minicpm5-1b",
+            "mode": "qlora",
+            "n_train": 128,
+            "n_eval": 32,
+            "lr": 2e-4,
+            "lora_r": 16,
+            "max_length": 2048,
+            "batch_size": 1,
+            "grad_accum": 8,
+            "trackio_run": "stable",
+        }
+        out = cells.trackio_run_config(cfg, arm="train")
+        self.assertEqual(out["n_train"], 128)
+        self.assertEqual(out["lr"], 2e-4)
+        self.assertEqual(out["trackio_run"], "stable")
+        self.assertEqual(out["arm"], "train")
+
     def test_stable_trackio_name_has_no_stamp_unique_keeps_filesystem_stamp(self):
         cfg = {"domain": "math", "student": "minicpm5-1b", "mode": "qlora", "trackio_run": "stable"}
         fs_id = cells.run_id(cfg)
@@ -63,6 +98,30 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(cells.trackio_run_name(cfg), "minicpm5-1b_math_qlora")
         unique = {**cfg, "trackio_run": "unique", "run_id": fs_id}
         self.assertEqual(cells.trackio_run_name(unique), fs_id)
+
+    def test_perplexity_and_enrich_helpers(self):
+        self.assertEqual(trackio_metrics.perplexity(0.0), 1.0)
+        self.assertIsNone(trackio_metrics.perplexity(float("nan")))
+        self.assertIsNone(trackio_metrics.perplexity(1000.0))
+        logs = trackio_metrics.enrich_eval_logs({"eval_heldout_loss": 0.0, "eval_math_loss": 1.0})
+        self.assertEqual(logs["eval_heldout_perplexity"], 1.0)
+        self.assertAlmostEqual(logs["eval_math_perplexity"], math.e)
+        train = trackio_metrics.enrich_train_logs(
+            {"loss": 0.0},
+            tokens_per_step=100,
+            tokens_seen=500,
+            step_seconds=2.0,
+            peak_mem_gb=3.5,
+        )
+        self.assertEqual(train["perplexity"], 1.0)
+        self.assertEqual(train["tokens_per_step"], 100)
+        self.assertEqual(train["tokens_seen"], 500)
+        self.assertEqual(train["tokens_per_second"], 50.0)
+        self.assertEqual(train["peak_mem_gb"], 3.5)
+        self.assertEqual(
+            trackio_metrics.dataset_metric_payload({"tokens": 10, "supervised_tokens": 4}),
+            {"dataset_tokens": 10, "dataset_supervised_tokens": 4},
+        )
 
 
 if __name__ == "__main__":

@@ -34,17 +34,33 @@ def resolve_domain(cfg: dict) -> str | None:
     return "+".join(sorted({(entries.get(s) or {}).get("domain") or "nodomain" for s in sources}))
 
 
+_TRACKIO_RECIPE_KEYS = (
+    "n_train",
+    "n_eval",
+    "lr",
+    "lora_r",
+    "max_length",
+    "batch_size",
+    "grad_accum",
+    "trackio_run",
+)
+
+
 def trackio_run_config(cfg: dict, *, arm: str, student: str | None = None) -> dict:
-    """Keys Trackio Group-by reads: ``domain``, ``student``, ``mode``, ``arm``.
+    """Keys Trackio Group-by reads, plus recipe scalars present on ``cfg``.
 
     ``arm`` is ``train`` on the Trainer run, ``base`` / ``tuned`` on the score arms.
     """
-    return {
+    out = {
         "domain": resolve_domain(cfg),
         "student": student if student is not None else cfg.get("student"),
         "mode": cfg.get("mode"),
         "arm": arm,
     }
+    for key in _TRACKIO_RECIPE_KEYS:
+        if key in cfg and cfg[key] is not None:
+            out[key] = cfg[key]
+    return out
 
 
 def _run_stem(cfg: dict) -> str:
@@ -176,9 +192,13 @@ def _scores(row: dict) -> dict:
 def eval_arms(result: dict) -> dict[str, dict[str, float]]:
     """``base`` and ``tuned`` evaluation values of one result, under the same metric names.
 
-    ``score/loss/<set>`` is held-out loss; ``score/<task>/<metric>`` is each lm-eval score.
+    ``score/loss/<set>`` is held-out loss; ``score/perplexity/<set>`` is ``exp(loss)``;
+    ``score/delta/loss/<set>`` is tuned−base on the tuned arm only;
+    ``score/<task>/<metric>`` is each lm-eval score.
     """
-    rows = {}
+    from trackio_metrics import perplexity
+
+    rows: dict[str, dict] = {}
     if result.get("eval_loss"):
         rows["loss/heldout"] = result["eval_loss"]
     for name, row in (result.get("heldout_by_source") or {}).items():
@@ -187,8 +207,24 @@ def eval_arms(result: dict) -> dict[str, dict[str, float]]:
         for metric, score in _scores(row).items():
             if metric and catalog_data.is_score(metric, score.get("base")):
                 rows[f"{task}/{metric.replace(',', '_')}"] = score
-    return {arm: {f"score/{k}": r[arm] for k, r in rows.items() if r.get(arm) is not None}
-            for arm in ("base", "tuned")}
+
+    arms = {
+        arm: {f"score/{k}": r[arm] for k, r in rows.items() if r.get(arm) is not None}
+        for arm in ("base", "tuned")
+    }
+    for key, row in list(rows.items()):
+        if not key.startswith("loss/"):
+            continue
+        set_name = key[len("loss/"):]
+        for arm in ("base", "tuned"):
+            ppl = perplexity(row.get(arm))
+            if ppl is not None:
+                arms[arm][f"score/perplexity/{set_name}"] = ppl
+        if row.get("base") is not None and row.get("tuned") is not None:
+            arms["tuned"][f"score/delta/loss/{set_name}"] = float(row["tuned"]) - float(row["base"])
+        elif row.get("delta") is not None:
+            arms["tuned"][f"score/delta/loss/{set_name}"] = float(row["delta"])
+    return arms
 
 
 def table(results: list[dict]) -> tuple[str, list[dict]]:

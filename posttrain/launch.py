@@ -110,6 +110,7 @@ def write_trackio_config(config: Path, dest: Path, *, project: str, run_name: st
     ``report_to`` is a list field Halo takes only from YAML, hence a copy rather than a CLI
     override. Round-trips with ruamel (YAML 1.2, as Halo reads it) so other values parse
     the same; ``trackio_static_space_id: false`` keeps the callback from creating a Space.
+    ``enable_efficiency_metrics: true`` turns on Halo's EfficiencyCallback for the copy.
     """
     yaml = YAML()
     data = yaml.load(config)
@@ -117,6 +118,8 @@ def write_trackio_config(config: Path, dest: Path, *, project: str, run_name: st
     data["project"] = project
     data["run_name"] = run_name
     data["trackio_static_space_id"] = False
+    # Halo EfficiencyCallback → tokens/s, step time, peak memory on the Trackio run.
+    data["enable_efficiency_metrics"] = True
     dest.parent.mkdir(parents=True, exist_ok=True)
     yaml.dump(data, dest)
 
