@@ -21,6 +21,37 @@ no number here is a submission claim.
 
 ## What one run measures
 
+You can train one local model on several domains with a single command from the checkout root:
+
+```bash
+bash posttrain/local-commands.sh train \
+  --domains-multiple finance,customer_support \
+  --student qwen2.5-0.5b --mode qlora --steps 10 \
+  --train-limit 200 --heldout-limit 40 --max-length 384 \
+  --report-to none --tag finance-support
+```
+
+The command resolves and deduplicates the domains' train sources, converts their rows,
+and saves `train.jsonl`, `eval.jsonl`, and `manifest.json` under the run's `data/` directory.
+Bounded row budgets are shared equally between unique sources, with remainders assigned
+in selection order. These are example counts, not token weights or equal domain weights.
+Both splits must retain at least one example from every selected source. A source load
+failure stops preparation; a source with no supervised tokens stops training.
+
+To prepare without a GPU, add `--prepare-only --dataset-output /tmp/finance-support`.
+Then use `train --dataset-dir /tmp/finance-support` with the same model options to train
+on that saved split. File hashes are checked on reload. Row limits do not change a saved
+split; `--seed` still sets the training seed. Build into a new directory to change the split.
+The files stay local and are not uploaded to the Hub.
+
+The held-out loss is measured for the mixture and each source before and after training.
+Use `--eval-tasks` to select task benchmarks; the wrapper skips them by default.
+Repeated normalized input turns are removed across both splits, with eval taking priority,
+so actual counts can be smaller than requested. Document, template and paraphrase overlap
+remain unchecked by this split procedure. This is a local data experiment; confirm useful
+changes through Halo and an independent task evaluation. Long finance prompts may lose
+all supervised tokens at 384 tokens; use shorter examples or a longer context on a larger GPU.
+
 | Signal | Source | Answers |
 | --- | --- | --- |
 | `eval_loss` base → tuned | held-out rows streamed from the **same** sources (assistant tokens only) | Did the model learn this data? Is it already easy for the model (small drop) or noisy (no drop)? |

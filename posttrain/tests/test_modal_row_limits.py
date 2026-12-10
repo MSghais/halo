@@ -56,6 +56,8 @@ class ModalRowLimitTests(unittest.TestCase):
             "train": Dataset.from_dict({"id": list(range(20)), "messages": [[{"role": "user", "content": "x"}]] * 20}),
             "test": Dataset.from_dict({"id": list(range(20, 25)), "messages": [[{"role": "user", "content": "x"}]] * 5}),
         })
+        expected_train_ids = native["train"].shuffle(seed=9)["id"][:n_train] if n_train < 20 else list(range(20))
+        expected_eval_ids = native["test"].shuffle(seed=9)["id"][:n_eval] if n_eval < 5 else list(range(20, 25))
         loader = types.ModuleType("halo.data.sources.loading")
         loader.load_datasets_auto = Mock(return_value=(native, False))
         args_class = type("Arguments", (), {"conversation_field": "prompt"})
@@ -72,6 +74,8 @@ class ModalRowLimitTests(unittest.TestCase):
                 result = load_from_disk(config["dataset"])
                 self.assertEqual(len(result["train"]), n_train)
                 self.assertEqual(len(result["test"]), n_eval)
+                self.assertEqual(list(result["train"]["id"]), expected_train_ids)
+                self.assertEqual(list(result["test"]["id"]), expected_eval_ids)
                 self.assertFalse(set(result["train"]["id"]) & set(result["test"]["id"]))
                 self.assertEqual(result["train"].features, native["train"].features)
                 self.assertIsNone(config["test_size"])
@@ -81,7 +85,7 @@ class ModalRowLimitTests(unittest.TestCase):
                 args, kwargs = loader.load_datasets_auto.call_args
                 self.assertEqual(args, ("org/source", 0.2, 0.5))
                 self.assertEqual(kwargs["conversation_field"], "messages")
-                self.assertEqual(kwargs["seed"], 9)
+                self.assertNotIn("seed", kwargs)
         finally:
             os.chdir(original_dir)
 

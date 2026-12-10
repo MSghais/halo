@@ -34,6 +34,7 @@ import yaml
 
 import cells
 import data as catalog_data
+import domain_mix
 
 HERE = Path(__file__).resolve().parent
 STUDENTS_PATH = HERE / "students.yaml"
@@ -170,7 +171,8 @@ def encode_all(tok, rows: list[dict], max_length: int, *, desc: str = "",
     from tqdm.auto import tqdm
 
     out: list[dict] = []
-    counts: dict[str, int] = {}
+    counts: dict = {}
+    source_counts: dict[str, int] = {}
     sup = tot = 0
     for r in tqdm(rows, desc=f"  tokenize {desc}", unit="row", disable=not progress,
                   leave=False, dynamic_ncols=True):
@@ -179,11 +181,14 @@ def encode_all(tok, rows: list[dict], max_length: int, *, desc: str = "",
         if enc is None:
             continue
         out.append(enc)
+        if r.get("source"):
+            source_counts[r["source"]] = source_counts.get(r["source"], 0) + 1
         tot += len(enc["labels"])
         sup += sum(lab != -100 for lab in enc["labels"])
     counts["kept"] = len(out)
     counts["tokens"] = tot
     counts["supervised_tokens"] = sup
+    counts["sources"] = source_counts
     return out, counts
 
 
@@ -618,7 +623,11 @@ def detach_trainer(trainer):
 
 def resolve_cell(cfg: dict) -> tuple[list, list[str], list[str]]:
     """(sources, skipped, lm-eval tasks) for a cell config; logs the eval benchmarks with no lm-eval task."""
-    if cfg.get("jsonl"):
+    if cfg.get("dataset_dir"):
+        meta = domain_mix.manifest(cfg["dataset_dir"])
+        sources = [catalog_data.Source(**source) for source in meta["sources"]]
+        skipped = []
+    elif cfg.get("jsonl"):
         sources, skipped = [], []
     elif cfg.get("sources"):
         sources = catalog_data.sources_by_ids(cfg["sources"])
@@ -627,6 +636,12 @@ def resolve_cell(cfg: dict) -> tuple[list, list[str], list[str]]:
         sources, skipped = catalog_data.domain_sources(cfg["domain"], halo_only=cfg.get("halo_only", False))
     tasks, skipped_benchmarks = catalog_data.cell_tasks(
         cfg.get("domain"), sources, cfg.get("tasks") or [], cfg.get("extra_tasks") or [])
+    if cfg.get("domains_multiple") and not cfg.get("tasks"):
+        tasks, skipped_benchmarks = [], []
+        for domain in cfg["domains_multiple"]:
+            found, missed = catalog_data.cell_tasks(domain, [], extra=cfg.get("extra_tasks") or [])
+            tasks.extend(task for task in found if task not in tasks)
+            skipped_benchmarks.extend(missed)
     for reason in skipped_benchmarks:
         catalog_data.log(f"[lm-eval] skip benchmark {reason}")
     return sources, skipped, tasks
@@ -731,7 +746,12 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
         raise SystemExit("no trainable sources resolved and no eval tasks")
 
     # ---- data
-    if jsonl:
+    if cfg.get("dataset_dir"):
+        train_rows, eval_rows, meta = domain_mix.load(cfg["dataset_dir"])
+        stats = meta["per_source"]
+        result["dataset_manifest"] = meta
+        log(f"[data] frozen mixture: {len(train_rows)} train + {len(eval_rows)} held-out rows")
+    elif jsonl:
         log(f"[data] loading {cfg['n_train']} train + {cfg['n_eval']} held-out rows "
             f"from jsonl {jsonl}")
         train_rows, eval_rows, stats = catalog_data.load_jsonl_mix(
@@ -751,7 +771,8 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
             sources, cfg["n_train"], cfg["n_eval"], seed=seed, limits=limits, progress=progress,
         )
     result["overlap"] = catalog_data.check_overlap(
-        catalog_data.eval_domains(cfg.get("domain"), sources), train_rows + eval_rows)
+        cfg.get("domains_multiple") or catalog_data.eval_domains(cfg.get("domain"), sources),
+        train_rows + eval_rows)
     # Benchmark tables are copied into the report; drop the datasets before tokenising.
     gc.collect()
     log(f"[data] tokenizer {spec['model_name_or_path']}")
@@ -765,6 +786,12 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
     result["data"] = {"per_source": stats, "train": train_counts, "eval": eval_counts}
     if not train_ds or not eval_ds:
         raise RuntimeError(f"no usable rows after tokenisation: {result['data']}")
+    if cfg.get("dataset_dir"):
+        for name, counts in (("train", train_counts), ("eval", eval_counts)):
+            missing = {source.entry_id for source in sources} - set(counts["sources"])
+            if missing:
+                raise RuntimeError(f"{name}: no supervised tokens for {sorted(missing)}; "
+                                   "increase --max-length or select shorter examples")
     # Held-out sets the Trainer evaluates every eval_steps: the whole mix, plus each
     # source alone when there are several (which source does the mix actually learn?).
     eval_sets: dict[str, list[dict]] = {"heldout": eval_ds}

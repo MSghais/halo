@@ -372,7 +372,6 @@ def _materialize_row_limits(
     datasets, preprocessed = load_datasets_auto(
         source, test_size,
         values.get("dataset_ratio", getattr(args_class, "dataset_ratio", None)),
-        seed=values.get("seed", 42),
         conversation_field=values.get("conversation_field", getattr(args_class, "conversation_field", None)),
         template_columns={
             key: values.get(key, getattr(args_class, key, None))

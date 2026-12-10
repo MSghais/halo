@@ -55,7 +55,7 @@ def extract_claims(assistant: str, *, max_claims: int = 4) -> list[str]:
     claims: list[str] = []
     for part in _SENTENCE_SPLIT.split(text):
         sentence = part.strip()
-        if not sentence:
+        if not any(char.isalnum() for char in sentence):
             continue
         if _CITATION_ONLY.match(sentence):
             continue

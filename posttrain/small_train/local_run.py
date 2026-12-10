@@ -35,6 +35,7 @@ sys.path.insert(0, str(HERE.parent.parent))
 
 import cells  # noqa: E402
 import data as catalog_data  # noqa: E402
+import domain_mix  # noqa: E402
 
 from posttrain.limits import parse_row_limit  # noqa: E402
 
@@ -98,6 +99,21 @@ def _add_train_flags(p: argparse.ArgumentParser) -> None:
 
 def _cfg(args: argparse.Namespace, *, domain: str | None, sources: list[str] | None,
          mode: str, tasks: str = "", save_model: bool = False) -> dict:
+    domains = list(dict.fromkeys(cells.csv_list(getattr(args, "domains_multiple", ""))))
+    dataset_dir = getattr(args, "dataset_dir", "")
+    if dataset_dir and getattr(args, "dataset_output", None):
+        raise SystemExit("--dataset-dir cannot be combined with --dataset-output")
+    if (domains or dataset_dir) and (domain or sources or args.jsonl):
+        raise SystemExit("--domains-multiple / --dataset-dir cannot be combined with --domain, --sources or --jsonl")
+    if dataset_dir:
+        _, _, meta = domain_mix.load(dataset_dir)
+        if domains and domains != meta["domains"]:
+            raise SystemExit("--domains-multiple differs from the saved dataset selection")
+        domains = meta["domains"]
+        sources = [source["entry_id"] for source in meta["sources"]]
+        catalog_data.log(f"[data] reusing the saved split from seed {meta['seed']}; row limits do not re-split it")
+    elif domains:
+        sources = [source.entry_id for source in domain_mix.resolve_sources(domains, halo_only=args.halo_only)]
     cfg = cells.base_cfg(
         domain=domain or "", sources=",".join(sources or []), student=args.student, mode=mode,
         n_train=args.n_train, n_eval=args.n_eval, max_length=args.max_length, epochs=args.epochs,
@@ -112,6 +128,7 @@ def _cfg(args: argparse.Namespace, *, domain: str | None, sources: list[str] | N
         shuffle_buffer=args.shuffle_buffer, stream_timeout=args.stream_timeout,
         max_shards=args.max_shards, refresh_data=args.refresh_data,
         jsonl=getattr(args, "jsonl", "") or None,
+        domains_multiple=domains, dataset_dir=dataset_dir,
     )
     cfg["gpu"] = "local"
     cfg["progress"] = not args.no_progress  # tqdm bars; Modal keeps them off (non-TTY logs)
@@ -165,10 +182,28 @@ def _run_cells(cfgs: list[dict], runs_dir: Path) -> list[dict]:
 
 def cmd_train(args: argparse.Namespace) -> int:
     sources = cells.csv_list(args.sources)
-    if not args.domain and not sources and not args.jsonl:
-        raise SystemExit("pass --domain, --sources, or --jsonl")
+    if not any((args.domain, sources, args.jsonl, args.domains_multiple, args.dataset_dir)):
+        raise SystemExit("pass --domain, --sources, --jsonl, --domains-multiple or --dataset-dir")
     cfg = _cfg(args, domain=args.domain, sources=sources, mode=args.mode, tasks=args.tasks,
                save_model=args.save_model)
+    if cfg["domains_multiple"] and not cfg["dataset_dir"]:
+        directory = args.dataset_output or args.runs_dir / cfg["run_id"] / "data"
+        meta = domain_mix.build(
+            cfg["domains_multiple"], domain_mix.resolve_sources(cfg["domains_multiple"], halo_only=args.halo_only),
+            directory, args.n_train, args.n_eval, seed=args.seed,
+            limits=catalog_data.DataLimits(mode=args.data_mode, shuffle_buffer=args.shuffle_buffer,
+                                          stream_timeout=args.stream_timeout, max_shards=args.max_shards,
+                                          refresh=args.refresh_data), progress=not args.no_progress,
+        )
+        cfg["dataset_dir"] = str(Path(directory).resolve())
+        catalog_data.log(f"[data] saved mixture: {cfg['dataset_dir']} counts={meta['counts']}")
+    if args.prepare_only:
+        if not cfg["dataset_dir"]:
+            raise SystemExit("--prepare-only requires --domains-multiple or --dataset-dir")
+        catalog_data.log(f"[data] prepared dataset: {cfg['dataset_dir']}")
+        return 0
+    if args.dataset_output and not cfg["domains_multiple"]:
+        raise SystemExit("--dataset-output requires --domains-multiple")
     res = _run_cells([cfg], args.runs_dir)[0]
     print(json.dumps({k: v for k, v in res.items() if k != "traceback"}, indent=2, default=str))
     print(f"\nlog: {args.runs_dir / cfg['run_id'] / 'trainer_log.jsonl'}")
@@ -184,8 +219,8 @@ def cmd_train(args: argparse.Namespace) -> int:
 def cmd_baseline(args: argparse.Namespace) -> int:
     """Base-model benchmark scores for the cell's tasks; only tasks with no cached score run."""
     sources = cells.csv_list(args.sources)
-    if not args.domain and not sources:
-        raise SystemExit("pass --domain or --sources")
+    if not any((args.domain, sources, args.domains_multiple, args.dataset_dir)):
+        raise SystemExit("pass --domain, --sources, --domains-multiple or --dataset-dir")
     cfg = _cfg(args, domain=args.domain, sources=sources, mode=args.mode, tasks=args.tasks)
     import train_core
 
@@ -285,6 +320,10 @@ def main(argv: list[str] | None = None) -> int:
     tp.add_argument("--mode", default="qlora", choices=cells.MODES)
     tp.add_argument("--tasks", default="", help="lm-eval tasks (default: domain evals)")
     tp.add_argument("--save-model", action="store_true")
+    tp.add_argument("--domains-multiple", default="", help="comma-separated domains mixed in one training run")
+    tp.add_argument("--dataset-dir", default="", help="reuse an exact saved train/eval mixture")
+    tp.add_argument("--dataset-output", type=Path, help="directory for the new mixture (default: run directory/data)")
+    tp.add_argument("--prepare-only", action="store_true", help="save the mixture without loading a model or using a GPU")
     _add_train_flags(tp)
 
     sp = sub.add_parser("sweep", help="grid, run sequentially")
@@ -299,6 +338,8 @@ def main(argv: list[str] | None = None) -> int:
     bp.add_argument("--sources", default="")
     bp.add_argument("--mode", default="qlora", choices=cells.MODES)
     bp.add_argument("--tasks", default="", help="lm-eval tasks (default: domain evals)")
+    bp.add_argument("--domains-multiple", default="", help="benchmark the union of these domains")
+    bp.add_argument("--dataset-dir", default="", help="benchmark the domains of a saved mixture")
     _add_train_flags(bp)
 
     lp = sub.add_parser("logs", help="step table for one run")

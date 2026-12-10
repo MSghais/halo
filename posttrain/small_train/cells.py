@@ -24,6 +24,8 @@ def csv_list(s: str) -> list[str]:
 
 def resolve_domain(cfg: dict) -> str | None:
     """Catalog domain for Trackio Group-by: ``cfg['domain']``, else sources' domains."""
+    if cfg.get("domains_multiple"):
+        return "+".join(cfg["domains_multiple"])
     if cfg.get("domain"):
         return cfg["domain"]
     sources = cfg.get("sources") or []
@@ -63,6 +65,8 @@ def base_cfg(**kw) -> dict:
         "domain": kw["domain"] or None,
         "sources": csv_list(kw["sources"]) or None,
         "jsonl": kw.get("jsonl") or None,
+        "domains_multiple": kw.get("domains_multiple") or [],
+        "dataset_dir": kw.get("dataset_dir") or None,
         "student": kw["student"] or None,
         "mode": kw["mode"],
         "n_train": kw["n_train"],

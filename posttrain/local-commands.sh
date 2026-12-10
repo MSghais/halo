@@ -27,6 +27,8 @@ MIN_FREE_KB="${MIN_FREE_KB:-1500000}"
 # Normalize the shared size options before dispatch so domain, sources and sweep agree.
 cmd="${1:-help}"; shift || true
 size_args=()
+train_size_set=0
+heldout_size_set=0
 while (( $# )); do
   case "$1" in
     --train-limit|--heldout-limit|--eval-limit|--n-train|--n-eval)
@@ -35,8 +37,8 @@ while (( $# )); do
         echo "$option needs a nonnegative integer or full" >&2; exit 2;
       }
       case "$option" in
-        --train-limit|--n-train) N_TRAIN="$2" ;;
-        --heldout-limit|--n-eval) N_EVAL="$2" ;;
+        --train-limit|--n-train) N_TRAIN="$2"; train_size_set=1 ;;
+        --heldout-limit|--n-eval) N_EVAL="$2"; heldout_size_set=1 ;;
         --eval-limit) EVAL_LIMIT="$2" ;;
       esac
       shift 2 ;;
@@ -54,7 +56,7 @@ train_args() {
     --max-length "$MAX_LENGTH" --batch-size 1 --grad-accum 4 --eval-batch-size 2
     --eval-points "$EVAL_POINTS" --eval-limit "$EVAL_LIMIT" --no-progress)
   if [[ -n "$EVAL_TASKS" ]]; then
-    args+=(--tasks "$EVAL_TASKS" --eval-limit "$EVAL_LIMIT")
+    args+=(--tasks "$EVAL_TASKS")
   else
     args+=(--skip-lm-eval)
   fi
@@ -89,25 +91,33 @@ train() {  # train <--domain|--sources> <value> [extra args]
 }
 
 train_custom() {  # train [--domain D | --sources IDS | --jsonl PATH] [--student S] [--steps N] [--lr X] ... [--dry-run]
-  local extra=() dry=0 has_eval=0 has_tag=0 has_target=0 tag="" domain="" experiment="${EXPERIMENT:-0}"
+  local extra=() dry=0 has_eval=0 has_tag=0 has_target=0 prepare_only=0 tag="" domain="" experiment="${EXPERIMENT:-0}"
   while (( $# )); do
     case "$1" in
       --dry-run) dry=1 ;;
+      --prepare-only) extra+=("$1"); prepare_only=1 ;;
+      --dataset-output)
+        (( !experiment )) || { echo "--dataset-output applies to train, not experiment" >&2; exit 1; }
+        extra+=("$1" "${2:?}"); shift ;;
       --steps) extra+=(--max-steps "${2:?--steps needs a value}"); shift ;;
       --eval-tasks) extra+=(--tasks "${2:?--eval-tasks needs a value}"); has_eval=1; shift ;;
       --tasks) extra+=("$1" "${2:?}"); has_eval=1; shift ;;
       --skip-lm-eval) extra+=("$1"); has_eval=1 ;;
       --tag) extra+=("$1" "${2:?}"); has_tag=1; tag="$2"; shift ;;
-      --domain|--sources|--jsonl) extra+=("$1" "${2:?}"); has_target=1; [[ "$1" == --domain ]] && domain="$2"; shift ;;
+      --domain|--sources|--jsonl|--domains-multiple|--dataset-dir)
+        extra+=("$1" "${2:?}"); has_target=1
+        [[ "$1" == --domain || "$1" == --domains-multiple ]] && domain="$2"
+        shift ;;
       *) extra+=("$1") ;;
     esac
     shift
   done
-  (( has_target )) || { echo "train needs --domain <name>, --sources <ids>, or --jsonl <path>" >&2; exit 1; }
+  (( has_target )) || { echo "train needs --domain, --sources, --jsonl, --domains-multiple or --dataset-dir" >&2; exit 1; }
+  (( !prepare_only || !experiment )) || { echo "--prepare-only applies to train, not experiment" >&2; exit 1; }
   local defaults=(--student "$STUDENT" --mode "$MODE" --n-train "$N_TRAIN" --n-eval "$N_EVAL"
     --max-length "$MAX_LENGTH" --batch-size 1 --grad-accum 4 --eval-batch-size 2
     --eval-points "$EVAL_POINTS" --eval-limit "$EVAL_LIMIT" --no-progress)
-  if (( experiment && !has_eval )) && [[ "$domain" == code ]]; then
+  if (( experiment && !has_eval )) && [[ ",$domain," == *,code,* ]]; then
     echo "code benchmarks run model-written code on this machine: pass --eval-tasks explicitly" >&2; exit 1
   fi
   (( has_eval || experiment )) || defaults+=(--skip-lm-eval)
@@ -118,6 +128,10 @@ train_custom() {  # train [--domain D | --sources IDS | --jsonl PATH] [--student
   if (( dry )); then
     (( experiment )) && { printf '%q ' "${base_cmd[@]}"; echo; }
     printf '%q ' "${cmd[@]}"; echo; return
+  fi
+  if (( prepare_only )); then
+    "${cmd[@]}"
+    return
   fi
   guard
   local log="$HERE/small_train/runs/last-train.log"
@@ -176,13 +190,17 @@ Commands:
 
 train flags (all optional except --domain, --sources, or --jsonl; any local_run.py flag also passes through):
   --domain D | --sources IDS | --jsonl PATH   what to train on   --student S    model (see 'models')
+  --domains-multiple D1,D2   mix domains in one model; save train/eval JSONL and manifest
+  --prepare-only            create the mixture without a GPU or model download
+  --dataset-output DIR      new mixture directory (default: run directory/data)
+  --dataset-dir DIR         reuse the saved split exactly; row limits are ignored
   --steps N (0 = use epochs)     --epochs E                   --lr 1e-4      learning rate (0 = mode default)
   --lr-scheduler cosine          --warmup-ratio 0.03          --lora-r 16    --lora-alpha 32
   --batch-size 1  --grad-accum 4 --max-length 384             --n-train N    --n-eval N
   --train-limit N|full       training rows (alias: --n-train; default 200)
   --heldout-limit N|full     held-out loss rows (alias: --n-eval; default 50)
   --eval-limit N|full        examples per benchmark task (default 50; 0 also means full)
-  # Full dataset modes keep train and held-out rows separate; both full reserve 20% for held-out.
+  Full or 0 removes a row limit. Both full reserve 20% for held-out; one full takes the remainder.
   --eval-tasks gsm8k --eval-limit 50   --extra-tasks arc_easy  --skip-lm-eval
   --eval-points 4  --seed 0  --tag NAME  --mode qlora  --dry-run (print the command only)
 
@@ -211,6 +229,10 @@ Env: STUDENT (minicpm5-1b | qwen2.5-0.5b | smollm2-360m), MODE, N_TRAIN, N_EVAL,
      A dataset that is not already cached is downloaded (a gated set still needs HF_TOKEN).
 
 Examples:
+  bash posttrain/local-commands.sh train --domains-multiple finance,customer_support --student qwen2.5-0.5b --steps 10 --train-limit 200 --heldout-limit 40
+  bash posttrain/local-commands.sh train --domains-multiple finance,customer_support --prepare-only --dataset-output /tmp/finance-support
+  bash posttrain/local-commands.sh experiment --domain math --train-limit 1000 --heldout-limit 100 --eval-limit 50
+  bash posttrain/local-commands.sh experiment --domain math --train-limit full --heldout-limit full --eval-limit full --steps 0 --epochs 1
   bash posttrain/local-commands.sh experiment --domain math --steps 100 --eval-tasks gsm8k --eval-limit 50
   bash posttrain/local-commands.sh baseline --domain math --student qwen2.5-0.5b --tasks gsm8k
   bash posttrain/local-commands.sh train --domain math --student qwen2.5-0.5b --steps 100 --lr 1e-4 --eval-tasks gsm8k --eval-limit 50
@@ -268,12 +290,17 @@ case "$cmd" in
     [[ -f "$HERE/.env" ]] && set -a && # shellcheck disable=SC1091
       source "$HERE/.env" && set +a
     exec "$PY" datasets/prepare.py "$@" ;;
-  smoke) N_TRAIN=40 N_EVAL=20 EVAL_POINTS=2 TAG="${TAG:-smoke}" train --sources chat_ultrachat --max-steps 4 "$@" ;;
+  smoke)
+    (( train_size_set )) || N_TRAIN=40
+    (( heldout_size_set )) || N_EVAL=20
+    EVAL_POINTS=2 TAG="${TAG:-smoke}" train --sources chat_ultrachat --max-steps 4 "$@" ;;
   train) train_custom "$@" ;;
   experiment) EXPERIMENT=1 train_custom "$@" ;;
   baseline)
     shift_args=("$@"); has_t=0
-    for a in "${shift_args[@]}"; do [[ "$a" == --domain || "$a" == --sources ]] && has_t=1; done
+    for a in "${shift_args[@]}"; do
+      [[ "$a" == --domain || "$a" == --sources || "$a" == --domains-multiple || "$a" == --dataset-dir ]] && has_t=1
+    done
     (( has_t )) || { echo "baseline needs --domain <name> or --sources <ids>" >&2; exit 1; }
     guard
     "${RUN[@]}" baseline --student "$STUDENT" --eval-batch-size 2 --eval-limit "$EVAL_LIMIT" "$@" 2>&1 \

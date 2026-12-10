@@ -132,10 +132,12 @@ class Source:
     format: str = "messages"
     conversation_field: str | None = None
     columns: dict = field(default_factory=dict)
+    convert_spec: dict = field(default_factory=dict)
     # Catalog train.filter, e.g. {column: category, equals: Physics}. Rows that miss it
     # are skipped, so a shared Hub set can feed several domain sources.
     row_filter: dict | None = None
     note: str = ""
+    revision: str | None = None
 
     def describe(self) -> str:
         sub = f" [{self.subset}]" if self.subset else ""
@@ -173,7 +175,9 @@ def source_from_entry(entry: dict) -> Source:
         format=fmt or "auto",
         conversation_field=train.get("conversation_field"),
         columns=dict(lab.get("columns") or train.get("columns") or {}),
+        convert_spec=dict(train.get("convert") or {}),
         row_filter=row_filter,
+        revision=train.get("revision") or entry.get("revision"),
     )
 
 
@@ -240,7 +244,8 @@ def _norm_messages(raw: Any) -> list[dict] | None:
 
 def make_converter(src: Source) -> Callable[[dict], dict | None]:
     conv = _convert_module()
-    known = conv.CONVERTERS.get(src.entry_id)
+    known = (conv.converter_from_spec(src.convert_spec) if src.convert_spec
+             else conv.CONVERTERS.get(src.entry_id))
 
     def _passes_filter(row: dict) -> bool:
         filt = src.row_filter
@@ -292,7 +297,7 @@ def make_converter(src: Source) -> Callable[[dict], dict | None]:
 DATA_MODES = ("auto", "stream", "download")
 DATA_EXTS = (".parquet", ".jsonl", ".json", ".jsonl.gz", ".json.gz", ".csv", ".arrow")
 OTHER_SPLITS = ("test", "validation", "valid", "val", "dev", "eval")
-SLICE_VERSION = 1  # bump when row conversion changes, to invalidate saved slices
+SLICE_VERSION = 2  # bump when row conversion changes, to invalidate saved slices
 
 
 @dataclass
@@ -355,7 +360,10 @@ def local_files(src: Source) -> list[Path]:
     if not repo.is_dir():
         return []
     best: list[Path] = []
-    for snap in repo.iterdir():
+    snapshots = [repo / src.revision] if src.revision else repo.iterdir()
+    for snap in snapshots:
+        if not snap.is_dir():
+            continue
         files = [str(p.relative_to(snap)) for p in snap.rglob("*") if p.is_file() or p.is_symlink()]
         picked = [snap / f for f in split_files(files, src.subset, src.split)]
         picked = [p for p in picked if p.exists()]  # broken symlink = blob never downloaded
@@ -496,7 +504,7 @@ def download_files(src: Source, limits: DataLimits) -> list[Path]:
     with allow_hub_download():
         api = HfApi()
         tree = {f.path: getattr(f, "size", 0) or 0
-                for f in api.list_repo_tree(src.hf_path, repo_type="dataset", recursive=True)
+                for f in api.list_repo_tree(src.hf_path, repo_type="dataset", recursive=True, revision=src.revision)
                 if hasattr(f, "size")}
         files = split_files(list(tree), src.subset, src.split)
         if not files:
@@ -512,7 +520,7 @@ def download_files(src: Source, limits: DataLimits) -> list[Path]:
             f"({src.hf_path}{(' [' + src.subset + ']') if src.subset else ''} @{src.split}), "
             f"cache {format_mb(dataset_cache_bytes(src.hf_path))}")
         started = time.time()
-        got = [Path(hf_hub_download(src.hf_path, f, repo_type="dataset")) for f in files]
+        got = [Path(hf_hub_download(src.hf_path, f, repo_type="dataset", revision=src.revision)) for f in files]
         log(f"[data] {src.entry_id}: downloaded {len(got)} file(s) in {time.time() - started:.1f}s, "
             f"cache {format_mb(dataset_cache_bytes(src.hf_path))}")
         return got
@@ -523,7 +531,7 @@ def _slice_path(src: Source, want: int, seed: int, buffer: int) -> Path:
 
     # Append the filter only when set, so older unfiltered slices keep their names.
     parts: list[Any] = [SLICE_VERSION, src.hf_path, src.subset, src.split, src.format,
-                        src.conversation_field, src.columns, want, seed, buffer]
+                        src.conversation_field, src.columns, src.convert_spec, src.revision, want, seed, buffer]
     if src.row_filter:
         parts.append(src.row_filter)
     key = json.dumps(parts)
@@ -541,6 +549,8 @@ def _offline_slice(src: Source, want: int) -> Path | None:
     The smallest file that still has ``want`` rows, else the largest. Only for an offline run:
     an online run streams a fresh sample instead of reusing a different seed or size.
     """
+    if src.revision or src.convert_spec:
+        return None
     root = slices_dir()
     if not root.is_dir():
         return None
@@ -680,6 +690,8 @@ def load_rows(
         kw: dict[str, Any] = {"path": src.hf_path, "split": src.split, "streaming": True}
         if src.subset:
             kw["name"] = src.subset
+        if src.revision:
+            kw["revision"] = src.revision
         started = time.time()
         with allow_hub_download():
             ds = load_dataset(**kw)
