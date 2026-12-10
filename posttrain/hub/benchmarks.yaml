@@ -874,3 +874,51 @@ benchmarks:
     split: test
     metric: acc,none
     task_type: multiple-choice
+
+  # Workflow component eval inventories; evaluators are not wired yet.
+  privacy_gretel_pii:
+    display: privacy gretel pii
+    hf_dataset: gretelai/gretel-pii-masking-en-v1
+    task: null
+    reason: Requires pii evaluator; not wired into the local or Modal eval runners.
+    metric: null
+    task_type: text-generation
+    split: test
+  privacy_gretel_pii_validation:
+    display: privacy gretel pii validation
+    hf_dataset: gretelai/gretel-pii-masking-en-v1
+    task: null
+    reason: Requires pii evaluator; not wired into the local or Modal eval runners.
+    metric: null
+    task_type: text-generation
+    split: validation
+  privacy_nemotron_pii:
+    display: privacy nemotron pii
+    hf_dataset: nvidia/Nemotron-PII
+    task: null
+    reason: Requires pii evaluator; not wired into the local or Modal eval runners.
+    metric: null
+    task_type: text-generation
+    split: test
+  tool_use_bfcl:
+    display: tool use bfcl
+    hf_dataset: gorilla-llm/Berkeley-Function-Calling-Leaderboard
+    task: null
+    reason: Requires bfcl evaluator; not wired into the local or Modal eval runners.
+    metric: null
+    task_type: text-generation
+  invoice_hyperbots_extraction:
+    display: invoice hyperbots extraction
+    hf_dataset: hyperbots-inc/synthetic-invoice-extraction
+    task: null
+    reason: Requires invoice_extraction evaluator; not wired into the local or Modal eval runners.
+    metric: null
+    task_type: text-generation
+    split: test
+  knowledge_work_spreadsheetbench:
+    display: knowledge work spreadsheetbench
+    hf_dataset: KAKA22/SpreadsheetBench
+    task: null
+    reason: Requires spreadsheetbench evaluator; not wired into the local or Modal eval runners.
+    metric: null
+    task_type: text-generation

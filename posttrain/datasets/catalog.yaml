@@ -2441,6 +2441,234 @@ entries:
       492 tasks, 412 split groups, the 20% group-isolated holdout beside train.
       Zero split_group_id overlap with train and dev_100. Never train on it.
 
+  # Workflow training candidates and held-out component evaluations.
+  - id: privacy_gretel_pii
+    domain: privacy
+    sector: privacy
+    task: domain_sft
+    knowledge: privacy
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: apache-2.0
+    source: https://huggingface.co/datasets/gretelai/gretel-pii-masking-en-v1
+    train:
+      hf_path: gretelai/gretel-pii-masking-en-v1
+      revision: e06eb1499ca8d54470f085021cd8e54f9efac7fd
+      split: train
+      format: columns
+      train_policy: train_split_only
+      halo_dataset: null
+      convert:
+        kind: columns
+        user: text
+        assistant: entities
+    eval: null
+    notes: Synthetic English entity extraction (text to serialized entities), not a complete redaction workflow.
+      Existing columns converter supports a local data smoke. Validation and test are held out; run overlap
+      checks before reporting results.
+  - id: privacy_nemotron_pii
+    domain: privacy
+    sector: privacy
+    task: domain_sft
+    knowledge: privacy
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: cc-by-4.0
+    source: https://huggingface.co/datasets/nvidia/Nemotron-PII
+    train:
+      hf_path: nvidia/Nemotron-PII
+      revision: b70ffaf5ff39e079776134c5bf4381f00a9fd1ed
+      split: train
+      format: columns
+      train_policy: train_split_only
+      halo_dataset: null
+      convert:
+        kind: columns
+        user: text
+        assistant: spans
+    eval: null
+    notes: Synthetic English span extraction (text to serialized spans). Preserve source attribution. Test
+      is held out. Verify offsets, label compatibility, and overlap with other PII sources before mixing.
+  - id: tool_use_toolace
+    domain: tool_use
+    sector: tool_use
+    task: domain_sft
+    knowledge: tool_use
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: apache-2.0
+    source: https://huggingface.co/datasets/Team-ACE/ToolACE
+    train:
+      hf_path: Team-ACE/ToolACE
+      revision: 6bda777c88d21e5a204703c1ee45597a8fa4f734
+      split: train
+      format: tool_conversations
+      train_policy: train_split_only
+      halo_dataset: null
+    eval: null
+    notes: Contains system and conversations fields including tool observations. Requires a dedicated converter
+      preserving calls and tool results; generic messages conversion rejects tool roles. Not runnable through
+      prepare yet.
+  - id: tool_use_xlam
+    domain: tool_use
+    sector: tool_use
+    task: domain_sft
+    knowledge: tool_use
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: cc-by-4.0
+    source: https://huggingface.co/datasets/Salesforce/xlam-function-calling-60k
+    train:
+      hf_path: Salesforce/xlam-function-calling-60k
+      revision: 26d14ebfe18b1f7b524bd39b404b50af5dc97866
+      split: train
+      format: function_calls
+      train_policy: train_split_only
+      halo_dataset: null
+      subset: dataset
+    eval: null
+    notes: 'Gated source: accept upstream conditions before accessing files. Requires a dedicated query/tools/answers
+      converter and tool-schema validation. Optional inventory; not in the default tool_use training mix.'
+  - id: customer_support_bitext
+    domain: customer_support
+    sector: customer_support
+    task: domain_sft
+    knowledge: customer_support
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: cdla-sharing-1.0
+    source: https://huggingface.co/datasets/bitext/Bitext-customer-support-llm-chatbot-training-dataset
+    train:
+      hf_path: bitext/Bitext-customer-support-llm-chatbot-training-dataset
+      revision: 430d1a89bd93bd1fa23c16f29dd53e73f0087443
+      split: train
+      format: columns
+      train_policy: train_split_only
+      halo_dataset: null
+      convert:
+        kind: columns
+        user: instruction
+        assistant: response
+    eval: null
+    notes: Support request/response pairs, not executed account actions. Existing columns converter supports
+      a local data smoke. Preserve source licence and notices; group related paraphrases before making a
+      development holdout.
+  - id: eval_privacy_gretel
+    domain: privacy
+    sector: privacy
+    task: workflow_component_eval
+    knowledge: privacy
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: apache-2.0
+    source: https://huggingface.co/datasets/gretelai/gretel-pii-masking-en-v1
+    train: null
+    eval:
+    - benchmark: privacy_gretel_pii
+      tool: pii
+      hf_path: gretelai/gretel-pii-masking-en-v1
+      revision: e06eb1499ca8d54470f085021cd8e54f9efac7fd
+      train_policy: never
+      role: primary
+      split: test
+    - benchmark: privacy_gretel_pii_validation
+      tool: pii
+      hf_path: gretelai/gretel-pii-masking-en-v1
+      revision: e06eb1499ca8d54470f085021cd8e54f9efac7fd
+      train_policy: never
+      role: secondary
+      split: validation
+    notes: Entity extraction component evaluation only. Never train or distill on test. Needs a label-normalizing
+      PII evaluator; not an lm-eval task.
+  - id: eval_privacy_nemotron
+    domain: privacy
+    sector: privacy
+    task: workflow_component_eval
+    knowledge: privacy
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: cc-by-4.0
+    source: https://huggingface.co/datasets/nvidia/Nemotron-PII
+    train: null
+    eval:
+    - benchmark: privacy_nemotron_pii
+      tool: pii
+      hf_path: nvidia/Nemotron-PII
+      revision: b70ffaf5ff39e079776134c5bf4381f00a9fd1ed
+      train_policy: never
+      role: primary
+      split: test
+    notes: Held-out span extraction component evaluation. Never train or distill on test. Requires offset-aware
+      precision/recall scoring and a redaction workflow evaluator.
+  - id: eval_tool_use_bfcl
+    domain: tool_use
+    sector: tool_use
+    task: workflow_component_eval
+    knowledge: tool_use
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: apache-2.0
+    source: https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard
+    train: null
+    eval:
+    - benchmark: tool_use_bfcl
+      tool: bfcl
+      hf_path: gorilla-llm/Berkeley-Function-Calling-Leaderboard
+      revision: 61fc0608cfd831fcfbbaa676ebdfef0ed963eeda
+      train_policy: never
+      role: primary
+    notes: Evaluation JSON files, not a standard load_dataset split. Use the pinned BFCL evaluator and explicit
+      categories. Never train or synthesize training examples from these items.
+  - id: eval_invoice_hyperbots
+    domain: invoice_reconciliation
+    sector: invoice_reconciliation
+    task: workflow_component_eval
+    knowledge: invoice_reconciliation
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: cc-by-4.0
+    source: https://huggingface.co/datasets/hyperbots-inc/synthetic-invoice-extraction
+    train: null
+    eval:
+    - benchmark: invoice_hyperbots_extraction
+      tool: invoice_extraction
+      hf_path: hyperbots-inc/synthetic-invoice-extraction
+      revision: 8c471274d55d716b91c48dd7e5ca8e2aa9223055
+      train_policy: never
+      role: primary
+      split: test
+    notes: '200 synthetic OCR-text/HTML invoices with labels. Extraction component only; no linked orders
+      or delivery records. Test-only release: never use as training or synthetic-generation seeds.'
+  - id: eval_knowledge_work_spreadsheetbench
+    domain: knowledge_work
+    sector: knowledge_work
+    task: workflow_component_eval
+    knowledge: knowledge_work
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: cc-by-sa-4.0
+    source: https://huggingface.co/datasets/KAKA22/SpreadsheetBench
+    train: null
+    eval:
+    - benchmark: knowledge_work_spreadsheetbench
+      tool: spreadsheetbench
+      hf_path: KAKA22/SpreadsheetBench
+      revision: ab0b742b0fc95b946f212d80ac7771b5531272e4
+      train_policy: never
+      role: primary
+    notes: Workbook archives, not a standard dataset split. Requires a sandbox and workbook-output evaluator.
+      Keep all tasks and answer workbooks held out; preserve source attribution and licence.
+
 domains:
   general:
     sector: general
@@ -3020,3 +3248,117 @@ domains:
       Eval-only. The lm-eval part needs the Modal secret `llm-judge`; the agentic part runs
       in agent_eval_app.py. About half of AA's v5 weight (Briefcase, FrontierCode,
       AutomationBench's split, CritPt answers) is private.
+
+  # Planned workflow domains. Sources and harnesses must be validated before training.
+  privacy:
+    sector: privacy
+    description: >
+      Inspect files, identify sensitive spans, redact, and verify the exported documents.
+    source: Gretel PII, Nemotron-PII, and planned synthetic document bundles
+    train_sources:
+      - ref: privacy_gretel_pii
+        mix_weight_intent: 1
+        include_in_halo: false
+      - ref: privacy_nemotron_pii
+        mix_weight_intent: 1
+        include_in_halo: false
+    eval_benchmarks:
+      - ref: eval_privacy_gretel
+        role: primary
+      - ref: eval_privacy_nemotron
+        role: secondary
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Priority: first. Pinned PII sources support entity-extraction preparation; generate fictional
+      document bundles with known sensitive spans and cross-document identities.
+      Add tool trajectories and held-out checks for missed PII, unnecessary
+      redaction, and identity consistency before enabling this domain.
+
+  document_intake:
+    sector: public_admin
+    description: >
+      Classify documents, extract facts, check requirements, and request missing items.
+    source: datasets/fr_regulated/ builders and fictional document packs
+    train_sources: []
+    eval_benchmarks: []
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Priority: first. Extend the French packs with fictional cases and explicit
+      checklists. Existing open-book QA rows are not intake trajectories.
+      Build and verify the source packs, then generate tool interactions and
+      document-isolated holdouts for missing items, contradictions, and citations.
+
+  tool_use:
+    sector: software
+    description: >
+      Select tools, supply arguments, interpret results, and recover from errors.
+    source: ToolACE; optional gated xLAM inventory; planned executed domain trajectories
+    train_sources:
+      - ref: tool_use_toolace
+        mix_weight_intent: 1
+        include_in_halo: false
+    eval_benchmarks:
+      - ref: eval_tool_use_bfcl
+        role: primary
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Priority: supporting capability. ToolACE needs a tool-aware converter;
+      add trajectories executed against the domain harnesses. Validate tool
+      schemas, arguments, observations, recovery, and stopping behavior.
+      Hold out task families and tool variants before enabling this domain.
+
+  invoice_reconciliation:
+    sector: finance
+    description: >
+      Match invoices, purchase orders, and delivery records, then explain discrepancies.
+    source: Planned synthetic linked business records with exact ground truth
+    train_sources: []
+    eval_benchmarks:
+      - ref: eval_invoice_hyperbots
+        role: primary
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Priority: second. Generate linked records with known quantities, prices,
+      partial deliveries, duplicates, and mismatches. Keep arithmetic and expected
+      outcomes deterministic. Add a reconciliation harness and hold out document
+      templates and discrepancy combinations before enabling this domain.
+
+  customer_support:
+    sector: customer_support
+    description: >
+      Retrieve account and order facts, apply policy, and resolve or escalate requests.
+    source: Bitext support-language pairs and a planned simulated account/order backend
+    train_sources:
+      - ref: customer_support_bitext
+        mix_weight_intent: 1
+        include_in_halo: false
+    eval_benchmarks: []
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Priority: second. Bitext supports request/response preparation; generate
+      fictional accounts, orders, policies, and executable conversations.
+      Verify final backend state and policy compliance; hold out scenarios
+      independently of paraphrases before enabling this domain.
+
+  knowledge_work:
+    sector: knowledge_work
+    description: >
+      Produce a checked report or spreadsheet from supplied files.
+    source: ultraterminal_knowledge_work catalog entry (Harbor task inventory)
+    train_sources: []
+    eval_benchmarks:
+      - ref: eval_knowledge_work_spreadsheetbench
+        role: primary
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Priority: larger integration. Promote admissible UltraTerminal knowledge-work
+      tasks through a harness after task-level licence and quality checks.
+      The inventory contains task bundles, not Halo messages; keep it outside
+      train_sources until verified trajectories or a compatible training path
+      exist. Validate report evidence and spreadsheet outputs on held-out tasks.
