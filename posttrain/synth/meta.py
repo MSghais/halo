@@ -27,7 +27,14 @@ META_KEYS = (
 
 _DIFFICULTY_RANK = {"easy": 0, "medium": 1, "hard": 2}
 
+# Spoken name → taxonomy id. Spec lookup only; the CLI domain string is unchanged.
+_DOMAIN_ALIASES = {"cybersecurity": "cyber"}
+
 _TAXONOMY: dict[str, Any] | None = None
+
+
+def _canonical_domain(domain: str) -> str:
+    return _DOMAIN_ALIASES.get(domain, domain)
 
 
 def load_taxonomy(path: Path = TAXONOMY_PATH) -> dict[str, Any]:
@@ -43,7 +50,7 @@ def load_taxonomy(path: Path = TAXONOMY_PATH) -> dict[str, Any]:
 def domain_spec(domain: str, *, taxonomy: Mapping[str, Any] | None = None) -> dict[str, Any]:
     tax = taxonomy or load_taxonomy()
     domains = tax.get("domains") or {}
-    spec = domains.get(domain)
+    spec = domains.get(_canonical_domain(domain))
     if not isinstance(spec, dict):
         return {
             "language": "en",
@@ -60,7 +67,6 @@ _TEMPLATE_SOURCE_REQUIRED = (
     "dataset",
     "split",
     "question_field",
-    "answer_field",
     "source_license",
 )
 
@@ -81,6 +87,7 @@ def resolve_template_source(
     domain: str, *, taxonomy: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """Hub Q/A defaults for ``synth template --domain …`` when ``--dataset`` is omitted."""
+    domain = _canonical_domain(domain)
     tax = taxonomy or load_taxonomy()
     domains = tax.get("domains") or {}
     if domain not in domains:
@@ -102,6 +109,9 @@ def resolve_template_source(
             f"pass --dataset or pick one of: {', '.join(template_domains(taxonomy=tax)) or 'none'}"
         )
     missing = [k for k in _TEMPLATE_SOURCE_REQUIRED if not str(raw.get(k) or "").strip()]
+    answer_field = str(raw.get("answer_field") or "").strip()
+    if not answer_field and not raw.get("allow_empty_gold"):
+        missing.append("answer_field")
     if missing:
         raise ValueError(
             f"domain {domain!r} template_source missing required keys: {missing}"
@@ -118,16 +128,27 @@ def resolve_template_source(
         raise ValueError(
             f"domain {domain!r} template_source sets category without category_field"
         )
+    question_from = str(raw.get("question_from") or "").strip() or None
+    if question_from not in (None, "harbor_bundle"):
+        raise ValueError(
+            f"domain {domain!r} template_source question_from {question_from!r} "
+            "is not harbor_bundle"
+        )
     return {
         "dataset": str(raw["dataset"]),
         "config": raw.get("config"),
         "split": split,
         "revision": raw.get("revision"),
         "question_field": str(raw["question_field"]),
-        "answer_field": str(raw["answer_field"]),
+        "answer_field": answer_field or None,
         "category_field": str(category_field) if category_field else None,
         "category": str(category) if category is not None else None,
         "source_license": str(raw["source_license"]),
+        "row_license_field": (
+            str(raw["row_license_field"]) if raw.get("row_license_field") else None
+        ),
+        "train_rows_only": bool(raw.get("train_rows_only")),
+        "question_from": question_from,
     }
 
 

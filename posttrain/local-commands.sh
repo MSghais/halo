@@ -249,6 +249,8 @@ Examples:
   bash posttrain/local-commands.sh synth template --domain math --n 10 --no-publish
   bash posttrain/local-commands.sh synth template --domain physics --reasoning-model glm-5.4 --answer-model deepseek-v4-flash --n 50 --no-publish
   bash posttrain/local-commands.sh synth template --domain chemistry --n 20 --no-publish
+  bash posttrain/local-commands.sh synth template --domain code --n 2 --no-publish
+  # cyber defaults to harness-hub/UltraCyber train; the question is instruction.md in tasks_new/.
   # override Hub defaults: --dataset … --question-field … --answer-field … --source-license …
   bash posttrain/local-commands.sh synth grounded --domain insurance --doc conditions_generales --no-publish
   bash posttrain/local-commands.sh synth export --domain physics

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,11 +69,13 @@ from posttrain.synth.publish import (
     list_hub_configs,
     publish_domain,
     resolve_card_license,
+    resolve_license_name,
 )
 from posttrain.synth.teachers import RoleClients, open_roles
 from posttrain.synth.template import (
     generate_template,
     iter_hub_dataset,
+    read_harbor_instruction,
     seed_id_from_question,
     snapshot_known_paths,
 )
@@ -377,6 +381,24 @@ class MetaTests(unittest.TestCase):
         self.assertEqual(math["question_field"], "question")
         self.assertEqual(math["source_license"], "apache-2.0")
         self.assertIn("math", template_domains())
+        code = resolve_template_source("code")
+        self.assertEqual(code["dataset"], "harness-hub/UltraTerminal")
+        self.assertEqual(code["revision"], "bcf9795872190c41f407e20f54dbb053e0b2c298")
+        self.assertEqual(code["split"], "hard")
+        self.assertEqual(code["question_field"], "instruction")
+        self.assertIsNone(code["answer_field"])
+        self.assertTrue(code["train_rows_only"])
+        self.assertEqual(code["row_license_field"], "source_license")
+        cyber = resolve_template_source("cybersecurity")
+        self.assertEqual(cyber["dataset"], "harness-hub/UltraCyber")
+        self.assertEqual(cyber["split"], "train")
+        self.assertEqual(cyber["revision"], "8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336")
+        self.assertEqual(cyber["source_license"], "mit")
+        self.assertEqual(cyber["question_from"], "harbor_bundle")
+        self.assertIsNone(code["question_from"])
+        self.assertEqual(cyber, resolve_template_source("cyber"))
+        self.assertIn("code", template_domains())
+        self.assertIn("cyber", template_domains())
         with self.assertRaisesRegex(ValueError, "grounded-only"):
             resolve_template_source("insurance")
         with self.assertRaisesRegex(ValueError, "unknown synth domain"):
@@ -458,6 +480,145 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(rows[0]["gold"], "42")
         self.assertEqual(rows[0]["source"]["license"], "cc-by-4.0")
         self.assertEqual(rows[0]["source"]["category"], "math")
+
+    def test_hub_template_source_keeps_admissible_rows_without_gold(self):
+        class FakeStream:
+            def shuffle(self, **kwargs):
+                return self
+
+            def __iter__(self):
+                return iter(
+                    [
+                        {
+                            "instruction": "quarantine task",
+                            "usage": "quarantine_only",
+                            "source_license": "MIT",
+                        },
+                        {
+                            "instruction": "held out",
+                            "pool": "dev_panel_100",
+                            "source_license": "Apache-2.0",
+                        },
+                        {
+                            "instruction": "validation task",
+                            "source_license": "MIT",
+                            "source_record_json": '{"split": "validation"}',
+                        },
+                        {
+                            "instruction": "train task",
+                            "usage": None,
+                            "pool": "mimo_code",
+                            "training_admissible": None,
+                            "source_license": "Apache-2.0",
+                            "source_record_json": '{"split": "train", "training_admissible": null}',
+                        },
+                    ]
+                )
+
+        with patch("posttrain.synth.template.load_dataset", return_value=FakeStream()):
+            rows = list(
+                iter_hub_dataset(
+                    dataset="harness-hub/UltraTerminal",
+                    config="default",
+                    split="hard",
+                    revision="bcf9795872190c41f407e20f54dbb053e0b2c298",
+                    question_field="instruction",
+                    answer_field=None,
+                    category_field=None,
+                    category=None,
+                    source_license="other",
+                    row_license_field="source_license",
+                    train_rows_only=True,
+                    domain="code",
+                    n=2,
+                )
+            )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["question"], "train task")
+        self.assertEqual(rows[0]["gold"], "")
+        self.assertEqual(rows[0]["source"]["license"], "Apache-2.0")
+
+    def test_harbor_bundle_reads_instruction_and_skips_rows_without_one(self):
+        class FakeStream:
+            def shuffle(self, **kwargs):
+                return self
+
+            def __iter__(self):
+                return iter(
+                    [
+                        {"task_id": "no-archive", "training_admissible": True, "split": "train"},
+                        {
+                            "task_id": "crash-1",
+                            "pool": "vuln_reproduction_triage",
+                            "training_admissible": True,
+                            "split": "train",
+                        },
+                        {
+                            "task_id": "held",
+                            "training_admissible": False,
+                            "split": "train",
+                        },
+                        {
+                            "task_id": "patch-1",
+                            "pool": "defensive_repo_patch",
+                            "training_admissible": True,
+                            "split": "train",
+                        },
+                    ]
+                )
+
+        def reader(task_id: str) -> str | None:
+            if task_id == "patch-1":
+                return "Repair the check."
+            if task_id == "crash-1":
+                return "should not be seeded"
+            return None
+
+        with patch("posttrain.synth.template.load_dataset", return_value=FakeStream()):
+            rows = list(
+                iter_hub_dataset(
+                    dataset="harness-hub/UltraCyber",
+                    config="default",
+                    split="train",
+                    revision="pin",
+                    question_field="instruction",
+                    answer_field=None,
+                    category_field=None,
+                    category=None,
+                    source_license="mit",
+                    train_rows_only=True,
+                    question_from="harbor_bundle",
+                    bundle_reader=reader,
+                    domain="cyber",
+                    n=2,
+                )
+            )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["question"], "Repair the check.")
+        self.assertEqual(rows[0]["gold"], "")
+        self.assertEqual(rows[0]["source"]["license"], "mit")
+        self.assertEqual(rows[0]["source"]["task_id"], "patch-1")
+
+    def test_harbor_instruction_ignores_solution_and_symlinks(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as archive:
+            payload = b"Fix the bounds check.\n"
+            info = tarfile.TarInfo("task/instruction.md")
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+            secret = b"not the question"
+            hidden = tarfile.TarInfo("task/solution/fix.patch")
+            hidden.size = len(secret)
+            archive.addfile(hidden, io.BytesIO(secret))
+            link = tarfile.TarInfo("task/solution/instruction.md")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "task/solution/fix.patch"
+            archive.addfile(link)
+        buf.seek(0)
+        with tarfile.open(fileobj=buf) as archive:
+            self.assertEqual(read_harbor_instruction(archive), "Fix the bounds check.")
 
     def test_hub_template_source_rejects_missing_columns(self):
         class FakeStream:
@@ -1809,6 +1970,12 @@ class WebCoverageTests(unittest.TestCase):
             resolve_card_license(["etalab-open-licence-2.0", "Apache-2.0"]),
             "apache-2.0",
         )
+        self.assertEqual(resolve_card_license(["MIT"]), "mit")
+        self.assertEqual(resolve_card_license(["ODC-By-1.0"]), "odc-by")
+        self.assertEqual(resolve_card_license(["BSD"]), "bsd")
+        self.assertEqual(resolve_card_license(["MIT", "Apache-2.0"]), "other")
+        self.assertEqual(resolve_license_name(["MIT", "Apache-2.0"], "other"), "mixed")
+        self.assertIsNone(resolve_license_name(["MIT"], "mit"))
 
         class FakeHub:
             def whoami(self):
@@ -1856,6 +2023,82 @@ class WebCoverageTests(unittest.TestCase):
                     token="hf_test",
                     api=FakeHub(),
                 )
+
+    def test_card_uses_hub_licence_id_and_license_file_for_a_mix(self):
+        class FakeHub:
+            def __init__(self):
+                self.files: list[str] = []
+                self.bodies: dict[str, str] = {}
+
+            def whoami(self):
+                return {"name": "tester"}
+
+            def repo_exists(self, repo_id, repo_type="dataset"):
+                return False
+
+            def create_repo(self, *a, **k):
+                return None
+
+            def update_repo_settings(self, *a, **k):
+                return None
+
+            def upload_file(self, *, path_or_fileobj, path_in_repo, repo_id, repo_type, commit_message):
+                self.files.append(path_in_repo)
+                self.bodies[path_in_repo] = Path(path_or_fileobj).read_text(encoding="utf-8")
+
+        def push(labels: list[str]) -> FakeHub:
+            hub = FakeHub()
+            cfg = load_config()
+            with tempfile.TemporaryDirectory() as tmp:
+                train = Path(tmp) / "train.jsonl"
+                side = Path(tmp) / "sidecar.jsonl"
+                train.write_text(
+                    '{"id":"code-1","messages":[{"role":"user","content":"q"},'
+                    '{"role":"assistant","content":"Final: 1"}]}\n',
+                    encoding="utf-8",
+                )
+                rows = [
+                    json.dumps(
+                        {
+                            "id": "code-1",
+                            "kept": True,
+                            "sample": i,
+                            "question": "q",
+                            "gold": "",
+                            "assistant": "Final: 1",
+                            "domain": "code",
+                            "mode": "template",
+                            "source": {"license": label},
+                            "teachers": {"reasoning": {"name": "deepseek-v4-flash"}},
+                        }
+                    )
+                    for i, label in enumerate(labels)
+                ]
+                side.write_text("\n".join(rows) + "\n", encoding="utf-8")
+                publish_domain(
+                    domain="code",
+                    mode="template",
+                    train_path=train,
+                    sidecar_path=side,
+                    settings=cfg.publish,
+                    teachers=["deepseek-v4-flash"],
+                    source_note="harness-hub/UltraTerminal",
+                    n_kept=1,
+                    token="hf_test",
+                    api=hub,
+                )
+            return hub
+
+        mit = push(["MIT"])
+        self.assertIn("license: mit\n", mit.bodies["README.md"])
+        self.assertNotIn("LICENSE", mit.files)
+
+        mixed = push(["MIT", "Apache-2.0"])
+        self.assertLess(mixed.files.index("LICENSE"), mixed.files.index("README.md"))
+        self.assertIn("license: other\n", mixed.bodies["README.md"])
+        self.assertIn('license_name: "mixed"\n', mixed.bodies["README.md"])
+        self.assertIn("- MIT\n", mixed.bodies["LICENSE"])
+        self.assertIn("- Apache-2.0\n", mixed.bodies["LICENSE"])
 
 
 class FilterTests(unittest.TestCase):

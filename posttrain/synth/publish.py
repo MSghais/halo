@@ -25,6 +25,97 @@ _PERMISSIVE_LICENSES = frozenset(
 )
 _SHARE_ALIKE = frozenset({"cc-by-sa-4.0", "cc-by-nc-sa-4.0", "CC-BY-SA-4.0"})
 
+# Card ``license`` values the Hub accepts. Spellings that are only a change of case
+# resolve by casefold; anything else needs an alias.
+_HUB_LICENSE_IDS = frozenset(
+    {
+        "apache-2.0",
+        "mit",
+        "openrail",
+        "bigscience-openrail-m",
+        "creativeml-openrail-m",
+        "bigscience-bloom-rail-1.0",
+        "bigcode-openrail-m",
+        "afl-3.0",
+        "artistic-2.0",
+        "bsl-1.0",
+        "bsd",
+        "bsd-2-clause",
+        "bsd-3-clause",
+        "bsd-3-clause-clear",
+        "c-uda",
+        "cc",
+        "cc0-1.0",
+        "cc-by-2.0",
+        "cc-by-2.5",
+        "cc-by-3.0",
+        "cc-by-4.0",
+        "cc-by-sa-3.0",
+        "cc-by-sa-4.0",
+        "cc-by-nc-2.0",
+        "cc-by-nc-3.0",
+        "cc-by-nc-4.0",
+        "cc-by-nd-4.0",
+        "cc-by-nc-nd-3.0",
+        "cc-by-nc-nd-4.0",
+        "cc-by-nc-sa-2.0",
+        "cc-by-nc-sa-3.0",
+        "cc-by-nc-sa-4.0",
+        "cdla-sharing-1.0",
+        "cdla-permissive-1.0",
+        "cdla-permissive-2.0",
+        "wtfpl",
+        "ecl-2.0",
+        "epl-1.0",
+        "epl-2.0",
+        "etalab-2.0",
+        "eupl-1.1",
+        "eupl-1.2",
+        "agpl-3.0",
+        "gfdl",
+        "gpl",
+        "gpl-2.0",
+        "gpl-3.0",
+        "lgpl",
+        "lgpl-2.1",
+        "lgpl-3.0",
+        "isc",
+        "h-research",
+        "intel-research",
+        "lppl-1.3c",
+        "ms-pl",
+        "apple-ascl",
+        "apple-amlr",
+        "mpl-2.0",
+        "odc-by",
+        "odbl",
+        "openmdw-1.0",
+        "openmdw-1.1",
+        "openrail++",
+        "osl-3.0",
+        "postgresql",
+        "ofl-1.1",
+        "ncsa",
+        "unlicense",
+        "zlib",
+        "pddl",
+        "lgpl-lr",
+        "deepfloyd-if-license",
+        "fair-noncommercial-research-license",
+        "llama2",
+        "llama3",
+        "llama3.1",
+        "llama3.2",
+        "llama3.3",
+        "llama4",
+        "grok2-community",
+        "gemma",
+        "unknown",
+        "other",
+    }
+)
+_HUB_LICENSE_ALIASES = {"odc-by-1.0": "odc-by"}
+
 # Hub config_name → local filename under the domain out dir (train is special-cased).
 EXPORT_HUB_FILES: tuple[tuple[str, str], ...] = tuple(
     (name, f"{name}.jsonl") for name in EXPORT_NAMES
@@ -280,12 +371,25 @@ def collect_source_licenses(sidecar_path: Path) -> list[str]:
     return sorted(found)
 
 
+def _hub_license_id(label: str) -> str | None:
+    """Hub card id for one source label, or None when the Hub has no such id."""
+    key = label.strip().casefold()
+    aliased = _HUB_LICENSE_ALIASES.get(key, key)
+    if aliased in _HUB_LICENSE_IDS:
+        return aliased
+    return None
+
+
 def resolve_card_license(
     licenses: Sequence[str],
     *,
     allow_share_alike: bool = False,
 ) -> str:
-    """Hub card licence string; raises when share-alike appears without permission."""
+    """Hub card licence id. Raises when share-alike appears without permission.
+
+    A recognised label is returned as its Hub id (``MIT`` → ``mit``). Mixed or
+    unrecognised labels return ``other``, which the publisher pairs with a LICENSE file.
+    """
     labels = [str(x) for x in licenses if x]
     share = [x for x in labels if x in _SHARE_ALIKE or "by-sa" in x.casefold() or "by-nc-sa" in x.casefold()]
     if share and not allow_share_alike:
@@ -298,10 +402,37 @@ def resolve_card_license(
         return "apache-2.0"
     if all(x in _PERMISSIVE_LICENSES for x in labels) and not share:
         return "apache-2.0"
-    if len(set(labels)) == 1:
-        return labels[0]
-    # Multiple licences including share-alike (explicitly allowed): list them.
-    return ", ".join(sorted(set(labels)))
+    hub_ids = {_hub_license_id(label) for label in labels}
+    if None not in hub_ids and len(hub_ids) == 1:
+        return next(iter(hub_ids))
+    return "other"
+
+
+def resolve_license_name(licenses: Sequence[str], card_license: str) -> str | None:
+    """``license_name`` for a card whose licence is ``other``; None otherwise."""
+    if card_license != "other":
+        return None
+    labels = sorted({str(x).strip() for x in licenses if str(x).strip()})
+    if len(labels) == 1:
+        return " ".join(labels[0].split())[:120]
+    return "mixed"
+
+
+def build_license_notice(licenses: Sequence[str]) -> str:
+    """LICENSE body for a card that uses ``license: other``."""
+    labels = sorted({str(x).strip() for x in licenses if str(x).strip()})
+    lines = [
+        "The rows in this dataset do not share one Hugging Face licence identifier.",
+        "Each kept row records its source licence at source.license in sidecar.jsonl.",
+        "",
+    ]
+    if labels:
+        lines.append("Source licences:")
+        lines.extend(f"- {label}" for label in labels)
+    else:
+        lines.append("No source licence was recorded.")
+    lines.append("")
+    return "\n".join(lines)
 
 
 def dataset_card(
@@ -315,6 +446,7 @@ def dataset_card(
     export_configs: Sequence[Mapping[str, Any]] | None = None,
     licenses: Sequence[str] | None = None,
     card_license: str | None = None,
+    license_name: str | None = None,
 ) -> str:
     teacher_list = ", ".join(f"`{t}`" for t in teachers) if teachers else "(none)"
     lang_block = "- en\n- fr\n" if domain in {"insurance", "banking", "health_docs", "admin", "utilities", "fr_regulated"} else "- en\n"
@@ -322,6 +454,10 @@ def dataset_card(
     exports = list(export_configs or ())
     configs_yaml = _yaml_configs_block(exports)
     license_line = card_license or "apache-2.0"
+    license_name_line = ""
+    if license_name:
+        escaped = " ".join(license_name.split()).replace("\\", "\\\\").replace('"', '\\"')
+        license_name_line = f'license_name: "{escaped}"\n'
     present = list(licenses or [])
     license_note = (
         f"| Source licences | {', '.join(f'`{x}`' for x in present)} |\n"
@@ -332,6 +468,7 @@ def dataset_card(
         "---\n"
         f"pretty_name: {pretty}\n"
         f"license: {license_line}\n"
+        f"{license_name_line}"
         "task_categories:\n"
         "- text-generation\n"
         "language:\n"
@@ -476,6 +613,7 @@ def publish_domain(
     card_license = resolve_card_license(
         source_licenses, allow_share_alike=settings.allow_share_alike
     )
+    license_name = resolve_license_name(source_licenses, card_license)
     api.create_repo(repo_id, repo_type="dataset", private=settings.private, exist_ok=True)
     _ensure_visibility(api, repo_id, private=settings.private)
     # Rebuild enriched (+ other exports) so Hub always sees join of current train/sidecar.
@@ -492,9 +630,21 @@ def publish_domain(
         export_configs=hub_configs,
         licenses=source_licenses,
         card_license=card_license,
+        license_name=license_name,
     )
     readme = out_dir / "README.md"
     readme.write_text(card, encoding="utf-8")
+    if card_license == "other":
+        # The Hub accepts license: other only when LICENSE is already in the repo.
+        notice = out_dir / "LICENSE"
+        notice.write_text(build_license_notice(source_licenses), encoding="utf-8")
+        api.upload_file(
+            path_or_fileobj=str(notice),
+            path_in_repo="LICENSE",
+            repo_id=repo_id,
+            repo_type="dataset",
+            commit_message=f"halo-synth {domain} license",
+        )
     api.upload_file(
         path_or_fileobj=str(readme),
         path_in_repo="README.md",

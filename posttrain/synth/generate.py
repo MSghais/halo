@@ -100,7 +100,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_shared_flags(tp)
     tp.add_argument("--domain", default="physics")
     tp.add_argument(
-        "--dataset", default=None, help="Hugging Face dataset id; defaults to the physics source"
+        "--dataset",
+        default=None,
+        help="Hugging Face dataset id; defaults to the domain's taxonomy template_source",
     )
     tp.add_argument("--dataset-config", default=None, help="dataset configuration name")
     tp.add_argument(
