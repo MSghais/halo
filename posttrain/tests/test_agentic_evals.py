@@ -36,9 +36,24 @@ class TerminalBenchTests(unittest.TestCase):
         )
         self.assertEqual(smoke[smoke.index("-l") + 1], "2")
 
+    def test_coworker_bench_points_at_mercor_registry(self):
+        argv = terminal_bench.build_harbor_argv(
+            "coworker_bench", served_model="student", base_url="https://x/v1",
+            config_file=Path("/c.yaml"), jobs_dir=Path("/jobs"), job_name="cb", n_concurrent=4,
+            n_tasks=1,
+        )
+        self.assertEqual(argv[argv.index("-d") + 1], "mercor/coworker-bench@1")
+        self.assertEqual(argv[argv.index("-a") + 1], "mini-swe-agent")
+        self.assertEqual(argv[argv.index("-l") + 1], "1")
+        self.assertEqual(argv[argv.index("-k") + 1], "3")
+
     def test_agent_config_sets_step_cap_and_command_timeout(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for bench, steps in (("terminal_bench", 500), ("terminal_bench_science", 1000)):
+            for bench, steps in (
+                ("terminal_bench", 500),
+                ("terminal_bench_science", 1000),
+                ("coworker_bench", 500),
+            ):
                 config = yaml.safe_load(terminal_bench.write_agent_config(bench, Path(tmp) / "c.yaml").read_text())
                 self.assertEqual(config["agent"]["step_limit"], steps)
                 self.assertEqual(config["environment"]["timeout"], 30)
@@ -55,6 +70,16 @@ class TerminalBenchTests(unittest.TestCase):
             got = terminal_bench.score_job(job)
         self.assertEqual(got["metrics"]["pass_at_1,harbor"], 0.25)
         self.assertEqual((got["n"], got["n_errored"]), (4, 2))
+
+    def test_missing_reward_counts_as_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            write_json(job / "result.json", {"n_total_trials": 2})
+            write_json(job / "t1" / "result.json", {"verifier_result": {"rewards": {"reward": 1}}})
+            write_json(job / "t2" / "result.json", {"verifier_result": None})
+            got = terminal_bench.score_job(job)
+        self.assertEqual(got["metrics"]["pass_at_1,harbor"], 0.5)
+        self.assertEqual(got["n"], 2)
 
     def test_unexpected_reward_keys_fail_loud(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -179,14 +204,20 @@ class BenchmarkRowTests(unittest.TestCase):
         rows = {k: v for k, v in load_benchmarks().items() if v.get("harness")}
         self.assertEqual(
             {k: v["harness"] for k, v in rows.items()},
-            {"terminal_bench": "harbor", "terminal_bench_science": "harbor",
-             "automationbench": "automationbench", "aa_briefcase_lite": "stirrup"},
+            {
+                "terminal_bench": "harbor",
+                "terminal_bench_science": "harbor",
+                "coworker_bench": "harbor",
+                "automationbench": "automationbench",
+                "aa_briefcase_lite": "stirrup",
+            },
         )
         for key, spec in rows.items():
             with self.subTest(key=key):
                 self.assertIsNone(spec["task"])
                 self.assertTrue(spec["metric"])
         self.assertEqual(set(terminal_bench.DATASETS), {k for k, v in rows.items() if v["harness"] == "harbor"})
+        self.assertTrue(rows["coworker_bench"].get("judge"))
 
 
 if __name__ == "__main__":

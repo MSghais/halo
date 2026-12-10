@@ -1,8 +1,14 @@
-"""Terminal-Bench 4.1 and Terminal-Bench-Science 0.1 through harbor's mini-swe-agent.
+"""Harbor agentic evals: Terminal-Bench, Terminal-Bench-Science, and CoworkerBench.
 
-Builds the `harbor run` command with Artificial Analysis's settings (3 repeats, step caps,
+Builds the `harbor run` command (AA settings for Terminal-Bench: 3 repeats, step caps,
 30 s commands, temperature 0) and scores a finished harbor job as AA's pass@1: the mean
 reward over every trial, an errored or unverified trial counting as a failure.
+
+CoworkerBench (`mercor/coworker-bench@1`) is a living-world MCP task set. Its judge and
+coworkers default to Fireworks ``deepseek-v4p1-flash`` (``FIREWORKS_API_KEY`` in the
+environment). Report scores as CoworkerBench v1.0.0 only with that route. The agent stays
+``mini-swe-agent`` until a Harbor agent that speaks MCP against the served OpenAI endpoint
+is pinned; smoke one task before a full pass.
 """
 
 from __future__ import annotations
@@ -26,11 +32,14 @@ MAX_OUTPUT_TOKENS = 16384
 class HarborDataset:
     ref: str  # harbor registry name@version
     step_limit: int
+    agent: str = "mini-swe-agent"
+    repeats: int = REPEATS
 
 
 DATASETS = {
     "terminal_bench": HarborDataset("terminal-bench/terminal-bench@v4.1.0", 500),
     "terminal_bench_science": HarborDataset("terminal-bench-science/terminal-bench-science@0.1.0", 1000),
+    "coworker_bench": HarborDataset("mercor/coworker-bench@1", 500),
 }
 
 
@@ -57,10 +66,11 @@ def build_harbor_argv(
     n_tasks: int = 0,
 ) -> list[str]:
     """`harbor run` for one dataset on Modal sandboxes; ``n_tasks`` > 0 is a smoke subset."""
+    dataset = DATASETS[benchmark]
     argv = [
         "harbor", "run",
-        "-d", DATASETS[benchmark].ref,
-        "-a", "mini-swe-agent",
+        "-d", dataset.ref,
+        "-a", dataset.agent,
         "-m", f"openai/{served_model}",
         "--base-url", base_url,
         "--ak", f"version={MINI_SWE_AGENT_VERSION}",
@@ -68,7 +78,7 @@ def build_harbor_argv(
         "--ak", f"config_file={config_file}",
         "-e", "modal",
         "-n", str(n_concurrent),
-        "-k", str(REPEATS),
+        "-k", str(dataset.repeats),
         "-o", str(jobs_dir),
         "--job-name", job_name,
         "-r", str(INFRA_RETRIES),

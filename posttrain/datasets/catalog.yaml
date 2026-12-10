@@ -2141,6 +2141,31 @@ entries:
       Public 600 tasks (sales, marketing, operations, support, finance, hr) on simulated
       SaaS apps; AA scores a harder private 657-task split, so expect only directional agreement.
 
+  - id: eval_coworker_bench
+    domain: general_worker
+    sector: general_worker
+    task: coworker_living_world_eval
+    knowledge: agentic_workplace
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: unknown
+    source: https://huggingface.co/datasets/mercor/coworker-bench
+    train: null
+    eval:
+      - benchmark: coworker_bench
+        tool: harbor   # modal/agent_eval_app.py; Harbor packages @1
+        hf_path: mercor/coworker-bench
+        split: test
+        train_policy: never
+        role: primary
+        n_nominal: 100
+    notes: >
+      100 Harbor living-world tasks (60 occupations). Mail, chat and calendar over MCP;
+      coworkers and the judge default to Fireworks deepseek-v4p1-flash. Never train on
+      task names, scenario text or seed worlds. Score as CoworkerBench v1.0.0 only with
+      that judge route. Writeup result: the judges' submitted command stays lm-eval.
+
   - id: eval_gdp_pdf
     domain: finance
     sector: finance
@@ -3477,3 +3502,22 @@ domains:
       The inventory contains task bundles, not Halo messages; keep it outside
       train_sources until verified trajectories or a compatible training path
       exist. Validate report evidence and spreadsheet outputs on held-out tasks.
+
+  general_worker:
+    sector: general_worker
+    description: >
+      Workplace agent tasks: mail, chat, calendar, wait for approval, refuse disclosure.
+      Occupation families are synth topics; CoworkerBench is the held-out Harbor eval.
+    source: posttrain/synth workplace tool_trace rows; eval mercor/coworker-bench
+    train_sources: []
+    eval_benchmarks:
+      - ref: eval_coworker_bench
+        role: primary
+    halo_ready: false
+    halo_dataset: null
+    notes: >
+      Train only on synthetic workplace tool traces (``--data synth`` or grpo/offline
+      exports). Never paste CoworkerBench packages into dataset:. Compose SFT with
+      ``--data synth`` after ``python -m posttrain.synth.generate tool_trace --domain
+      general_worker``. Offline GRPO uses program rewards (recipient, approval wait,
+      refuse disclosure), not the Harbor judge.

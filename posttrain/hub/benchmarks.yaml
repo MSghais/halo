@@ -400,6 +400,16 @@ benchmarks:
     harness: harbor
     metric: pass_at_1,harbor
     task_type: agent
+  coworker_bench:
+    display: CoworkerBench
+    hf_dataset: mercor/coworker-bench   # harbor registry mercor/coworker-bench@1 (100 living-world tasks)
+    split: test
+    task: null
+    reason: "harbor living-world (mail/chat/calendar MCP) + Fireworks judge/coworkers: modal/agent_eval_app.py"
+    harness: harbor
+    judge: true
+    metric: pass_at_1,harbor
+    task_type: agent
   critpt:
     display: CritPt
     aa_index: [v5]

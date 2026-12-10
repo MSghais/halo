@@ -8,10 +8,13 @@ From the repo root:
 
   modal run posttrain/modal/agent_eval_app.py::evaluate --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
       --benchmarks terminal_bench --n-tasks 2 --label smoke      # smoke: 2 tasks each
+  modal run posttrain/modal/agent_eval_app.py::evaluate --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+      --benchmarks coworker_bench --n-tasks 1 --label smoke   # CoworkerBench; needs FIREWORKS_API_KEY
   modal run posttrain/modal/agent_eval_app.py::evaluate --run-id <run_id>   # every harness benchmark
 
 Briefcase grading needs the `llm-judge` secret (as release_app.py); harbor creates Modal
-Sandboxes from inside its container.
+Sandboxes from inside its container. CoworkerBench also needs ``FIREWORKS_API_KEY`` for the
+default judge and coworker models.
 """
 
 from __future__ import annotations
