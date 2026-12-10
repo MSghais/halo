@@ -173,6 +173,23 @@ benchmarks:
     metric: acc,none
     monitor: true
     task_type: multiple-choice
+  # Harbor holdouts on harness-hub/UltraCyber. No split is named test.
+  ultracyber_dev_100:
+    display: UltraCyber dev_100
+    hf_dataset: harness-hub/UltraCyber
+    split: dev_100
+    task: null
+    reason: "Harbor held-out panel; no harness in agent_eval_app.py; ::evaluate skips"
+    metric: null
+    task_type: agent
+  ultracyber_validation:
+    display: UltraCyber validation
+    hf_dataset: harness-hub/UltraCyber
+    split: validation
+    task: null
+    reason: "Harbor group-isolated holdout; no harness in agent_eval_app.py; ::evaluate skips"
+    metric: null
+    task_type: agent
 
   # ---------------- reasoning
   bbh_cot_fewshot:

@@ -2259,6 +2259,188 @@ entries:
     notes: >
       Built-in lm-eval multiple-choice guards. Published MMLU test sizes. Never train.
 
+  # --- UltraTerminal: Harbor RL inventories (harness-hub/UltraTerminal). ---
+  # Four splits, one 17-column schema. Rows describe tasks; the files are Harbor
+  # bundles under tasks/<task_id>/. Not Halo messages, so halo_dataset stays null
+  # and the rows are not in any domain train_sources (prepare cannot convert them).
+  # Licence is per task. Pin bcf9795872190c41f407e20f54dbb053e0b2c298 (4,923 tasks).
+
+  - id: ultraterminal_coding
+    domain: code
+    sector: software
+    task: harbor_rl
+    knowledge: agentic_coding
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: other
+    source: https://huggingface.co/datasets/harness-hub/UltraTerminal
+    train:
+      hf_path: harness-hub/UltraTerminal
+      revision: bcf9795872190c41f407e20f54dbb053e0b2c298
+      split: coding
+      format: harbor
+      train_policy: ok
+      halo_dataset: null
+    eval: null
+    notes: >
+      885 tasks: 871 coding_baseline (usage=quarantine_only, training_admissible=false,
+      quality_bar historical-coding-validation) and 14 coding_additions. Do not train
+      the quarantine rows. Source licences: MIT, BSD-3-Clause, Apache-2.0, BSD-2-Clause.
+
+  - id: ultraterminal_cyber
+    domain: cyber
+    sector: cyber
+    task: harbor_rl
+    knowledge: defensive_security
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: other
+    source: https://huggingface.co/datasets/harness-hub/UltraTerminal
+    train:
+      hf_path: harness-hub/UltraTerminal
+      revision: bcf9795872190c41f407e20f54dbb053e0b2c298
+      split: cyber
+      format: harbor
+      train_policy: ok
+      halo_dataset: null
+    eval: null
+    notes: >
+      1,000 authorization tasks (610 Cedar, 390 OpenFGA) on Apache-2.0 fixtures.
+      quality_bar historical-openenv-authorization-controls; training_admissible is
+      unset. Defensive policy review only (TERMS §5).
+
+  - id: ultraterminal_knowledge_work
+    domain: knowledge_work
+    sector: knowledge_work
+    task: harbor_rl
+    knowledge: agentic_knowledge_work
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: other
+    source: https://huggingface.co/datasets/harness-hub/UltraTerminal
+    train:
+      hf_path: harness-hub/UltraTerminal
+      revision: bcf9795872190c41f407e20f54dbb053e0b2c298
+      split: knowledge_work
+      format: harbor
+      train_policy: ok
+      halo_dataset: null
+    eval: null
+    notes: >
+      712 tasks: 502 knowledge_work with nine_point_qualified=true, and 210
+      business_automation at the three-test bar (nine-point review still open).
+      Licences are mostly CC-BY-4.0, MIT, and CC-BY-SA-4.0, plus public-domain filings.
+      No domains.knowledge_work mix yet.
+
+  - id: ultraterminal_hard
+    domain: code
+    sector: software
+    task: harbor_rl
+    knowledge: agentic_terminal
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: other
+    source: https://huggingface.co/datasets/harness-hub/UltraTerminal
+    train:
+      hf_path: harness-hub/UltraTerminal
+      revision: bcf9795872190c41f407e20f54dbb053e0b2c298
+      split: hard
+      format: harbor
+      train_policy: ok
+      halo_dataset: null
+    eval: null
+    notes: >
+      2,326 terminal tasks across the seven Terminal-Bench 4.1 domains. 2,226
+      train and validation rows passed the six-control Gate-2 bar. 100
+      dev_panel_100 rows are usage=held_out_eval and training_admissible=false,
+      with solution/ omitted: filter pool != dev_panel_100 before any training,
+      and drop usage=quarantine_only. Licences: Apache-2.0, ODC-By-1.0, MIT.
+
+  # --- UltraCyber: defensive Harbor RL inventory (harness-hub/UltraCyber). ---
+  # MIT. Pin 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336 (v1.2-multifile-clean + weekend_v5).
+  # Not Halo messages. validation (492) and dev_100 (100) stay out of training.
+
+  - id: ultracyber
+    domain: cyber
+    sector: cyber
+    task: harbor_rl
+    knowledge: defensive_security
+    status: repo_known
+    halo_ready: false
+    export: true
+    license: mit
+    source: https://huggingface.co/datasets/harness-hub/UltraCyber
+    train:
+      hf_path: harness-hub/UltraCyber
+      revision: 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336
+      split: train
+      format: harbor
+      train_policy: train_split_only
+      halo_dataset: null
+    eval: null
+    notes: >
+      5,878 train tasks (1,718 split groups) for defensive repair, vulnerability
+      triage, and authorization policy: defensive_repo_patch 411,
+      defensive_package_repair 887, vuln_reproduction_triage 356,
+      authorization_policy 4,816 across the whole release. Train this split only.
+      Never train validation or dev_100 (eval_ultracyber_validation,
+      eval_ultracyber_dev_100). weekend_v5 (1,591, config default) is a later
+      train cohort with no overlap on those holdouts; it is not this entry.
+      Defensive content only (TERMS §5).
+
+  - id: eval_ultracyber_dev_100
+    domain: cyber
+    sector: cyber
+    task: harbor_eval
+    knowledge: defensive_security
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: mit
+    source: https://huggingface.co/datasets/harness-hub/UltraCyber
+    train: null
+    eval:
+      - benchmark: ultracyber_dev_100
+        tool: harbor
+        hf_path: harness-hub/UltraCyber
+        revision: 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336
+        split: dev_100
+        train_policy: never
+        role: primary
+        n_nominal: 100
+    notes: >
+      Frozen 100-task development panel (78 split groups), identical in v1.0 and
+      v1.1. No split is named test. Never train or distill on it. No Harbor
+      harness is wired, so the default cyber eval does not score it.
+
+  - id: eval_ultracyber_validation
+    domain: cyber
+    sector: cyber
+    task: harbor_eval
+    knowledge: defensive_security
+    status: eval_only
+    halo_ready: false
+    export: true
+    license: mit
+    source: https://huggingface.co/datasets/harness-hub/UltraCyber
+    train: null
+    eval:
+      - benchmark: ultracyber_validation
+        tool: harbor
+        hf_path: harness-hub/UltraCyber
+        revision: 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336
+        split: validation
+        train_policy: never
+        role: secondary
+        n_nominal: 492
+    notes: >
+      492 tasks, 412 split groups, the 20% group-isolated holdout beside train.
+      Zero split_group_id overlap with train and dev_100. Never train on it.
+
 domains:
   general:
     sector: general
@@ -2372,6 +2554,8 @@ domains:
       Convert alpaca → messages. Code evals execute model code inside the Modal eval
       container. HumanEval (n=164) is small for a primary; CRUXEval (n=800) is the
       candidate replacement once the owner freezes the task.
+      ultraterminal_coding and ultraterminal_hard are Harbor RL inventories, not
+      in train_sources.
 
   cyber:
     sector: cyber
@@ -2386,10 +2570,16 @@ domains:
         role: primary
       - ref: eval_wmdp_cyber
         role: monitor
+      - ref: eval_ultracyber_dev_100
+        role: stretch
+      - ref: eval_ultracyber_validation
+        role: stretch
     halo_ready: true
     halo_dataset:
       - posttrain/datasets/out/cyber_heimdall.messages.jsonl
-    notes: Heimdall train. Defensive content only (TERMS §5).
+    notes: >
+      Heimdall train. Defensive content only (TERMS §5).
+      ultraterminal_cyber and ultracyber are Harbor RL inventories, not in train_sources.
 
   reasoning:
     sector: reasoning
