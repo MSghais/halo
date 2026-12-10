@@ -63,6 +63,9 @@ DOMAIN_BENCHMARKS: dict[str, tuple[str, ...]] = {
     "biology": BIOLOGY_BENCHMARK_IDS,
     "engineering": ENGINEERING_BENCHMARK_IDS,
     "chemistry": CHEMISTRY_BENCHMARK_IDS,
+    # CoworkerBench has no Hub question column for n-gram indexing; workplace.py
+    # rejects held-out task-name markers instead. Keep the key for filter_domain.
+    "general_worker": (),
 }
 
 

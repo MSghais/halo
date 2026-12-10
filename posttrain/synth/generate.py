@@ -1,4 +1,4 @@
-"""CLI: ``python -m posttrain.synth.generate template|grounded|code ...``."""
+"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace ...``."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from posttrain.synth.sandbox import verify_sandbox
 from posttrain.synth.teachers import open_roles
 from posttrain.synth.template import generate_template, snapshot_known_paths
 from posttrain.synth.webseeds import coverage_counts, require_grounded_web
+from posttrain.synth.workplace import generate_workplace
 from posttrain.synth.writer import OUT_ROOT, RunWriter
 
 
@@ -133,6 +134,13 @@ def build_parser() -> argparse.ArgumentParser:
     cp = sub.add_parser("code", help="output prediction: sandbox-executed gold, blind solver")
     _add_shared_flags(cp)
     cp.add_argument("--domain", default="code")
+
+    wp = sub.add_parser(
+        "tool_trace",
+        help="workplace tool traces: program-checked mail/chat/calendar/wait/refuse",
+    )
+    _add_shared_flags(wp)
+    wp.add_argument("--domain", default="general_worker")
     return p
 
 
@@ -194,7 +202,8 @@ def main(argv: list[str] | None = None) -> int:
             }
     if args.mode == "code":
         verify_sandbox(cfg.sandbox)
-    roles = open_roles(cfg)
+    # Workplace bank needs no teacher API; skip role clients.
+    roles = None if args.mode == "tool_trace" else open_roles(cfg)
     domain = args.domain
     out_dir = Path(args.out_root) / domain
     known_paths = snapshot_known_paths(out_dir)
@@ -271,6 +280,15 @@ def main(argv: list[str] | None = None) -> int:
         elif args.mode == "code":
             summary = generate_code(
                 domain=domain, cfg=cfg, roles=roles, writer=writer, known_paths=known_paths
+            )
+        elif args.mode == "tool_trace":
+            # At least two completions so export can build offline GRPO groups.
+            samples = max(2, int(cfg.limits.samples or 2))
+            summary = generate_workplace(
+                domain=domain,
+                writer=writer,
+                n=cfg.limits.n,
+                samples=samples,
             )
         else:
             summary = generate_grounded(

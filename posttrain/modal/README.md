@@ -429,18 +429,22 @@ Scores use our harness and judge model: never cite them as an AA Index score.
 | --- | --- | --- | --- |
 | lm-eval | MMLU-Pro, GPQA Diamond, AIME 2025 | `release_app.py::evaluate` | — |
 | LLM-judged lm-eval | HLE, HLE-Diamond, AA-Omniscience (+ topic slices) | `release_app.py::evaluate` | secret `llm-judge` |
-| Agentic | Terminal-Bench 4.1, Terminal-Bench-Science 0.1, AutomationBench, AA-Briefcase-Lite | `agent_eval_app.py::evaluate` | secret `llm-judge` (Briefcase) |
+| Agentic | Terminal-Bench 4.1, Terminal-Bench-Science 0.1, AutomationBench, AA-Briefcase-Lite, CoworkerBench | `agent_eval_app.py::evaluate` | secret `llm-judge` (Briefcase); `FIREWORKS_API_KEY` (CoworkerBench) |
 
 The `llm-judge` secret holds `JUDGE_API_KEY` and either `JUDGE_MODEL` or a
 `JUDGE_PROVIDER` with a default model (`providers/providers.yaml`). HLE and HLE-Diamond are
-gated: the `huggingface` secret's account must accept their terms.
+gated: the `huggingface` secret's account must accept their terms. Run these from
+`posttrain/` through `uv run` so the host has `ruamel.yaml` (a bare `modal` on the
+system Python raises `ModuleNotFoundError: No module named 'ruamel'`).
 
 ```bash
 modal secret create llm-judge JUDGE_PROVIDER=openai JUDGE_MODEL=<model> JUDGE_API_KEY=<key>
-POSTTRAIN_TRACK=mistral modal run modal/release_app.py::evaluate \
+POSTTRAIN_TRACK=mistral uv run modal run modal/release_app.py::evaluate \
     --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --tasks hle_diamond,aa_omniscience --limit 5
-POSTTRAIN_TRACK=mistral modal run modal/agent_eval_app.py::evaluate \
+POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate \
     --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --benchmarks terminal_bench --n-tasks 2 --label smoke
+POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate \
+    --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --benchmarks coworker_bench --n-tasks 1 --label smoke
 ```
 
 `agent_eval_app.py` serves the model with Halo's `vllm-0.32.0` image (a run's adapter is

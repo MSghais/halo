@@ -4,13 +4,15 @@ One GPU function serves the model (a run's checkpoint, merged when it is an adap
 model) with Halo's vLLM image behind an API-keyed tunnel; CPU functions drive the harnesses
 hub/benchmarks.yaml names under `harness:` and write halo-eval/v1 results beside lm-eval's.
 
-From the repo root:
+From ``posttrain/`` (``uv run`` so host imports get ``ruamel.yaml`` / ``modal``):
 
-  modal run posttrain/modal/agent_eval_app.py::evaluate --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
-      --benchmarks terminal_bench --n-tasks 2 --label smoke      # smoke: 2 tasks each
-  modal run posttrain/modal/agent_eval_app.py::evaluate --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
-      --benchmarks coworker_bench --n-tasks 1 --label smoke   # CoworkerBench; needs FIREWORKS_API_KEY
-  modal run posttrain/modal/agent_eval_app.py::evaluate --run-id <run_id>   # every harness benchmark
+  POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate \
+      --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+      --benchmarks terminal_bench --n-tasks 2 --label smoke
+  POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate \
+      --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+      --benchmarks coworker_bench --n-tasks 1 --label smoke   # needs FIREWORKS_API_KEY
+  POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate --run-id <run_id>
 
 Briefcase grading needs the `llm-judge` secret (as release_app.py); harbor creates Modal
 Sandboxes from inside its container. CoworkerBench also needs ``FIREWORKS_API_KEY`` for the

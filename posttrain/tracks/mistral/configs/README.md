@@ -41,9 +41,19 @@ python scripts/compose_config.py compose \
 python scripts/compose_config.py compose \
   --method teacher-distill --domain math --student ministral3-3b-base \
   --teacher ministral3-8b-base --data synth
+# Workplace / CoworkerBench (held-out Harbor eval; train on synth only):
+python -m posttrain.synth.generate tool_trace --domain general_worker --no-publish
+python scripts/compose_config.py compose \
+  --method sft --domain general_worker --student ministral3-8b-instruct --data synth
+python scripts/compose_config.py compose \
+  --method grpo/offline --domain general_worker --student ministral3-8b-instruct
 # then --config generated/<stem>.yaml with launch_halo.py or Modal
 # Modal helper: bash modal-commands.sh train --method teacher-distill \
 #   --student ministral3-3b-base --teacher ministral3-8b-base --data synth
+# CoworkerBench smoke (from posttrain/; needs FIREWORKS_API_KEY):
+# POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate \
+#   --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+#   --benchmarks coworker_bench --n-tasks 1 --label smoke
 ```
 
 ```bash
