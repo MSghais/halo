@@ -255,6 +255,8 @@ case "$command" in
   experiment|baseline)
     stage=all
     [[ "$command" != baseline ]] || stage=baseline
+    # The card builder needs jinja2 and huggingface_hub, which live in the hub group.
+    modal=(uv run --group hub "${modal[@]:2}")
     run "${modal[@]}" modal/experiment_app.py::run --config "$config" --eval-spec "$eval_spec" \
       --method "$method" --max-steps "$steps" --stage "$stage" "${extra[@]}" ;;
 esac

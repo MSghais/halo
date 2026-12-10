@@ -136,6 +136,7 @@ fi
 : > "$MODAL_COMMAND_TEST_LOG"
 bash "$HELPER" baseline --domain math --foreground
 grep -q '<modal/experiment_app.py::run>.*<--stage> <baseline>' "$MODAL_COMMAND_TEST_LOG"
+grep -q '<--group> <hub> <modal> <run>' "$MODAL_COMMAND_TEST_LOG"
 if grep -q '<--detach>' "$MODAL_COMMAND_TEST_LOG"; then
   echo 'foreground baseline unexpectedly detached' >&2
   exit 1
@@ -145,6 +146,7 @@ cp "$ROOT/posttrain/tracks/mistral/evals/math-smoke.yaml" "$TEST_DIR/eval spec.y
 : > "$MODAL_COMMAND_TEST_LOG"
 bash "$HELPER" experiment --domain math --eval-spec 'eval spec.yaml'
 grep -Fq "<--eval-spec> <$TEST_DIR/eval spec.yaml>" "$MODAL_COMMAND_TEST_LOG"
+grep -q '<--group> <hub> <modal> <run>' "$MODAL_COMMAND_TEST_LOG"
 
 for scenario in missing-domain missing-student missing-eval bad-steps conflicting-config; do
   : > "$MODAL_COMMAND_TEST_LOG"

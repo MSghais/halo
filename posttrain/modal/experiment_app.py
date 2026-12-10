@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import io
 import json
@@ -136,6 +137,58 @@ def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -
     return results
 
 
+_FRENCH_DOMAINS = {
+    "insurance", "banking", "health_docs", "admin", "utilities", "fr_regulated", "language",
+}
+
+
+def _publish_experiment_card(root: Path, state: dict) -> None:
+    """Write the matched base/tuned card and upload it with the checkpoint when Hub push is on."""
+    from posttrain.scripts.build_model_card import build  # noqa: PLC0415 — jinja2 and huggingface_hub are the hub group
+
+    train = state["results"]["train"]
+    (root / "meta.json").write_text(json.dumps(train, indent=2) + "\n")
+    settings = halo_app._push_settings()
+    repo_name = settings["repo"] or halo_app._repo_name(train["run_id"])
+    context = release_app.remote_card_context.remote(train["run_id"], repo_name)
+    domain = train.get("domain") or ""
+    card = build(argparse.Namespace(
+        run_dir=str(root),
+        repo_id=context["repo_id"],
+        status="experiment",
+        baseline=[],
+        comparison=str(root / "comparison.json"),
+        baseline_name="Base model",
+        license="",
+        language=["fr"] if domain in _FRENCH_DOMAINS else ["en"],
+        tag=[],
+        limitation=[],
+        title="",
+        summary="",
+        weights_bytes=context["weights_bytes"],
+        offline=False,
+        out="",
+    ))
+    card_path = root / "README.md"
+    card_path.write_text(card, encoding="utf-8")
+    if not settings["push"]:
+        state["hf_publish"] = {"status": "disabled", "card": str(card_path)}
+        _save(root, state)
+        sys.stdout.write(f"model card: {card_path}\nHub push disabled (HALO_HF_PUSH=0)\n")
+        return
+    published = release_app.remote_publish.remote(
+        run_id=train["run_id"],
+        repo_id=context["repo_id"],
+        card=card,
+        private=not settings["public"],
+        comparison=(root / "comparison.json").read_text(encoding="utf-8"),
+        commit_message=f"Halo experiment {state['experiment_id']}",
+    )
+    state["hf_publish"] = published
+    _save(root, state)
+    sys.stdout.write(f"model card: https://huggingface.co/{published['repo_id']}\n")
+
+
 def _retry_pending(root: Path, state: dict) -> None:
     pending = state.get("pending")
     if not pending:
@@ -263,3 +316,5 @@ def run(
         state["comparison"] = comparison
         _save(root, state)
         sys.stdout.write(json.dumps(comparison, indent=2) + "\n")
+        if comparison.get("schema") == "halo-comparison/v1":
+            _publish_experiment_card(root, state)

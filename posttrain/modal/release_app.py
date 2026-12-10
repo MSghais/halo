@@ -424,6 +424,32 @@ def evaluator_for(task_names: list[str]) -> modal.Function:
 
 
 @app.function(
+    cpu=1,
+    memory=2048,
+    timeout=600,
+    volumes={RUNS_PATH: runs_vol},
+    secrets=[_hf_secret],
+)
+def remote_card_context(run_id: str, repo_name: str) -> dict:
+    """Repo id and uploaded weight bytes for the experiment model card."""
+    from huggingface_hub import HfApi
+
+    if not re.fullmatch(r"[a-zA-Z0-9._@-]+", run_id):
+        raise ValueError("invalid run id")
+    if not repo_name or any(c.isspace() for c in repo_name):
+        raise ValueError("invalid repo name")
+    runs_vol.reload()
+    model_dir = _find_model_dir(Path(RUNS_PATH) / run_id / "output")
+    weights_bytes = sum(
+        path.stat().st_size
+        for path in model_dir.iterdir()
+        if path.is_file() and not any(skip in path.name for skip in _SKIP_UPLOAD)
+    )
+    repo_id = repo_name if "/" in repo_name else f"{HfApi().whoami()['name']}/{repo_name}"
+    return {"repo_id": repo_id, "weights_bytes": weights_bytes}
+
+
+@app.function(
     cpu=4,
     memory=16384,
     timeout=2 * 60 * 60,
@@ -437,14 +463,18 @@ def remote_publish(
     private: bool = True,
     revision: str = "",
     commit_message: str = "",
+    comparison: str = "",
 ) -> dict:
     from huggingface_hub import HfApi
 
+    runs_vol.reload()
     run_dir = Path(RUNS_PATH) / run_id
     meta = json.loads((run_dir / "meta.json").read_text())
     model_dir = _find_model_dir(run_dir / "output")
 
     api = HfApi()
+    if "/" not in repo_id:
+        repo_id = f"{api.whoami()['name']}/{repo_id}"
     api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True)
     # create_repo leaves an existing repo's visibility alone.
     if private and not api.repo_info(repo_id, repo_type="model").private:
@@ -461,6 +491,8 @@ def remote_publish(
         prov = stage / "halo"
         prov.mkdir()
         (prov / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+        if comparison:
+            (prov / "comparison.json").write_text(comparison if comparison.endswith("\n") else comparison + "\n")
         cfg = Path(meta["config_snapshot"]) if meta.get("config_snapshot") else run_config_path(meta)
         if cfg.is_file():
             shutil.copy2(cfg, prov / "config.yaml")

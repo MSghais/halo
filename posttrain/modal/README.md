@@ -57,11 +57,13 @@ the experiment app includes a judged evaluator requiring the `llm-judge` secret,
 chosen evaluation does not need a judge. Deployment without that secret remains unverified.
 
 `experiment_app.py` runs a baseline evaluation, trains through the existing Halo launcher,
-evaluates the checkpoint, then compares every matched seed. It never uploads a model to
-Hugging Face. Run from `posttrain/` after the one-time setup below:
+evaluates the checkpoint, then compares every matched seed. After that comparison it writes
+a model card (training data with row count and file size, held-out loss, and base versus
+tuned scores) and, unless `HALO_HF_PUSH=0`, uploads the checkpoint and that card to a
+private Hub repo. Run from `posttrain/` after the one-time setup below:
 
 ```bash
-POSTTRAIN_TRACK=mistral uv run modal run --detach modal/experiment_app.py::run \
+POSTTRAIN_TRACK=mistral uv run --group hub modal run --detach modal/experiment_app.py::run \
   --config sft_math_ministral3_8b_instruct.yaml \
   --eval-spec tracks/mistral/evals/math-smoke.yaml \
   --max-steps 10
@@ -111,7 +113,7 @@ refused at compare.
 
 Each experiment prints its ID and saves `state.json`, `training-config.yaml`,
 `evaluation-spec.yaml`, `provenance.json`, per-seed summaries in `baseline/` and `trained/`,
-and, on completion, `comparison.json` under
+and, on completion, `comparison.json` and `README.md` under
 `runs/experiments/<id>/`. The same files are backed up to `halo-competition-runs` at
 `/experiments/<id>/`; checkpoints and per-example outputs remain under their training and
 evaluation paths on that Volume. The state includes the source commit, dirty flag, workshop
@@ -139,9 +141,8 @@ mismatched seeds, tasks, harness versions, settings, counts and example/prompt f
 It preserves every metric and per-seed score, including negative deltas, and reports means.
 It does not prove that the training data are free of benchmark contamination.
 
-Pass the comparison to the existing model-card builder after downloading the training run's
-metadata and evaluation files as described in [the Hub guide](../hub/README.md),
-plus the saved training config:
+The experiment writes that card itself after compare, and uploads it with the checkpoint
+when `HALO_HF_PUSH` is on (the helper default). To rebuild a card without uploading:
 
 ```bash
 modal volume get halo-competition-runs /<training-run-id>/training-config.yaml runs/<training-run-id>/training-config.yaml
@@ -406,8 +407,10 @@ Set these in the local shell:
 HALO_HF_PUSH=0 modal run modal/halo_app.py::launch --method sft --config path_smoke_gemma4_lora.yaml
 ```
 
-A failed push does not fail the run: see `hf_push` in `meta.json`. Evaluation and the full
-model card are still done with `release_app.py`.
+A failed push does not fail the run: see `hf_push` in `meta.json`. That upload is the stub
+written at the end of training. A matched experiment leaves training unpushed and uploads
+the full card after compare. A launch that never ran an experiment still needs
+`release_app.py` for evaluation and `scripts/build_model_card.py` for the card.
 
 ### 7.1 Artificial Analysis Intelligence Index evals
 

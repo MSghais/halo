@@ -40,7 +40,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from posttrain.layout import HUB_DIR, POSTTRAIN_DIR, load_track, run_config_path  # noqa: E402
+from posttrain.layout import HUB_DIR, POSTTRAIN_DIR, REPO_ROOT, load_track, run_config_path  # noqa: E402
 
 HALO_URL = "https://whitecircle.com/halo/competition"
 
@@ -59,6 +59,11 @@ STATUSES = {
         "candidate",
         "A full training run under evaluation. Scores are not yet compared with the "
         "pre-registered baseline at the frozen sample size.",
+    ),
+    "experiment": (
+        "matched experiment",
+        "The base model and this checkpoint were scored on the same tasks, seeds and "
+        "settings. Not a competition submission.",
     ),
     "submission": (
         "competition submission",
@@ -103,6 +108,46 @@ def _base_license(base_model: str, offline: bool) -> str | None:
     except Exception as exc:  # network / gated / missing card
         print(f"warn: could not read licence of {base_model}: {exc}", file=sys.stderr)
         return None
+
+
+def format_bytes(size: int) -> str:
+    """Decimal-free binary size, one decimal above bytes."""
+    value = float(size)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            if unit == "B":
+                return f"{int(value)} B"
+            return f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{size} B"
+
+
+def describe_dataset(raw: str) -> dict:
+    """One training source: a Hub id, or a checkout file with its row count and bytes."""
+    text = str(raw)
+    dataset_id, _, split = text.partition("@")
+    local = Path(dataset_id)
+    if not local.is_file():
+        local = REPO_ROOT / dataset_id
+    if local.is_file():
+        payload = local.read_bytes()
+        rows = payload.count(b"\n") + (1 if payload and not payload.endswith(b"\n") else 0)
+        return {
+            "kind": "local",
+            "id": dataset_id,
+            "split": split or None,
+            "rows": rows,
+            "bytes": len(payload),
+            "size": format_bytes(len(payload)),
+        }
+    return {
+        "kind": "hub",
+        "id": dataset_id,
+        "split": split or None,
+        "rows": None,
+        "bytes": None,
+        "size": "—",
+    }
 
 
 def _load_evals(paths: list[Path]) -> dict[str, dict]:
@@ -220,10 +265,7 @@ def build(args: argparse.Namespace) -> str:
     datasets_raw = cfg.get("dataset") or []
     if isinstance(datasets_raw, str):
         datasets_raw = [datasets_raw]
-    datasets = []
-    for d in datasets_raw:
-        did, _, split = str(d).partition("@")
-        datasets.append({"id": did, "split": split or None})
+    datasets = [describe_dataset(d) for d in datasets_raw]
 
     benchmarks = yaml.safe_load((HUB_DIR / "benchmarks.yaml").read_text()).get("benchmarks", {})
     by_task = _task_to_bench(benchmarks)
@@ -246,45 +288,50 @@ def build(args: argparse.Namespace) -> str:
         if row.get("parent"):  # subtask of a group (bbh, mmlu_pro…): the group row speaks
             continue
         first_doc = first_doc or row["_doc"]
-        bid, spec = by_task.get(task, (task, {}))
+        _bid, spec = by_task.get(task, (task, {}))
         metric, val, auto = _pick_metric(task, row, spec)
+        scored = [(metric, val, auto)]
+        for name, extra in (row.get("metrics") or {}).items():
+            if name != metric and isinstance((extra or {}).get("value"), (int, float)):
+                scored.append((name, extra, False))
         brow = base_rows.get(task)
-        bval = (brow or {}).get("metrics", {}).get(metric)
-        delta = "—"
-        if bval and isinstance(bval.get("value"), (int, float)):
-            delta = f"{val['value'] - bval['value']:+.4f}"
         limited |= row["_limited"]
-        rows.append({
-            "display": spec.get("display", task),
-            "split": spec.get("split", "—"),
-            "n": row.get("n") if row.get("n") is not None else "—",
-            "shots": row.get("num_fewshot") if row.get("num_fewshot") is not None else "—",
-            "metric": metric,
-            "auto": auto,
-            "value": _fmt(val) + (" (limit)" if row["_limited"] else ""),
-            "baseline": _fmt(bval),
-            "delta": delta,
-        })
-        # Hazard monitors (wmdp_cyber) stay in the table but never in model-index.
-        if not row["_limited"] and not spec.get("monitor") and isinstance(
-            val.get("value"), (int, float)
-        ):
-            metric_name, _, filt = metric.partition(",")
-            eval_results.append(EvalResult(
-                task_type=spec.get("task_type", "text-generation"),
-                dataset_type=spec.get("hf_dataset", task),
-                dataset_name=spec.get("display", task),
-                dataset_config=spec.get("config"),
-                dataset_split=spec.get("split"),
-                metric_type=metric_name,
-                metric_name=(
-                    f"{metric_name} ({filt}, {row.get('num_fewshot')}-shot)"
-                    if filt and filt != "none" else metric_name
-                ) + (f" (mean over {comparison['repeats']} seeds)" if comparison else ""),
-                metric_value=round(float(val["value"]), 4),
-                source_name=f"Self-reported ({spec.get('harness') or 'lm-eval'})",
-                source_url=f"https://huggingface.co/{args.repo_id}/tree/main/eval",
-            ))
+        for metric, val, auto in scored:
+            bval = (brow or {}).get("metrics", {}).get(metric)
+            delta = "—"
+            if bval and isinstance(bval.get("value"), (int, float)):
+                delta = f"{val['value'] - bval['value']:+.4f}"
+            rows.append({
+                "display": spec.get("display", task),
+                "split": spec.get("split", "—"),
+                "n": row.get("n") if row.get("n") is not None else "—",
+                "shots": row.get("num_fewshot") if row.get("num_fewshot") is not None else "—",
+                "metric": metric,
+                "auto": auto,
+                "value": _fmt(val) + (" (limit)" if row["_limited"] else ""),
+                "baseline": _fmt(bval),
+                "delta": delta,
+            })
+            # Hazard monitors (wmdp_cyber) stay in the table but never in model-index.
+            if not row["_limited"] and not spec.get("monitor") and isinstance(
+                val.get("value"), (int, float)
+            ):
+                metric_name, _, filt = metric.partition(",")
+                eval_results.append(EvalResult(
+                    task_type=spec.get("task_type", "text-generation"),
+                    dataset_type=spec.get("hf_dataset") or task,
+                    dataset_name=spec.get("display", task),
+                    dataset_config=spec.get("config"),
+                    dataset_split=spec.get("split"),
+                    metric_type=metric_name,
+                    metric_name=(
+                        f"{metric_name} ({filt}, {row.get('num_fewshot')}-shot)"
+                        if filt and filt != "none" else metric_name
+                    ) + (f" (mean over {comparison['repeats']} seeds)" if comparison else ""),
+                    metric_value=round(float(val["value"]), 4),
+                    source_name=f"Self-reported ({spec.get('harness') or 'lm-eval'})",
+                    source_url=f"https://huggingface.co/{args.repo_id}/tree/main/eval",
+                ))
 
     license_ = args.license or _base_license(base_model, args.offline) or "other"
     tags = ["halo", "halo-competition", track.track_id, track.name, method]
@@ -305,7 +352,7 @@ def build(args: argparse.Namespace) -> str:
         base_model_relation="adapter" if is_adapter else "finetune",
         library_name="peft" if is_adapter else "transformers",
         pipeline_tag="text-generation",
-        datasets=[d["id"] for d in datasets] or None,
+        datasets=[d["id"] for d in datasets if d["kind"] == "hub"] or None,
         tags=tags,
         eval_results=eval_results or None,
     )
@@ -330,10 +377,11 @@ def build(args: argparse.Namespace) -> str:
         f"--domain {meta.get('domain')} --student {meta.get('student_id')}"
         + (f" --teacher {meta['teacher_id']}" if meta.get("teacher_id") else "")
     )
+    steps = meta.get("max_steps") or cfg.get("max_steps")
     launch = (
         f"POSTTRAIN_TRACK={track.name} modal run modal/halo_app.py::launch "
         f"--method {method} --config {meta['config']}"
-        + (f" --max-steps {meta['max_steps']}" if meta.get("max_steps") else " --max-steps 0")
+        + (f" --max-steps {steps}" if steps else " --max-steps 0")
         + (f" --overrides={shlex.quote(meta['overrides'])}" if meta.get("overrides") else "")
         + (f" --variant {meta['variant']}" if meta.get("variant") else "")
     )
@@ -352,6 +400,17 @@ def build(args: argparse.Namespace) -> str:
         hparams.append(("max_steps (CLI)", meta["max_steps"]))
 
     elapsed = meta.get("elapsed_sec")
+    heldout = None
+    raw_heldout = (comparison or {}).get("heldout_loss") or meta.get("heldout_loss")
+    if isinstance(raw_heldout, dict) and all(
+        isinstance(raw_heldout.get(key), (int, float)) for key in ("base", "trained", "delta")
+    ):
+        heldout = {
+            "base": f"{raw_heldout['base']:.4f}",
+            "trained": f"{raw_heldout['trained']:.4f}",
+            "delta": f"{raw_heldout['delta']:+.4f}",
+        }
+    weights_bytes = getattr(args, "weights_bytes", None)
     status_label, status_note = STATUSES[args.status]
     method_label = {
         "sft": "Supervised fine-tuning",
@@ -379,6 +438,7 @@ def build(args: argparse.Namespace) -> str:
         teacher_model=teacher_model,
         method_label=method_label,
         weights_label="LoRA adapter (load on top of the base model)" if is_adapter else "Full weights",
+        weights_size=format_bytes(weights_bytes) if isinstance(weights_bytes, int) and weights_bytes > 0 else "",
         domain=meta.get("domain") or "—",
         halo_url=HALO_URL,
         halo_image=meta.get("halo_image", "—"),
@@ -390,7 +450,8 @@ def build(args: argparse.Namespace) -> str:
         hparams=hparams,
         hardware=f"{meta.get('nproc', 1)}× NVIDIA H100 80GB (Modal)",
         wall_clock=f"{elapsed / 3600:.2f} h" if isinstance(elapsed, (int, float)) else "—",
-        max_steps=meta.get("max_steps") or "— (full epochs)",
+        max_steps=meta.get("max_steps") or cfg.get("max_steps") or "— (full epochs)",
+        heldout=heldout,
         exit_code=meta.get("exit_code", "—"),
         eval_rows=rows,
         lm_eval_version=(first_doc or {}).get("lm_eval_version") or "?",
@@ -423,6 +484,7 @@ def main() -> int:
     ap.add_argument("--limitation", action="append", default=[], help="extra limitation bullet")
     ap.add_argument("--title", default="")
     ap.add_argument("--summary", default="")
+    ap.add_argument("--weights-bytes", type=int, default=0, help="uploaded weight bytes, for the card")
     ap.add_argument("--offline", action="store_true", help="skip Hub licence lookup")
     ap.add_argument("--out", default="", help="default: <run-dir>/README.md")
     args = ap.parse_args()

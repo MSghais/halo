@@ -12,7 +12,7 @@
 | --- | --- |
 | Base model | [{{ base_model }}](https://huggingface.co/{{ base_model }}) |
 | Method | {{ method_label }}{% if teacher_model %} (teacher: [{{ teacher_model }}](https://huggingface.co/{{ teacher_model }})){% endif %} |
-| Weights in this repo | {{ weights_label }} |
+| Weights in this repo | {{ weights_label }}{% if weights_size %} — {{ weights_size }}{% endif %} |
 | Domain | {{ domain }} |
 | Trained with | [Halo]({{ halo_url }}) `{{ halo_image }}` |
 | Competition | White Circle Halo Competition — `{{ track_id }}` track |
@@ -27,12 +27,19 @@
 
 ## Training data
 
+| Source | Rows | Size |
+| --- | ---: | ---: |
 {% for d in datasets -%}
-- [{{ d.id }}](https://huggingface.co/datasets/{{ d.id }}){% if d.split %} — split `{{ d.split }}`{% endif %}
+| {% if d.kind == "hub" %}[{{ d.id }}](https://huggingface.co/datasets/{{ d.id }}){% else %}`{{ d.id }}`{% endif %}{% if d.split %} (`{{ d.split }}`){% endif %} | {{ d.rows if d.rows is not none else "—" }} | {{ d.size }} |
 {% endfor %}
-Evaluation benchmarks below are catalogued `train_policy: never` and were not in the
-training mix (see `datasets/catalog.yaml` in the source repo). This is a statement about
-what was selected, not an n-gram decontamination audit.
+{% if not datasets -%}
+No dataset was recorded on the training config.
+{% endif %}
+A Hub source is named by its dataset id. A local source is a file in this checkout; its
+row count is the number of JSONL lines and its size is that file. Evaluation benchmarks
+below are catalogued `train_policy: never` and were not in the training mix (see
+`datasets/catalog.yaml` in the source repo). This is a statement about what was selected,
+not an n-gram decontamination audit.
 
 ## Training procedure
 
@@ -50,6 +57,17 @@ what was selected, not an n-gram decontamination audit.
 | Exit code | {{ exit_code }} |
 
 The exact Halo YAML and run metadata are in [`halo/`](./halo) in this repo.
+{% if heldout %}
+
+## Held-out loss
+
+`test_size` holds one split out of the training file. Step 0 is the base model. The last
+evaluation is the tuned checkpoint.
+
+| | Base | Tuned | Δ |
+| --- | ---: | ---: | ---: |
+| Loss | {{ heldout.base }} | {{ heldout.trained }} | {{ heldout.delta }} |
+{% endif %}
 
 ## Evaluation
 
@@ -62,7 +80,7 @@ Scores are means across {{ comparison_repeats }} matched evaluation seed{% if co
 ± is the standard error lm-eval reports for that metric.
 {% endif %}
 
-| Benchmark | Split | n | Shots | Metric | This model |{% if has_baseline %} {{ baseline_name }} | Δ |{% endif %}
+| Benchmark | Split | n | Shots | Metric | Tuned |{% if has_baseline %} {{ baseline_name }} | Δ |{% endif %}
 | --- | --- | --- | --- | --- | --- |{% if has_baseline %} --- | --- |{% endif %}
 {% for r in eval_rows -%}
 | {{ r.display }} | {{ r.split }} | {{ r.n }} | {{ r.shots }} | `{{ r.metric }}`{% if r.auto %} (auto){% endif %} | {{ r.value }} |{% if has_baseline %} {{ r.baseline }} | {{ r.delta }} |{% endif %}
