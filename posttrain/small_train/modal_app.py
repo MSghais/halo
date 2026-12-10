@@ -221,6 +221,7 @@ def train(
     lr_scheduler: str = "cosine",
     warmup_ratio: float = 0.03,
     report_to: str = "tensorboard,trackio",
+    trackio_run: str = "stable",
     data_mode: str = "auto",
     shuffle_buffer: int = 5000,
     stream_timeout: float = 120.0,
@@ -233,6 +234,7 @@ def train(
     from the same streams. --max-steps 0 trains --epochs over the slice. lm-eval runs the
     domain's eval_benchmarks (or --tasks) with --eval-limit examples per task, plus
     --extra-tasks as a forgetting guard (e.g. arc_easy,hellaswag).
+    --trackio-run stable (default) overwrites the same Trackio name; unique stamps a new run.
     """
     cfg = cells.base_cfg(**{k: v for k, v in locals().items() if k != "gpu"})
     print(f"launching {cfg['run_id']} on {gpu or DEFAULT_GPU[mode]}")
@@ -273,6 +275,7 @@ def sweep(
     lr_scheduler: str = "cosine",
     warmup_ratio: float = 0.03,
     report_to: str = "tensorboard,trackio",
+    trackio_run: str = "stable",
     data_mode: str = "auto",
     shuffle_buffer: int = 5000,
     stream_timeout: float = 120.0,
@@ -284,6 +287,7 @@ def sweep(
     --source-sets "math_openr1;math_metamath,math_gsm8k_train" adds one cell per
     ';'-separated set (evaluated on the domain of the first entry's catalog domain mix
     when it has one; pass --domains too to pin the eval tasks).
+    --trackio-run stable (default) overwrites the same Trackio name; unique stamps a new run.
     """
     sys.path.insert(0, str(_HERE))
     import data as catalog_data  # local: resolve sources / tasks before spawning
@@ -318,6 +322,7 @@ def sweep(
                     skip_lm_eval=skip_lm_eval, halo_only=halo_only, seed=seed, tag=tag,
                     save_model=False, eval_points=eval_points, logging_steps=logging_steps,
                     lr_scheduler=lr_scheduler, warmup_ratio=warmup_ratio, report_to=report_to,
+                    trackio_run=trackio_run,
                     data_mode=data_mode, shuffle_buffer=shuffle_buffer,
                     stream_timeout=stream_timeout, max_shards=max_shards,
                     refresh_data=refresh_data,

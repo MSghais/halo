@@ -215,7 +215,8 @@ Shared flags on `dry_run` / `launch`:
 | --- | --- | --- |
 | `--max-steps` | `10` | Caps the run (`--max_steps=` on Halo). Use `0` to leave YAML epochs alone |
 | `--variant` | `""` | Arm suffix (`[a-z0-9.-]`). Required with `--overrides`: the arm becomes `<stem>__<variant>` |
-| `--trackio` / `--no-trackio` | on | Launch a copy of the YAML with `report_to: trackio`, `project: <track id>`, `run_name: <run id>`, `trackio_static_space_id: false`; SQLite under `/runs/<run id>/trackio` |
+| `--trackio` / `--no-trackio` | on | Launch a copy of the YAML with `report_to: trackio`, `project: <track id>`, `trackio_static_space_id: false`; SQLite under `/runs/<run id>/trackio` |
+| `--trackio-run` | `stable` | `stable` overwrites the Halo arm name in Trackio; `unique` uses `arm@UTC`. Artifact dirs stay stamped either way |
 | `--report-to-none` | off | Force `--report_to=none`; turns Trackio off. With `--no-trackio` alone the YAML's `report_to` stands (`none` in every committed YAML) |
 
 `::parse_config` checks that Trackio copy with the image's Halo parser (CPU); `--no-trackio` checks the YAML as committed.
@@ -379,7 +380,8 @@ checkout-relative paths resolve as in a local Halo container. Add new YAMLs ther
 config, image tag, cmd, exit code and the Trackio project/run. Treat it as a **path
 result**, not a claim. Each run still writes its own SQLite first; after the job, the
 run is stamped with `domain` and copied into `/runs/trackio` under a file lock so
-Group by `domain` covers every Halo launch.
+Group by `domain` covers every Halo launch. Default `--trackio-run stable` overwrites
+the arm's shared Trackio entry; `--trackio-run unique` keeps stamped history.
 
 Inspect volume (Modal CLI):
 

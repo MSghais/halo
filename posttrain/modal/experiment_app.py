@@ -214,6 +214,7 @@ def run(
     retry_failed: bool = False,
     report_to_none: bool = False,
     trackio: bool = True,
+    trackio_run: str = "stable",
     rerun_baseline: bool = False,
     train_limit: str = "",
     heldout_limit: str = "",
@@ -227,12 +228,17 @@ def run(
     The training stage logs to a per-run Trackio SQLite. ``--no-trackio`` leaves the
     recipe's ``report_to`` (``none`` once frozen). ``--report-to-none`` does the same
     and wins. The frozen config stays ``report_to: none``; the launcher writes the
-    Trackio copy.
+    Trackio copy. ``--trackio-run stable`` (default) overwrites the arm name; ``unique``
+    keeps a stamped Trackio run.
     """
+    from posttrain.launch import TRACKIO_RUN_MODES
+
     if stage not in {"all", "baseline", "train", "evaluate", "compare"}:
         raise ValueError("stage must be all, baseline, train, evaluate or compare")
     if max_steps < 0:
         raise ValueError("max_steps must be nonnegative; 0 uses the recipe budget")
+    if trackio_run not in TRACKIO_RUN_MODES:
+        raise ValueError(f"trackio_run must be one of {TRACKIO_RUN_MODES}")
     for limit in (train_limit, heldout_limit, eval_limit):
         if limit:
             parse_row_limit(limit)
@@ -307,7 +313,7 @@ def run(
         _call(root, state, "train", halo_app.remote_launch,
               method=method, config=request["config"], arm=experiment_id,
               config_text=state["training_config"], report_to_none=report_to_none, trackio=trackio,
-              push_settings={"push": False}, max_steps=0,
+              trackio_run=trackio_run, push_settings={"push": False}, max_steps=0,
               train_limit=train_limit, heldout_limit=heldout_limit)
     if stage in {"all", "evaluate"}:
         if "train" not in state["results"]:

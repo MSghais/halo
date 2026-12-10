@@ -13,9 +13,8 @@ from pathlib import Path
 import data as catalog_data
 
 MODES = ("lora", "qlora", "full")
+TRACKIO_RUN_MODES = ("stable", "unique")
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
-
-
 
 
 def csv_list(s: str) -> list[str]:
@@ -48,19 +47,52 @@ def trackio_run_config(cfg: dict, *, arm: str, student: str | None = None) -> di
     }
 
 
-def run_id(cfg: dict) -> str:
-    """``<student>_<domain>[_src-<ids>]_<mode>_<UTC stamp>``: model and domain lead."""
-    stamp = datetime.now(timezone.utc).strftime("%m%d-%H%M%S%f")[:-4]
+def _run_stem(cfg: dict) -> str:
+    """Stable recipe stem: ``<student>_<domain>[_src-…]_<mode>`` (no stamp)."""
     what = cfg.get("domain") or ""
     if cfg.get("sources"):
         if not what:
             what = resolve_domain(cfg) or ""
         what += "_src-" + "+".join(cfg["sources"])[:60]
+    elif cfg.get("domains_multiple") and not what:
+        what = resolve_domain(cfg) or ""
     student = cfg.get("student") or "default"
-    return f"{student}_{what}_{cfg['mode']}_{stamp}"
+    return f"{student}_{what}_{cfg['mode']}"
+
+
+def run_id(cfg: dict) -> str:
+    """Filesystem id: stem plus UTC stamp so artifact dirs never overwrite."""
+    stamp = datetime.now(timezone.utc).strftime("%m%d-%H%M%S%f")[:-4]
+    return f"{_run_stem(cfg)}_{stamp}"
+
+
+def trackio_run_name(cfg: dict) -> str:
+    """Trackio sidebar name: stable stem, or stamped when ``trackio_run`` is ``unique``."""
+    mode = cfg.get("trackio_run") or "stable"
+    if mode == "unique":
+        return cfg.get("run_id") or run_id(cfg)
+    return _run_stem(cfg)
+
+
+def replace_trackio_runs(project: str, names: list[str]) -> None:
+    """Delete prior Trackio runs (train + score arms). Missing names are ignored."""
+    try:
+        from trackio.sqlite_storage import SQLiteStorage
+    except ImportError:
+        return
+    for name in names:
+        if not name:
+            continue
+        try:
+            SQLiteStorage.delete_run(project, name)
+        except Exception:  # noqa: BLE001 — replace is best-effort before a fresh log
+            continue
 
 
 def base_cfg(**kw) -> dict:
+    trackio_run = kw.get("trackio_run", "stable") or "stable"
+    if trackio_run not in TRACKIO_RUN_MODES:
+        raise SystemExit(f"--trackio-run must be one of {', '.join(TRACKIO_RUN_MODES)}")
     cfg = {
         "domain": kw["domain"] or None,
         "sources": csv_list(kw["sources"]) or None,
@@ -94,6 +126,7 @@ def base_cfg(**kw) -> dict:
         "warmup_ratio": kw.get("warmup_ratio", 0.03),
         "report_to": csv_list(kw.get("report_to", "tensorboard,trackio")),
         "project": "halo-small-train",
+        "trackio_run": trackio_run,
         # full FT on a small GPU: bf16 weights + 8-bit AdamW instead of fp32 master + AdamW.
         "full_bf16": bool(kw.get("full_bf16", False)),
         # data loading: auto = local HF cache → saved slice → Hub stream (see data.DataLimits)
@@ -110,6 +143,7 @@ def base_cfg(**kw) -> dict:
     if cfg["mode"] not in MODES:
         raise SystemExit(f"--mode must be one of {', '.join(MODES)}")
     cfg["run_id"] = run_id(cfg)
+    cfg["trackio_name"] = trackio_run_name(cfg)
     return cfg
 
 

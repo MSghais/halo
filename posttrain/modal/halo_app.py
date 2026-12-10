@@ -59,9 +59,13 @@ from posttrain.experiments import heldout_loss  # noqa: E402
 from posttrain.launch import (  # noqa: E402
     RUNS_REMOTE,
     SHARED_TRACKIO_DIR,
+    TRACKIO_RUN_MODES,
     build_halo_argv,
+    filesystem_run_id,
     publish_trackio_run,
+    replace_trackio_runs,
     resolve_arm,
+    trackio_run_name,
     write_trackio_config,
 )
 from posttrain.layout import (  # noqa: E402
@@ -138,10 +142,6 @@ def _parse_overrides(overrides: str | None) -> list[str]:
 def _arm(config_rel: str, variant: str, overrides: str) -> str:
     stem = _sidecar_meta(config_rel).get("stem") or Path(config_rel).stem
     return resolve_arm(stem, variant, _parse_overrides(overrides))
-
-
-def _run_id(arm: str) -> str:
-    return f"{arm}@{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
 
 def _write_meta(run_dir: Path, payload: dict) -> None:
@@ -479,6 +479,7 @@ def remote_launch(
     variant: str = "",
     report_to_none: bool = False,
     trackio: bool = False,
+    trackio_run: str = "stable",
     push_settings: dict | None = None,
     config_text: str = "",
     train_limit: str = "",
@@ -489,8 +490,11 @@ def remote_launch(
         for override in _parse_overrides(overrides):
             if override.lstrip("-").split("=", 1)[0] in {"dataset", "test_size", "dataset_ratio", "seed"}:
                 raise ValueError("dataset and seed overrides cannot accompany row limits; set them in the recipe")
+    if trackio_run not in TRACKIO_RUN_MODES:
+        raise ValueError(f"trackio_run must be one of {TRACKIO_RUN_MODES}, got {trackio_run!r}")
 
-    rid = _run_id(arm)
+    rid = filesystem_run_id(arm)
+    trackio_name = trackio_run_name(arm, mode=trackio_run, run_id=rid)
     run_dir = Path(RUNS_PATH) / rid
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "run.log"
@@ -502,12 +506,24 @@ def remote_launch(
     env = dict(os.environ)
     tracking = None
     if trackio:
+        if trackio_run == "stable":
+            replace_trackio_runs(
+                TRACK.track_id,
+                [trackio_name],
+                trackio_dir=Path(SHARED_TRACKIO_DIR),
+            )
         launched = run_dir / "config.trackio.yaml"
-        write_trackio_config(snapshot, launched, project=TRACK.track_id, run_name=rid)
+        write_trackio_config(snapshot, launched, project=TRACK.track_id, run_name=trackio_name)
         launched_config = str(launched)
         # One SQLite per run: parallel runs never commit over each other's database.
         env["TRACKIO_DIR"] = str(run_dir / "trackio")
-        tracking = {"project": TRACK.track_id, "run": rid, "dir": env["TRACKIO_DIR"]}
+        tracking = {
+            "project": TRACK.track_id,
+            "run": trackio_name,
+            "filesystem_run_id": rid,
+            "trackio_run": trackio_run,
+            "dir": env["TRACKIO_DIR"],
+        }
 
     cmd = build_halo_argv(
         method,
@@ -534,6 +550,8 @@ def remote_launch(
         "data_selection": data_selection,
         "launched_config": launched_config,
         "trackio": tracking,
+        "trackio_run": trackio_run if trackio else None,
+        "trackio_name": trackio_name if trackio else None,
         "halo_image": TRACK.halo_image,
         "nproc": nproc,
         "max_steps": max_steps if max_steps > 0 else None,
@@ -574,10 +592,16 @@ def remote_launch(
     _write_meta(run_dir, meta)
     if trackio and tracking:
         try:
+            if trackio_run == "stable":
+                replace_trackio_runs(
+                    TRACK.track_id,
+                    [trackio_name],
+                    trackio_dir=Path(SHARED_TRACKIO_DIR),
+                )
             published = publish_trackio_run(
                 run_dir / "trackio",
                 project=TRACK.track_id,
-                run_name=rid,
+                run_name=trackio_name,
                 config_updates={
                     "domain": sidecar.get("domain"),
                     "student": sidecar.get("student_id"),
@@ -680,6 +704,7 @@ def launch(
     variant: str = "",
     report_to_none: bool = False,
     trackio: bool = True,
+    trackio_run: str = "stable",
     train_limit: str = "",
     heldout_limit: str = "",
 ) -> None:
@@ -688,9 +713,12 @@ def launch(
     Logs to a per-run Trackio SQLite unless ``--no-trackio`` (YAML ``report_to`` stands) or
     ``--report-to-none`` (forces ``--report_to=none``, and wins over Trackio). Finished runs
     are stamped with ``domain`` and copied into ``/runs/trackio`` for Group-by domain.
-    ``--variant`` names the arm when ``--overrides`` change the recipe.
+    ``--trackio-run stable`` (default) overwrites the Halo arm name in Trackio; ``unique``
+    keeps a stamped name. ``--variant`` names the arm when ``--overrides`` change the recipe.
     """
     trackio = trackio and not report_to_none
+    if trackio_run not in TRACKIO_RUN_MODES:
+        raise SystemExit(f"--trackio-run must be one of {', '.join(TRACKIO_RUN_MODES)}")
     for limit in (train_limit, heldout_limit):
         if limit:
             parse_row_limit(limit)
@@ -718,6 +746,7 @@ def launch(
         variant=variant,
         report_to_none=report_to_none,
         trackio=trackio,
+        trackio_run=trackio_run,
         push_settings=push_settings,
         train_limit=train_limit,
         heldout_limit=heldout_limit,

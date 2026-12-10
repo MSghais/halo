@@ -493,6 +493,7 @@ def log_eval_arms_to_trackio(cfg: dict, result: dict) -> None:
 
     import trackio
 
+    trackio_name = cfg.get("trackio_name") or cells.trackio_run_name(cfg)
     init_kw = {
         "project": cfg.get("project", "halo-small-train"),
         "name": None,  # filled per arm
@@ -506,7 +507,7 @@ def log_eval_arms_to_trackio(cfg: dict, result: dict) -> None:
     for arm, values in cells.eval_arms(result).items():
         if not values:
             continue
-        init_kw["name"] = f"{cfg['run_id']}_{arm}"
+        init_kw["name"] = f"{trackio_name}_{arm}"
         init_kw["config"] = cells.trackio_run_config(cfg, arm=arm, student=result.get("student"))
         trackio.init(**{k: v for k, v in init_kw.items() if k in accepted})
         trackio.log(values, step=0)
@@ -849,6 +850,13 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
     run_dir = runs_dir / cfg["run_id"]
     eval_steps = max(1, total_steps // max(1, cfg.get("eval_points", 5)))
     report_to = [r for r in cfg.get("report_to") or ["tensorboard"] if r and r != "none"]
+    trackio_name = cfg.get("trackio_name") or cells.trackio_run_name(cfg)
+    cfg["trackio_name"] = trackio_name
+    if "trackio" in report_to and (cfg.get("trackio_run") or "stable") == "stable":
+        cells.replace_trackio_runs(
+            cfg.get("project", "halo-small-train"),
+            [trackio_name, f"{trackio_name}_base", f"{trackio_name}_tuned"],
+        )
     # Plain transformers Trainer: it logs loss / learning_rate / grad_norm / epoch every
     # logging_steps and eval_<set>_loss every eval_steps to stdout (disable_tqdm →
     # PrinterCallback, streamed by `modal run`), TensorBoard and/or Trackio, and
@@ -857,7 +865,7 @@ def _run(cfg: dict, runs_dir: Path, result: dict, gpu: dict) -> None:
     os.environ["TENSORBOARD_LOGGING_DIR"] = str(run_dir / "tb")
     arg_kw = dict(
         output_dir=str(Path(cfg.get("tmp_dir") or "/tmp") / cfg["run_id"]),
-        run_name=cfg["run_id"],
+        run_name=trackio_name,
         per_device_train_batch_size=bs,
         per_device_eval_batch_size=bs,
         gradient_accumulation_steps=ga,

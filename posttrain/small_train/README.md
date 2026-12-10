@@ -109,8 +109,9 @@ TRACKIO_DIR=./trackio uvx 'trackio<0.21' show --project halo-small-train
 ```
 
 Group by `domain` in the Trackio sidebar includes the training run (loss / held-out
-curves) and the `_base` / `_tuned` score arms. Local GPU runs use the same keys under
-`small_train/runs/trackio`.
+curves) and the `_base` / `_tuned` score arms. Default `--trackio-run stable` overwrites
+the same sidebar name on redo; `--trackio-run unique` keeps stamped history. Local GPU
+runs use the same keys under `small_train/runs/trackio`.
 
 How to read it: a source whose `eval_<source>_loss` falls steadily is being learned; a
 flat curve means the model already knows it (or it is noise); a rising curve on another
@@ -160,7 +161,7 @@ $R logs <run id substring>
 $R report --tag local-a
 tensorboard --logdir small_train/runs/<run_id>/tb
 # local Trackio (default --report-to tensorboard,trackio). Project halo-small-train.
-# Group by domain covers train curves and _base/_tuned score arms.
+# Default --trackio-run stable overwrites; unique stamps. Group by domain covers train + score arms.
 TRACKIO_DIR=small_train/runs/trackio uv run --group local trackio show --project halo-small-train
 ```
 
@@ -233,6 +234,7 @@ uv run modal run small_train/modal_app.py::report --tag dec02-a
 | `--logging-steps` | 0 (auto ≈ total/50) | Trainer `logging_steps` |
 | `--lr` / `--lr-scheduler` / `--warmup-ratio` | per mode / `cosine` / 0.03 | optimiser schedule |
 | `--report-to` | `tensorboard,trackio` | Trainer `report_to` (`none` to turn off) |
+| `--trackio-run` | `stable` | `stable` overwrites the same Trackio name; `unique` stamps a new run |
 | `--data-mode` | `auto` | `auto` / `stream` / `download` (see Data loading) |
 | `--shuffle-buffer` / `--stream-timeout` | 5000 / 120 | Hub stream limits (buffer is also capped at 4 × rows) |
 | `--max-shards` / `--refresh-data` | 1 / off | download-mode files per source / ignore saved slices |

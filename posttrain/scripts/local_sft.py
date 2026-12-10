@@ -208,8 +208,18 @@ def mean_nll(model, tok, examples: list, marker: str, end_marker: str, max_lengt
     return None if n == 0 else total / n
 
 
-def open_local_trackio(run_name: str, config: dict, directory: Path = TRACKIO_LOCAL_DIR):
+def open_local_trackio(
+    run_name: str,
+    config: dict,
+    directory: Path = TRACKIO_LOCAL_DIR,
+    *,
+    trackio_run: str = "stable",
+):
     """Local SQLite only. space_id stays unset so this does not create a Hugging Face Space."""
+    from posttrain.launch import TRACKIO_RUN_MODES, replace_trackio_runs
+
+    if trackio_run not in TRACKIO_RUN_MODES:
+        sys.exit(f"--trackio-run must be one of {', '.join(TRACKIO_RUN_MODES)}")
     os.environ["TRACKIO_DIR"] = str(directory)
     os.environ.pop("TRACKIO_SPACE_ID", None)
     os.environ.pop("TRACKIO_SERVER_URL", None)
@@ -218,6 +228,8 @@ def open_local_trackio(run_name: str, config: dict, directory: Path = TRACKIO_LO
         import trackio
     except ImportError:
         sys.exit("trackio is not installed; uv sync --group local")
+    if trackio_run == "stable":
+        replace_trackio_runs(TRACKIO_PROJECT, [run_name], trackio_dir=directory)
     trackio.init(
         project=TRACKIO_PROJECT,
         name=run_name,
@@ -271,6 +283,12 @@ def main() -> int:
         "--no-trackio",
         action="store_true",
         help="do not write runs/trackio (project halo-competition-local)",
+    )
+    ap.add_argument(
+        "--trackio-run",
+        default="stable",
+        choices=("stable", "unique"),
+        help="stable (default): overwrite the config-stem Trackio name; unique: stamp a new run",
     )
     args = ap.parse_args()
 
@@ -331,7 +349,10 @@ def main() -> int:
     lr = float(cfg.get("learning_rate", 1e-4))
     opt = torch.optim.AdamW(params, lr=lr)
     model.train()
-    run_name = f"{cfg_path.stem}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
+    if args.trackio_run == "unique":
+        run_name = f"{cfg_path.stem}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
+    else:
+        run_name = cfg_path.stem
     tracker = None
     if not args.no_trackio:
         sidecar = load_sidecar_meta(cfg_path)
@@ -347,12 +368,14 @@ def main() -> int:
                 "train_n": len(train_ex),
                 "test_n": len(test_ex),
                 "load_4bit": args.load_4bit,
+                "trackio_run": args.trackio_run,
                 "learning_rate": lr,
                 "domain": sidecar.get("domain"),
                 "student": sidecar.get("student_id"),
                 "mode": "sft",
                 "arm": "train",
             },
+            trackio_run=args.trackio_run,
         )
         print(f"trackio: {TRACKIO_LOCAL_DIR}  project={TRACKIO_PROJECT}  run={run_name}")
 

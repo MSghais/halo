@@ -18,6 +18,7 @@ from ruamel.yaml import YAML
 
 RUNS_REMOTE = "/runs"
 SHARED_TRACKIO_DIR = f"{RUNS_REMOTE}/trackio"
+TRACKIO_RUN_MODES = ("stable", "unique")
 _VARIANT_RE = re.compile(r"[a-z0-9][a-z0-9.-]*")
 
 
@@ -68,6 +69,39 @@ def resolve_arm(config_stem: str, variant: str, overrides: Sequence[str]) -> str
     if not _VARIANT_RE.fullmatch(variant):
         raise ValueError(f"--variant {variant!r}: use lowercase letters, digits, '.' and '-'")
     return f"{config_stem}__{variant}"
+
+
+def filesystem_run_id(arm: str) -> str:
+    """Artifact dir id: ``<arm>@<UTC stamp>`` so parallel launches never share a folder."""
+    return f"{arm}@{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+
+
+def trackio_run_name(arm: str, *, mode: str = "stable", run_id: str | None = None) -> str:
+    """Trackio sidebar name: Halo ``arm`` when stable, stamped ``run_id`` when unique."""
+    if mode not in TRACKIO_RUN_MODES:
+        raise ValueError(f"trackio_run must be one of {TRACKIO_RUN_MODES}, got {mode!r}")
+    if mode == "unique":
+        return run_id or filesystem_run_id(arm)
+    return arm
+
+
+def replace_trackio_runs(project: str, names: Sequence[str], *, trackio_dir: Path | None = None) -> None:
+    """Delete prior Trackio runs. Missing names are ignored. Optional ``trackio_dir`` retargets the DB."""
+    from contextlib import nullcontext
+
+    ctx = _trackio_dir(trackio_dir) if trackio_dir is not None else nullcontext()
+    with ctx:
+        try:
+            from trackio.sqlite_storage import SQLiteStorage
+        except ImportError:
+            return
+        for name in names:
+            if not name:
+                continue
+            try:
+                SQLiteStorage.delete_run(project, name)
+            except Exception:  # noqa: BLE001 — replace is best-effort before a fresh log
+                continue
 
 
 def write_trackio_config(config: Path, dest: Path, *, project: str, run_name: str) -> None:

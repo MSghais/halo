@@ -69,6 +69,41 @@ class PublishTrackioRunTests(unittest.TestCase):
             )
         )
 
+    def test_halo_trackio_name_stable_vs_unique(self):
+        from posttrain.launch import filesystem_run_id, trackio_run_name
+
+        arm = "sft_math_ministral3_8b_instruct"
+        self.assertEqual(trackio_run_name(arm, mode="stable"), arm)
+        rid = filesystem_run_id(arm)
+        self.assertTrue(rid.startswith(f"{arm}@"), rid)
+        self.assertEqual(trackio_run_name(arm, mode="unique", run_id=rid), rid)
+
+    def test_replace_trackio_runs_removes_train_and_score_arms(self):
+        import trackio
+        from trackio.sqlite_storage import SQLiteStorage
+
+        from posttrain.launch import _trackio_dir, replace_trackio_runs
+
+        db = Path(tempfile.mkdtemp()) / "trackio"
+        names = ["minicpm5-1b_math_qlora", "minicpm5-1b_math_qlora_base", "minicpm5-1b_math_qlora_tuned"]
+        with _trackio_dir(db):
+            for name in names:
+                trackio.init(
+                    project="halo-small-train",
+                    name=name,
+                    config={"arm": name.rsplit("_", 1)[-1]},
+                    space_id=None,
+                    embed=False,
+                    auto_log_gpu=False,
+                    auto_log_cpu=False,
+                )
+                trackio.log({"loss": 1.0}, step=0)
+                trackio.finish()
+            replace_trackio_runs("halo-small-train", names)
+            for name in names:
+                self.assertIsNone(SQLiteStorage.get_run_config("halo-small-train", name), name)
+                self.assertEqual(SQLiteStorage.get_logs("halo-small-train", name), [])
+
 
 if __name__ == "__main__":
     unittest.main()

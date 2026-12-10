@@ -74,6 +74,12 @@ def _add_train_flags(p: argparse.ArgumentParser) -> None:
         default="tensorboard,trackio",
         help="tensorboard,trackio or none. trackio writes small_train/runs/trackio",
     )
+    p.add_argument(
+        "--trackio-run",
+        default="stable",
+        choices=cells.TRACKIO_RUN_MODES,
+        help="stable (default): overwrite the same Trackio name; unique: stamp a new run",
+    )
     p.add_argument("--full-fp32", action="store_true",
                    help="full FT with fp32 master weights + AdamW (needs ~16 B/param; default "
                         "locally is bf16 weights + 8-bit AdamW)")
@@ -124,6 +130,7 @@ def _cfg(args: argparse.Namespace, *, domain: str | None, sources: list[str] | N
         halo_only=args.halo_only, seed=args.seed, tag=args.tag, save_model=save_model,
         eval_points=args.eval_points, logging_steps=args.logging_steps,
         lr_scheduler=args.lr_scheduler, warmup_ratio=args.warmup_ratio, report_to=args.report_to,
+        trackio_run=args.trackio_run,
         full_bf16=not args.full_fp32, data_mode=args.data_mode,
         shuffle_buffer=args.shuffle_buffer, stream_timeout=args.stream_timeout,
         max_shards=args.max_shards, refresh_data=args.refresh_data,

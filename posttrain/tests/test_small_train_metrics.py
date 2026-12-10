@@ -55,6 +55,15 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(source_only["domain"], "math")
         self.assertEqual(source_only["arm"], "base")
 
+    def test_stable_trackio_name_has_no_stamp_unique_keeps_filesystem_stamp(self):
+        cfg = {"domain": "math", "student": "minicpm5-1b", "mode": "qlora", "trackio_run": "stable"}
+        fs_id = cells.run_id(cfg)
+        self.assertTrue(fs_id.startswith("minicpm5-1b_math_qlora_"), fs_id)
+        self.assertNotEqual(cells.trackio_run_name(cfg), fs_id)
+        self.assertEqual(cells.trackio_run_name(cfg), "minicpm5-1b_math_qlora")
+        unique = {**cfg, "trackio_run": "unique", "run_id": fs_id}
+        self.assertEqual(cells.trackio_run_name(unique), fs_id)
+
 
 if __name__ == "__main__":
     unittest.main()

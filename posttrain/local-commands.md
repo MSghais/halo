@@ -203,11 +203,11 @@ bash local-commands.sh trackio             # dashboard at http://127.0.0.1:7860
 Output files: `small_train/results/<tag>.{md,csv,json}`, `small_train/runs/<run id>/result.json`, and the
 latest logs `small_train/runs/last-baseline.log` and `last-train.log`.
 
-**Trackio.** Runs are named `<model>_<domain>[_src-<sources>]_<mode>_<MMDD-HHMMSS>`. Each finished
-run also adds `<name>_base` and `<name>_tuned`; select those two for bar charts under `score/`
-(held-out loss, benchmark scores). Select the plain run name for training curves. Use **Group by**
-`domain` in the sidebar: it covers the training run and the `_base` / `_tuned` arms
-(`student` and `arm` work the same way).
+**Trackio.** By default (`--trackio-run stable`) the sidebar name is
+`<model>_<domain>[_src-<sources>]_<mode>` with no stamp: re-running the same recipe
+overwrites that run and its `_base` / `_tuned` score arms. Pass `--trackio-run unique`
+to keep stamped history. Artifact folders under `runs/` stay stamped either way. Use
+**Group by** `domain` in the sidebar for train curves and score arms.
 
 How to read a run:
 
