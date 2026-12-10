@@ -1,4 +1,4 @@
-"""Claim extraction must not send quotation delimiters to web search."""
+"""Claim extraction and seed-span entailment for grounded answers."""
 
 from __future__ import annotations
 
@@ -6,7 +6,13 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from posttrain.synth.claims import extract_claims, verify_claims
+from posttrain.synth.claims import (
+    claim_supported,
+    claim_supported_by_span,
+    extract_claims,
+    verify_claims,
+    verify_claims_against_span,
+)
 
 
 class ClaimExtractionTests(unittest.TestCase):
@@ -43,6 +49,52 @@ class ClaimExtractionTests(unittest.TestCase):
 
     def test_numeric_claim_is_not_discarded(self):
         self.assertEqual(extract_claims("2."), ["2."])
+
+
+class SpanEntailmentTests(unittest.TestCase):
+    def test_claim_taken_from_span_passes(self):
+        span = "La franchise s'élève à 150 euros par sinistre."
+        self.assertTrue(
+            claim_supported_by_span(
+                "La franchise s'élève à 150 euros par sinistre.",
+                span,
+            )
+        )
+        result = verify_claims_against_span(
+            assistant="D'après WEB-1: La franchise s'élève à 150 euros par sinistre.",
+            support_span=span,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["method"], "span_claim_support")
+
+    def test_number_absent_from_span_fails(self):
+        span = "La franchise s'élève à 150 euros par sinistre."
+        self.assertFalse(
+            claim_supported_by_span(
+                "La franchise s'élève à 999 euros par sinistre.",
+                span,
+            )
+        )
+        result = verify_claims_against_span(
+            assistant="La franchise s'élève à 999 euros par sinistre.",
+            support_span=span,
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["detail"], "unsupported_claim")
+
+    def test_overlap_with_a_different_page_is_not_enough(self):
+        # Lexical overlap on another page would pass claim_supported; span check refuses.
+        claim = "La franchise s'élève à 150 euros."
+        other = SimpleNamespace(
+            markdown="La franchise s'élève à 150 euros dans un autre texte.",
+            url="https://example.com/other",
+            sha256="other",
+        )
+        ok_page, _, _ = claim_supported(claim, [other])
+        self.assertTrue(ok_page)
+        self.assertFalse(
+            claim_supported_by_span(claim, "Le contrat couvre l'incendie uniquement.")
+        )
 
 
 if __name__ == "__main__":

@@ -119,9 +119,34 @@ class GenerateCodeTests(unittest.TestCase):
         self.assertEqual([s["kept"] for s in side], [False, True])
         self.assertEqual(side[1]["gold"], "[2, 6]")
         self.assertEqual(side[1]["task_type"], "output_prediction")
-        # Execution decided both verdicts, so both RL exports and DPO can use them.
+        # Execution decided both verdicts for offline GRPO; DPO needs student rollouts.
         self.assertEqual(build_grpo_offline_rows(side)[0]["rewards"], [0.0, 1.0])
-        self.assertEqual(build_dpo_rows(side)[0]["rejected"][0]["content"], "guess\nFinal: [2, 4, 6]")
+        self.assertEqual(build_dpo_rows(side), [])
+        side_with_student = [dict(side[0]), dict(side[1])]
+        side_with_student[0]["check"] = {
+            **side[0]["check"],
+            "student": {
+                "method": "student_pass_at_k",
+                "ok": True,
+                "pass_rate": 0.5,
+                "rollouts": [
+                    {
+                        "text": "guess\nFinal: [2, 4, 6]",
+                        "verdict": "mismatch",
+                        "length": len("guess\nFinal: [2, 4, 6]"),
+                    },
+                    {
+                        "text": "trace\nFinal: [2, 6]",
+                        "verdict": "match",
+                        "length": len("trace\nFinal: [2, 6]"),
+                    },
+                ],
+            },
+        }
+        self.assertEqual(
+            build_dpo_rows(side_with_student)[0]["rejected"][0]["content"],
+            "guess\nFinal: [2, 4, 6]",
+        )
         self.assertEqual(build_prompts_rows(side)[0]["answer"], "[2, 6]")
         self.assertNotIn("license", side[0]["source"])  # generated rows carry no source licence
 

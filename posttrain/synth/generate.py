@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.code import generate_code
 from posttrain.synth.config import apply_cli_overrides, load_config
 from posttrain.synth.export import write_exports, write_jsonl
@@ -177,11 +178,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("template generation refuses evaluation splits; use training data")
             if args.category is not None and not args.category_field:
                 raise ValueError("--category requires --category-field")
-            if cfg.publish.enabled and not args.source_license:
-                raise ValueError(
-                    "custom template datasets need --source-license before publishing; "
-                    "check the source terms or pass --no-publish"
-                )
+            require_publishable_license(args.dataset, args.source_license)
             template_source = {
                 "dataset": args.dataset,
                 "config": args.dataset_config,

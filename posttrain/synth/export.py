@@ -104,34 +104,75 @@ def _answer_verdict(attempt: Mapping[str, Any]) -> str | None:
     return str(check_template_answer(assistant, gold)["verdict"])
 
 
-def _reliably_rejected(attempt: Mapping[str, Any]) -> bool:
-    """A rejected attempt is a safe DPO 'rejected' side only when a program or the judge said wrong."""
-    verdict = _answer_verdict(attempt)
-    detail = (attempt.get("check") or {}).get("detail")
-    return verdict is None or verdict == "mismatch" or detail == "judge_rejected"
+MAX_LENGTH_RATIO = 1.5
+
+
+def _student_rollouts(attempts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Collect program-checked student rollouts from any attempt that scored pass@k."""
+    for attempt in attempts:
+        check = attempt.get("check") if isinstance(attempt.get("check"), dict) else {}
+        student = check.get("student") if isinstance(check.get("student"), dict) else {}
+        rollouts = student.get("rollouts")
+        if isinstance(rollouts, list) and rollouts:
+            return [dict(r) for r in rollouts if isinstance(r, Mapping)]
+    return []
+
+
+def _length_matched_pair(
+    rollouts: Sequence[Mapping[str, Any]],
+) -> tuple[str, str, float] | None:
+    """Shortest program match paired with the closest-length mismatch, or None."""
+    matches = [
+        r
+        for r in rollouts
+        if str(r.get("verdict") or "") == "match" and str(r.get("text") or "").strip()
+    ]
+    mismatches = [
+        r
+        for r in rollouts
+        if str(r.get("verdict") or "") == "mismatch" and str(r.get("text") or "").strip()
+    ]
+    if not matches or not mismatches:
+        return None
+    chosen = min(matches, key=lambda r: int(r.get("length") or len(str(r.get("text") or ""))))
+    chosen_text = str(chosen.get("text") or "")
+    chosen_len = max(1, int(chosen.get("length") or len(chosen_text)))
+    rejected = min(
+        mismatches,
+        key=lambda r: abs(int(r.get("length") or len(str(r.get("text") or ""))) - chosen_len),
+    )
+    reject_text = str(rejected.get("text") or "")
+    reject_len = max(1, int(rejected.get("length") or len(reject_text)))
+    longer = max(chosen_len, reject_len)
+    shorter = min(chosen_len, reject_len)
+    ratio = longer / shorter
+    if ratio > MAX_LENGTH_RATIO:
+        return None
+    return chosen_text, reject_text, ratio
 
 
 def build_dpo_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """One preference pair per id that has a kept and a rejected sample."""
+    """One preference pair per id from length-matched student match/mismatch rollouts.
+
+    Teacher sidecar attempts never become DPO rows. Groups without student rollouts
+    (no ``--score-student`` / ``synth.filter``) export nothing.
+    """
     rows: list[dict[str, Any]] = []
     for rid, attempts in group_by_id(sidecar).items():
-        kept = [a for a in attempts if a.get("kept")]
-        rejected = [a for a in attempts if not a.get("kept") and _reliably_rejected(a)]
-        if not kept or not rejected:
+        rollouts = _student_rollouts(attempts)
+        pair = _length_matched_pair(rollouts)
+        if pair is None:
             continue
-        chosen_side = kept[0]
-        reject_side = rejected[0]
-        chosen_text = chosen_side.get("assistant") or ""
-        reject_text = reject_side.get("assistant") or ""
-        if not str(chosen_text).strip() or not str(reject_text).strip():
-            continue
+        chosen_text, reject_text, length_ratio = pair
+        head = next((a for a in attempts if a.get("kept")), attempts[0])
         row = {
             "id": rid,
-            "prompt": _user_prompt(chosen_side),
-            "chosen": _assistant_turn(str(chosen_text)),
-            "rejected": _assistant_turn(str(reject_text)),
+            "prompt": _user_prompt(head),
+            "chosen": _assistant_turn(chosen_text),
+            "rejected": _assistant_turn(reject_text),
+            "length_ratio": length_ratio,
         }
-        row.update(_meta_from_side(chosen_side))
+        row.update(_meta_from_side(head))
         rows.append(row)
     return rows
 

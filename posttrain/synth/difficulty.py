@@ -133,18 +133,23 @@ def score_pass_at_k(
     temperature: float,
     max_tokens: int,
 ) -> dict[str, Any]:
-    """Draw k student answers; score each with check_template_answer against gold."""
+    """Draw k student answers; score each with check_template_answer against gold.
+
+    Each rollout is stored as ``{text, verdict, length}`` so DPO can pair on-policy
+    match/mismatch texts without reusing teacher attempts.
+    """
     k = max(1, int(k))
     n_pass = 0
     n_unverifiable = 0
     finals: list[str | None] = []
+    rollouts: list[dict[str, Any]] = []
     msgs = [
         {"role": "system", "content": STUDENT_SYSTEM},
         {"role": "user", "content": f"Question:\n{question}"},
     ]
     teacher: dict[str, Any] | None = None
     for i in range(k):
-        text = client.complete(msgs, temperature=temperature, max_tokens=max_tokens)
+        text = client.complete(msgs, temperature=temperature, max_tokens=max_tokens) or ""
         if teacher is None:
             provider, served = resolve_served(spec)
             endpoint = getattr(client, "endpoint", None)
@@ -158,9 +163,17 @@ def score_pass_at_k(
                 provider=str(provider),
                 model=str(served),
             )
-        check = check_template_answer(text or "", gold)
+        check = check_template_answer(text, gold)
+        verdict = str(check["verdict"])
         finals.append(check.get("final"))
-        if check["verdict"] == "unverifiable":
+        rollouts.append(
+            {
+                "text": text,
+                "verdict": verdict,
+                "length": len(text),
+            }
+        )
+        if verdict == "unverifiable":
             n_unverifiable += 1
         elif check["ok"]:
             n_pass += 1
@@ -180,6 +193,7 @@ def score_pass_at_k(
             "n_unverifiable": n_unverifiable,
             "difficulty": None,
             "finals": finals,
+            "rollouts": rollouts,
             "student": teacher,
         }
     # Only program-checked samples count: a judge-only answer says nothing about difficulty.
@@ -194,6 +208,7 @@ def score_pass_at_k(
         "n_unverifiable": n_unverifiable,
         "difficulty": difficulty,
         "finals": finals,
+        "rollouts": rollouts,
         "student": teacher,
     }
 

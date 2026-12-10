@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from posttrain.datasets.fr_regulated.build_examples import ABSENT_TOPICS, PERSONAS, parse_sections
+from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.meta import domain_spec, load_taxonomy, stamp_seed_meta
 from posttrain.websearch.sanitize import sanitize_markdown
 from posttrain.websearch.types import Page
@@ -279,7 +280,7 @@ def _page_to_seed(
             "section_title": page.title or topic,
             "source": {
                 "url": page.url,
-                "license": page.license,
+                "license": _seed_license(page),
                 "sha256": page.sha256,
                 "fetched_at": page.fetched_at,
                 "query": query,
@@ -294,6 +295,26 @@ def _page_to_seed(
     return seed
 
 
+def _seed_license(page: Page) -> str | None:
+    """Publishable licence label, or None when missing / non-commercial (abstain fallback)."""
+    try:
+        return require_publishable_license(page.url or "web-page", page.license)
+    except ValueError:
+        return None
+
+
+def _publishable_pages(pages: Sequence[Page]) -> list[Page]:
+    """Allowlisted pages whose licence label passes require_publishable_license."""
+    out: list[Page] = []
+    for page in pages:
+        if not page.allowed or not (sanitize_markdown(page.markdown or "")).strip():
+            continue
+        if _seed_license(page) is None:
+            continue
+        out.append(page)
+    return out
+
+
 def classify_leaf_pages(
     pages: Sequence[Page],
     *,
@@ -303,7 +324,7 @@ def classify_leaf_pages(
     templates: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Turn fetched pages for one leaf into answer or abstain seeds."""
-    usable = [p for p in pages if p.allowed and (sanitize_markdown(p.markdown or "")).strip()]
+    usable = _publishable_pages(pages)
     if not usable or pages_conflict(pages):
         # Thin or conflicting evidence → one abstain seed (use best available page text).
         page = usable[0] if usable else (

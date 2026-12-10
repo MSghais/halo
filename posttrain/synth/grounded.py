@@ -18,8 +18,9 @@ from posttrain.datasets.fr_regulated.build_examples import (
     slim_row,
 )
 from posttrain.datasets.fr_regulated.verify import check_row
+from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.check import check_refuse_or_abstain
-from posttrain.synth.claims import verify_claims
+from posttrain.synth.claims import verify_claims_against_span
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
 from posttrain.synth.teachers import RoleClients, classify_label_behavior, run_grounded_chain
@@ -117,7 +118,9 @@ def section_seeds(
                     "source": {
                         "doc_id": doc["doc_id"],
                         "path": doc.get("path"),
-                        "license": "Apache-2.0",
+                        "license": require_publishable_license(
+                            str(doc["doc_id"]), "Apache-2.0"
+                        ),
                     },
                 },
                 domain=domain,
@@ -149,6 +152,10 @@ def fetch_web_seeds(
         body = sanitize_markdown(page.markdown or "")
         if not page.allowed or not body.strip():
             continue
+        try:
+            license_label = require_publishable_license(page.url, page.license)
+        except ValueError:
+            continue
         # Invent a citation-like heading so verify can see an id in the excerpt.
         cid = f"WEB-{i + 1}"
         excerpt = f"## {cid} — {page.title or 'page'}\n\n{body}"
@@ -168,7 +175,7 @@ def fetch_web_seeds(
                     "question": None,
                     "source": {
                         "url": page.url,
-                        "license": page.license,
+                        "license": license_label,
                         "sha256": page.sha256,
                         "fetched_at": page.fetched_at,
                         "query": query,
@@ -194,11 +201,6 @@ def require_train_doc(domain: str, doc_id: str, holdout_ids: set[str] | None = N
     raise ValueError(
         f"train doc {doc_id!r} not found under datasets/fr_regulated/documents/{domain}/train/"
     )
-
-
-def _is_web_seed(seed: Mapping[str, Any]) -> bool:
-    source = seed.get("source") or {}
-    return bool(isinstance(source, dict) and source.get("url"))
 
 
 def generate_grounded(
@@ -269,7 +271,6 @@ def generate_grounded(
     source_bits: set[str] = set()
     sample_all = bool(cfg.limits.sample_all)
     use_judge = bool(cfg.limits.judge)
-    claim_domains = list(web_block(domain).get("domains") or DEFAULT_WEB_DOMAINS)
     for raw in seed_list:
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="grounded")
         doc_key = str(seed.get("doc_id") or "")
@@ -338,14 +339,11 @@ def generate_grounded(
                 if not classified["ok"]:
                     ok = False
                     detail_parts.append(str(classified["detail"]))
-            # Web answer rows: every factual claim must appear in retrieved allowlisted text.
-            if ok and label == "answer" and _is_web_seed(seed):
-                claim_client = client or open_client()
-                claim_check = verify_claims(
+            # Answer rows: every factual claim must be entailed by the seed support span.
+            if ok and label == "answer":
+                claim_check = verify_claims_against_span(
                     assistant=assistant,
-                    search_client=claim_client,
-                    domains=claim_domains,
-                    max_pages=cfg.limits.max_pages,
+                    support_span=span,
                 )
                 if not claim_check["ok"]:
                     ok = False
@@ -354,7 +352,7 @@ def generate_grounded(
             if classified is not None:
                 check_method += "+llm_label"
             if claim_check is not None:
-                check_method += "+web_claims"
+                check_method += "+span_claims"
             side = {
                 "id": rid,
                 "mode": "grounded",

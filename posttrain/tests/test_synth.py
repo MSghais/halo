@@ -965,6 +965,78 @@ class GroundedTests(unittest.TestCase):
         self.assertEqual(len(seeds), 1)
         self.assertIn("legifrance.gouv.fr", seeds[0]["source"]["url"])
 
+    def test_noncommercial_allowlisted_page_never_becomes_seed(self):
+        class FakeBackend:
+            name = "fake"
+
+            @property
+            def usage(self):
+                return {"calls": 0, "credits": 0}
+
+            def search(self, query, *, max_results, domains, depth):
+                return [SearchHit("https://www.legifrance.gouv.fr/nc", "NC", "s", 0.9)]
+
+            def extract(self, urls, *, depth):
+                return [
+                    Page(
+                        u,
+                        "t",
+                        "# Corps\n\nTexte.",
+                        "fake",
+                        "t",
+                        "h" * 64,
+                        license="cc-by-nc-sa-4.0",
+                        allowed=True,
+                    )
+                    for u in urls
+                ]
+
+        from posttrain.synth.grounded import fetch_web_seeds
+
+        client = SearchClient(
+            FakeBackend(),
+            cache_dir=None,
+            policy=LicensePolicy({"legifrance.gouv.fr": "cc-by-nc-sa-4.0"}),
+        )
+        seeds = fetch_web_seeds(
+            domain="insurance", query="assurance", max_pages=5, search_client=client
+        )
+        self.assertEqual(seeds, [])
+
+    def test_generate_template_refuses_missing_source_license(self):
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        roles = RoleClients(
+            specs=resolve_roles(cfg),
+            clients={
+                "question": FakeCompleter(["Final: 1"]),
+                "reasoning": FakeCompleter(["Final: 1"]),
+                "answer": FakeCompleter(["Final: 1"]),
+            },
+            temperature=0.0,
+            max_tokens=64,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = RunWriter.open("physics", root=Path(tmp))
+            with self.assertRaisesRegex(ValueError, "missing license|unresolved license"):
+                with writer:
+                    generate_template(
+                        domain="physics",
+                        cfg=cfg,
+                        roles=roles,
+                        writer=writer,
+                        source={
+                            "dataset": "fake/hub",
+                            "config": None,
+                            "split": "train",
+                            "revision": None,
+                            "question_field": "question",
+                            "answer_field": "answer",
+                            "category_field": None,
+                            "category": None,
+                            "source_license": None,
+                        },
+                    )
+
 
 class ExportTests(unittest.TestCase):
     def _sidecar(self) -> list[dict]:
@@ -1000,12 +1072,63 @@ class ExportTests(unittest.TestCase):
         ]
 
     def test_dpo_needs_kept_and_rejected(self):
-        rows = build_dpo_rows(self._sidecar())
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["chosen"][0]["content"], "Because.\nFinal: 4")
-        self.assertEqual(rows[0]["rejected"][0]["content"], "Final: 5")
-        self.assertEqual(rows[0]["topic"], "physics")
+        # Teacher-only sidecar attempts never become DPO pairs.
+        self.assertEqual(build_dpo_rows(self._sidecar()), [])
         self.assertEqual(build_dpo_rows([self._sidecar()[1]]), [])
+
+    @staticmethod
+    def _with_student_rollouts(side: list[dict], rollouts: list[dict]) -> list[dict]:
+        out = []
+        for i, row in enumerate(side):
+            copy = dict(row)
+            check = dict(copy.get("check") or {})
+            if i == 0:
+                check["student"] = {
+                    "method": "student_pass_at_k",
+                    "ok": True,
+                    "pass_rate": 0.5,
+                    "difficulty": "medium",
+                    "rollouts": rollouts,
+                }
+            copy["check"] = check
+            out.append(copy)
+        return out
+
+    def test_dpo_from_length_matched_student_rollouts(self):
+        short_ok = "Final: 4"
+        short_bad = "Final: 5"
+        long_ok = "Because the sum is four.\n" * 20 + "Final: 4"
+        side = self._with_student_rollouts(
+            self._sidecar(),
+            [
+                {"text": short_bad, "verdict": "mismatch", "length": len(short_bad)},
+                {"text": short_ok, "verdict": "match", "length": len(short_ok)},
+            ],
+        )
+        rows = build_dpo_rows(side)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["chosen"][0]["content"], short_ok)
+        self.assertEqual(rows[0]["rejected"][0]["content"], short_bad)
+        self.assertLessEqual(rows[0]["length_ratio"], 1.5)
+        self.assertEqual(rows[0]["topic"], "physics")
+
+        all_correct = self._with_student_rollouts(
+            self._sidecar(),
+            [
+                {"text": short_ok, "verdict": "match", "length": len(short_ok)},
+                {"text": short_ok + " ", "verdict": "match", "length": len(short_ok) + 1},
+            ],
+        )
+        self.assertEqual(build_dpo_rows(all_correct), [])
+
+        length_skewed = self._with_student_rollouts(
+            self._sidecar(),
+            [
+                {"text": short_bad, "verdict": "mismatch", "length": len(short_bad)},
+                {"text": long_ok, "verdict": "match", "length": len(long_ok)},
+            ],
+        )
+        self.assertEqual(build_dpo_rows(length_skewed), [])
 
     def test_prompts_never_embed_gold(self):
         rows = build_prompts_rows(self._sidecar())
@@ -1018,9 +1141,17 @@ class ExportTests(unittest.TestCase):
     def test_grpo_offline_rewards_and_write_exports(self):
         rows = build_grpo_offline_rows(self._sidecar())
         self.assertEqual(rows[0]["rewards"], [0.0, 1.0])
+        short_ok = "Final: 4"
+        short_bad = "Final: 5"
+        side = self._with_student_rollouts(
+            self._sidecar(),
+            [
+                {"text": short_bad, "verdict": "mismatch", "length": len(short_bad)},
+                {"text": short_ok, "verdict": "match", "length": len(short_ok)},
+            ],
+        )
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            side = self._sidecar()
             (out / "sidecar.jsonl").write_text(
                 "\n".join(json.dumps(r) for r in side) + "\n", encoding="utf-8"
             )
@@ -1074,20 +1205,30 @@ class VerdictExportTests(unittest.TestCase):
                 "assistant": assistant, "kept": kept, "domain": "math", "mode": "template",
                 "check": {"method": "final_answer", **check}}
 
-    def test_dpo_never_uses_an_unchecked_or_misjudged_rejection(self):
-        # The live run's DPO pair: a correct answer rejected by the first-number rule (1 vs 2).
-        gold = r"\mathcal{L}\left\{\frac{\sin t-t\cos t}{2}\right\}"
-        legacy_reject = self._attempt(0, "Final: 1/(s^2+1)^2 = L{(sin t - t cos t)/2}", gold,
-                                      {"ok": False, "detail": "gold_mismatch"}, False)
-        kept = self._attempt(1, "Final: L(sin t - t cos t) = 2/(s^2+1)^2", gold,
-                             {"ok": True, "verdict": "unverifiable"}, True)
-        self.assertEqual(build_dpo_rows([legacy_reject, kept]), [])
-        judged = {**legacy_reject, "check": {"method": "final_answer", "ok": False,
-                                             "verdict": "unverifiable", "detail": "judge_rejected"}}
-        self.assertEqual(len(build_dpo_rows([judged, kept])), 1)
+    def test_dpo_never_uses_teacher_attempts(self):
+        # Teacher match/mismatch pairs are not DPO rows; only student rollouts are.
         wrong = self._attempt(0, "Final: 41", "42", {"ok": False, "verdict": "mismatch"}, False)
         right = self._attempt(1, "Final: 42", "42", {"ok": True, "verdict": "match"}, True)
-        self.assertEqual(len(build_dpo_rows([wrong, right])), 1)
+        self.assertEqual(build_dpo_rows([wrong, right]), [])
+        with_rollouts = dict(right)
+        with_rollouts["check"] = {
+            "method": "final_answer",
+            "ok": True,
+            "verdict": "match",
+            "student": {
+                "method": "student_pass_at_k",
+                "ok": True,
+                "pass_rate": 0.5,
+                "rollouts": [
+                    {"text": "Final: 41", "verdict": "mismatch", "length": 9},
+                    {"text": "Final: 42", "verdict": "match", "length": 9},
+                ],
+            },
+        }
+        rows = build_dpo_rows([wrong, with_rollouts])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["chosen"][0]["content"], "Final: 42")
+        self.assertEqual(rows[0]["rejected"][0]["content"], "Final: 41")
 
     def test_rl_exports_skip_answers_no_program_can_score(self):
         gold = r"\mathcal{L}\left\{\frac{\sin t-t\cos t}{2}\right\}"
@@ -1266,27 +1407,53 @@ class PublishTests(unittest.TestCase):
                 encoding="utf-8",
             )
             side.write_text(
-                json.dumps(
-                    {
-                        "id": "phys-00000",
-                        "kept": True,
-                        "sample": 0,
-                        "question": "q",
-                        "gold": "1",
-                        "assistant": "Final: 1",
-                        "check": {
-                            "method": "final_answer",
-                            "ok": True,
-                            "verdict": "match",
-                        },
-                        "domain": "physics",
-                        "mode": "template",
-                        "topic": "physics",
-                        "difficulty": "easy",
-                        "difficulty_seed": "easy",
-                        "source": {"hub": "test", "license": "apache-2.0"},
-                        "teachers": {"reasoning": {"name": "deepseek-v4-flash"}},
-                    }
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "id": "phys-00000",
+                                "kept": False,
+                                "sample": 0,
+                                "question": "q",
+                                "gold": "1",
+                                "assistant": "Final: 0",
+                                "check": {
+                                    "method": "final_answer",
+                                    "ok": False,
+                                    "verdict": "mismatch",
+                                },
+                                "domain": "physics",
+                                "mode": "template",
+                                "topic": "physics",
+                                "difficulty": "easy",
+                                "difficulty_seed": "easy",
+                                "source": {"hub": "test", "license": "apache-2.0"},
+                                "teachers": {"reasoning": {"name": "deepseek-v4-flash"}},
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "id": "phys-00000",
+                                "kept": True,
+                                "sample": 1,
+                                "question": "q",
+                                "gold": "1",
+                                "assistant": "Final: 1",
+                                "check": {
+                                    "method": "final_answer",
+                                    "ok": True,
+                                    "verdict": "match",
+                                },
+                                "domain": "physics",
+                                "mode": "template",
+                                "topic": "physics",
+                                "difficulty": "easy",
+                                "difficulty_seed": "easy",
+                                "source": {"hub": "test", "license": "apache-2.0"},
+                                "teachers": {"reasoning": {"name": "deepseek-v4-flash"}},
+                            }
+                        ),
+                    ]
                 )
                 + "\n",
                 encoding="utf-8",
@@ -1565,85 +1732,40 @@ class WebCoverageTests(unittest.TestCase):
             },
         }
 
-        class FakeBackend:
-            name = "fake"
+        grounded_reply = f"D'après WEB-1: {span}"
+        invented_reply = "D'après WEB-1: La franchise s'élève à 999 euros par sinistre."
 
-            @property
-            def usage(self):
-                return {"calls": 0, "credits": 0}
+        def _run(reply: str) -> tuple[dict, list[dict]]:
+            roles = RoleClients(
+                specs=resolve_roles(cfg),
+                clients={
+                    "question": FakeCompleter([reply]),
+                    "reasoning": FakeCompleter([reply]),
+                    "answer": FakeCompleter([reply]),
+                },
+                temperature=0.0,
+                max_tokens=128,
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                writer = RunWriter.open("insurance", root=Path(tmp))
+                with writer:
+                    summary = generate_grounded(
+                        domain="insurance",
+                        doc_id="conditions_generales",
+                        cfg=cfg,
+                        roles=roles,
+                        writer=writer,
+                        seeds=[seed],
+                    )
+                side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
+            return summary, side
 
-            def search(self, query, *, max_results, domains, depth):
-                return [SearchHit("https://www.legifrance.gouv.fr/x", "X", "s", 0.9)]
-
-            def extract(self, urls, *, depth):
-                # Supported path: page holds the claim words. Unsupported: unrelated body.
-                body = span if getattr(self, "support", True) else "Texte sans rapport avec le montant."
-                return [
-                    Page(u, "t", body, "fake", "t", "d" * 64, license="etalab-open-licence-2.0", allowed=True)
-                    for u in urls
-                ]
-
-        backend = FakeBackend()
-        client = SearchClient(
-            backend,
-            cache_dir=None,
-            policy=LicensePolicy({"legifrance.gouv.fr": "etalab-open-licence-2.0"}),
-        )
-        reply = f"D'après WEB-1: {span}"
-        roles = RoleClients(
-            specs=resolve_roles(cfg),
-            clients={
-                "question": FakeCompleter([reply]),
-                "reasoning": FakeCompleter([reply]),
-                "answer": FakeCompleter([reply]),
-            },
-            temperature=0.0,
-            max_tokens=128,
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            writer = RunWriter.open("insurance", root=Path(tmp))
-            with writer:
-                summary = generate_grounded(
-                    domain="insurance",
-                    doc_id="conditions_generales",
-                    cfg=cfg,
-                    roles=roles,
-                    writer=writer,
-                    seeds=[seed],
-                    search_client=client,
-                )
-            side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
+        summary, side = _run(grounded_reply)
         self.assertEqual(summary["kept"], 1)
         self.assertTrue(side[0]["check"]["claims"]["ok"])
+        self.assertEqual(side[0]["check"]["claims"]["method"], "span_claim_support")
 
-        backend.support = False
-        roles2 = RoleClients(
-            specs=resolve_roles(cfg),
-            clients={
-                "question": FakeCompleter([reply]),
-                "reasoning": FakeCompleter([reply]),
-                "answer": FakeCompleter([reply]),
-            },
-            temperature=0.0,
-            max_tokens=128,
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            writer = RunWriter.open("insurance", root=Path(tmp))
-            with writer:
-                summary2 = generate_grounded(
-                    domain="insurance",
-                    doc_id="conditions_generales",
-                    cfg=cfg,
-                    roles=roles2,
-                    writer=writer,
-                    seeds=[seed],
-                    search_client=SearchClient(
-                        backend,
-                        cache_dir=None,
-                        policy=LicensePolicy({"legifrance.gouv.fr": "etalab-open-licence-2.0"}),
-                    ),
-                )
-            side2 = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
+        summary2, side2 = _run(invented_reply)
         self.assertEqual(summary2["kept"], 0)
         self.assertFalse(side2[0]["check"]["claims"]["ok"])
 
@@ -1828,6 +1950,10 @@ class FilterTests(unittest.TestCase):
         self.assertTrue(by_id["mid-id"]["check"]["student"]["keep_band"])
         self.assertFalse(by_id["easy-id"]["check"]["student"]["keep_band"])
         self.assertEqual(by_id["mid-id"]["difficulty_student"], "medium")
+        mid_rollouts = by_id["mid-id"]["check"]["student"]["rollouts"]
+        self.assertEqual(len(mid_rollouts), 2)
+        self.assertEqual({r["verdict"] for r in mid_rollouts}, {"match", "mismatch"})
+        self.assertTrue(all("text" in r and "length" in r for r in mid_rollouts))
         self.assertEqual(stats["dropped_hard"], 1)
         self.assertEqual(stats["dropped_easy"], 1)
         self.assertEqual(stats["kept_band_ids"], 1)

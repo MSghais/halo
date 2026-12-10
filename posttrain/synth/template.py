@@ -10,6 +10,7 @@ from typing import Any
 
 from datasets import load_dataset
 
+from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.controller import gate_template_row
@@ -169,6 +170,10 @@ def generate_template(
     else:
         if resolved_source is None:
             resolved_source = resolve_template_source(domain)
+        hub_id = str((resolved_source or {}).get("dataset") or domain)
+        require_publishable_license(
+            hub_id, (resolved_source or {}).get("source_license")
+        )
         stream = iter_hub_dataset(
             **resolved_source,
             domain=domain,
@@ -254,7 +259,7 @@ def generate_template(
     else:
         hub = (resolved_source or {}).get("dataset") or PHYSICS_HUB
         category = (resolved_source or {}).get("category") or domain
-        license_note = (resolved_source or {}).get("source_license") or "unknown-license"
+        license_note = (resolved_source or {}).get("source_license")
         source_note = f"{hub} train/{category} ({license_note})"
     log(
         f"done domain={domain} kept={writer.kept} attempted={writer.attempted} "
