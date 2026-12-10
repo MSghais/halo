@@ -30,6 +30,7 @@ import itertools
 import json
 import re
 import sys
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -555,6 +556,25 @@ def _offline_slice(src: Source, want: int) -> Path | None:
     return min(enough)[1] if enough else max(counted)[1]
 
 
+def resolve_split_counts(total: int, n_train: int, n_eval: int) -> tuple[int, int]:
+    """Resolve disjoint train/held-out counts; zero uses all remaining rows.
+
+    With both limits full, reserve one fifth for held-out evaluation.
+    """
+    if total < 2:
+        raise ValueError("need at least 2 rows for train+held-out")
+    if n_train < 0 or n_eval < 0:
+        raise ValueError("row limits must be nonnegative; 0 means full")
+    if n_train == 0:
+        heldout = min(n_eval, total - 1) if n_eval else max(1, total // 5)
+        return total - heldout, heldout
+    if n_eval == 0:
+        train = min(n_train, total - 1)
+        return train, total - train
+    heldout = min(n_eval, max(1, total // 5), total - 1)
+    return min(n_train, total - heldout), heldout
+
+
 def load_rows(
     src: Source,
     n_train: int,
@@ -566,11 +586,8 @@ def load_rows(
 ) -> tuple[list[dict], list[dict], dict]:
     """First n_train converted rows → train, next n_eval → held-out eval.
 
-    Order (auto): data files already in the HF hub cache, streamed from disk (no network,
-    no Arrow copy) → a saved slice from an earlier Hub stream → stream from the Hub (and
-    save the slice).     Hub streaming of an unfiltered source reads at most 5 × rows + 100 rows.
-    A source with train.filter keeps scanning until stream_timeout (cap 200_000
-    rows). The shuffle buffer is min(shuffle_buffer, 4 × rows needed).
+    Zero requests every remaining row. Full loads stream the complete Hub split,
+    bypassing partial caches, saved slices, scan caps and timeouts.
     """
     import time
 
@@ -580,6 +597,9 @@ def load_rows(
     limits = limits or DataLimits()
     if limits.mode not in DATA_MODES:
         raise ValueError(f"data mode must be one of {DATA_MODES}")
+    if n_train < 0 or n_eval < 0:
+        raise ValueError("row limits must be nonnegative; 0 means full")
+    full = n_train == 0 or n_eval == 0
     want = n_train + n_eval
     t0 = time.time()
     convert = make_converter(src)
@@ -591,12 +611,12 @@ def load_rows(
     def take(ds, timeout: float) -> list[dict]:
         nonlocal seen, bad, timed_out
         got: list[dict] = []
-        bar = tqdm(total=want, desc=f"  {src.entry_id}", unit="row", disable=not progress,
+        bar = tqdm(total=None if full else want, desc=f"  {src.entry_id}", unit="row", disable=not progress,
                    leave=False, dynamic_ncols=True)
         start = time.time()
         # Unfiltered sources stop after a few extra rows. Filtered sources (a category
         # inside a shared Hub set) keep scanning until the timeout, or this cap.
-        scan_cap = 200_000 if src.row_filter else want * 5 + 100
+        scan_cap = None if full else (200_000 if src.row_filter else want * 5 + 100)
         for row in itertools.islice(ds, scan_cap):
             seen += 1
             out = convert(dict(row))
@@ -606,7 +626,7 @@ def load_rows(
                 out["source"] = src.entry_id
                 got.append(out)
                 bar.update(1)
-                if len(got) >= want:
+                if not full and len(got) >= want:
                     break
             if timeout and time.time() - start > timeout:
                 timed_out = True
@@ -618,7 +638,7 @@ def load_rows(
 
     # 1) local hub-cache files (download mode fetches up to max_shards of them first)
     files: list[Path] = []
-    if limits.mode in ("auto", "download"):
+    if not full and limits.mode in ("auto", "download"):
         files = local_files(src)
         if not files and limits.mode == "download":
             files = download_files(src, limits)
@@ -634,8 +654,9 @@ def load_rows(
 
     # 2) saved slice, 3) Hub stream. Offline, a slice from another sample size is used
     # rather than failing the cell: the exact key includes the row count and seed.
-    buffer = min(limits.shuffle_buffer, max(100, 4 * want)) if limits.shuffle_buffer > 0 else 0
-    if rows is None and not limits.refresh:
+    buffer = (limits.shuffle_buffer if full else min(limits.shuffle_buffer, max(100, 4 * want))) \
+        if limits.shuffle_buffer > 0 else 0
+    if rows is None and not full and not limits.refresh:
         path = _slice_path(src, want, seed, buffer)
         if path.is_file():
             rows, origin = _read_slice(path), "saved-slice"
@@ -651,10 +672,11 @@ def load_rows(
         path = _slice_path(src, want, seed, buffer)
         cached = dataset_cache_bytes(src.hf_path)
         where = "not cached, downloading" if cached == 0 else "streaming"
-        log(f"[data] {src.entry_id}: {where} {want} rows from {src.hf_path}"
+        timeout = 0 if full else limits.stream_timeout
+        log(f"[data] {src.entry_id}: {where} {'all' if full else want} rows from {src.hf_path}"
             f"{(' [' + src.subset + ']') if src.subset else ''} @{src.split} "
             f"(cache {format_mb(cached)}, shuffle buffer {buffer}, "
-            f"timeout {limits.stream_timeout:.0f}s)")
+            f"timeout {timeout:.0f}s)")
         kw: dict[str, Any] = {"path": src.hf_path, "split": src.split, "streaming": True}
         if src.subset:
             kw["name"] = src.subset
@@ -663,19 +685,22 @@ def load_rows(
             ds = load_dataset(**kw)
             if buffer:
                 ds = ds.shuffle(seed=seed, buffer_size=buffer)
-            rows, origin = take(ds, limits.stream_timeout), "hub-stream"
+            rows, origin = take(ds, timeout), "hub-stream"
             del ds
         log(f"[data] {src.entry_id}: hub read {len(rows)} rows in {time.time() - started:.1f}s, "
             f"cache {format_mb(dataset_cache_bytes(src.hf_path))}")
-        if rows and not timed_out:
+        if rows and not timed_out and not full:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
     if not rows:
         raise ValueError(f"{src.entry_id}: 0 rows converted out of {seen} read ({origin})")
-    rows = rows[:want]
-    # Short source: keep the train/eval proportion rather than starving eval.
-    k = min(n_train, int(len(rows) * n_train / want)) if len(rows) < want else n_train
+    if full:
+        k = resolve_split_counts(len(rows), n_train, n_eval)[0]
+    else:
+        rows = rows[:want]
+        # Short source: keep the train/eval proportion rather than starving eval.
+        k = min(n_train, int(len(rows) * n_train / want)) if len(rows) < want else n_train
     stats = {
         "source": src.describe(),
         "origin": origin,
@@ -723,8 +748,7 @@ def load_jsonl_mix(
         raise SystemExit(f"{path}: need at least 2 rows for train+held-out")
     if len(rows) < n_train + n_eval:
         log(f"[data] jsonl has {len(rows)} rows; requested train={n_train} eval={n_eval}")
-    n_eval_use = min(n_eval, max(1, len(rows) // 5), len(rows) - 1)
-    n_train_use = min(n_train, len(rows) - n_eval_use)
+    n_train_use, n_eval_use = resolve_split_counts(len(rows), n_train, n_eval)
     train = rows[:n_train_use]
     evals = rows[n_train_use : n_train_use + n_eval_use]
     stats = [
@@ -752,6 +776,8 @@ def load_mix(
     """Equal share per source (n_train // k each). Returns (train, eval, per-source stats)."""
     import random
 
+    if n_train < 0 or n_eval < 0:
+        raise ValueError("row limits must be nonnegative; 0 means full")
     if not sources:
         raise SystemExit("no trainable sources resolved")
     k = len(sources)
@@ -762,13 +788,15 @@ def load_mix(
         try:
             tr, ev, st = load_rows(
                 src,
-                max(1, n_train // k),
-                max(1, n_eval // k),
+                max(1, n_train // k) if n_train else 0,
+                max(1, n_eval // k) if n_eval else 0,
                 seed=seed + i,
                 limits=limits,
                 progress=progress,
             )
         except Exception as exc:  # noqa: BLE001 — one bad source should not kill the mix
+            if n_train == 0 or n_eval == 0:
+                raise RuntimeError(f"full dataset load failed for {src.entry_id}") from exc
             stats.append({"source": src.describe(), "error": f"{type(exc).__name__}: {exc}"})
             print(f"warn: skip {src.entry_id}: {exc}", file=sys.stderr)
             continue
@@ -778,6 +806,21 @@ def load_mix(
     if not train:
         raise SystemExit("every source failed to load; see stats")
     random.Random(seed).shuffle(train)
+    if n_train and len(train) > n_train:
+        if n_eval == 0:
+            evals.extend(train[n_train:])
+        train = train[:n_train]
+    if n_eval and len(evals) > n_eval:
+        if n_train == 0:
+            train.extend(evals[n_eval:])
+        evals = evals[:n_eval]
+    train_counts = Counter(row.get("source") for row in train)
+    eval_counts = Counter(row.get("source") for row in evals)
+    source_ids = {source.describe(): source.entry_id for source in sources}
+    for stat in stats:
+        if "train" in stat:
+            source_id = source_ids[stat["source"]]
+            stat.update(train=train_counts[source_id], eval=eval_counts[source_id])
     return train, evals, stats
 
 

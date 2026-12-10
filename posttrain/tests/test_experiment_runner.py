@@ -157,6 +157,8 @@ class ExperimentRunnerTests(unittest.TestCase):
             ({"trackio": False}, False, True),
             ({"report_to_none": True}, False, True),
             ({"rerun_baseline": True}, True, False),
+            ({"train_limit": "100", "heldout_limit": "full", "eval_limit": "full"}, True, False),
+            ({"train_limit": "full", "heldout_limit": "10", "eval_limit": "7"}, True, False),
         )
         for extra, expect_trackio, expect_none in cases:
             with self.subTest(extra or "default"):
@@ -185,6 +187,7 @@ class ExperimentRunnerTests(unittest.TestCase):
             snapshots.append({
                 "trackio": state["request"]["trackio"],
                 "training_config": state["training_config"],
+                "eval_limit": state["eval_spec"]["limit"],
             })
 
         def score(root, state, subject, reuse_baseline=True):
@@ -210,6 +213,10 @@ class ExperimentRunnerTests(unittest.TestCase):
         self.assertEqual(spawn.call_args.kwargs["trackio"], expect_trackio)
         self.assertEqual(spawn.call_args.kwargs["report_to_none"], expect_none)
         self.assertFalse(spawn.call_args.kwargs["push_settings"]["push"])
+        self.assertEqual(spawn.call_args.kwargs["train_limit"], extra.get("train_limit", ""))
+        self.assertEqual(spawn.call_args.kwargs["heldout_limit"], extra.get("heldout_limit", ""))
+        expected_limit = {"full": 0, "7": 7}.get(extra.get("eval_limit"), 50)
+        self.assertEqual(snapshots[0]["eval_limit"], expected_limit)
         self.assertEqual(parser.remote.call_args.args[2], expect_trackio)
         self.assertEqual(snapshots[0]["trackio"], expect_trackio)
         loaded = self.runner.YAML(typ="safe").load(snapshots[0]["training_config"])

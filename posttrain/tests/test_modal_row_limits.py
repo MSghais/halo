@@ -1,0 +1,106 @@
+"""Modal row caps preserve native splits and their schema in the launch snapshot."""
+
+import importlib.util
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from datasets import Dataset, DatasetDict, load_from_disk
+from ruamel.yaml import YAML
+
+from posttrain.limits import parse_row_limit
+
+
+def load_launcher():
+    modal = types.ModuleType("modal")
+    application = Mock()
+    application.function.side_effect = lambda **kwargs: lambda function: function
+    application.local_entrypoint.side_effect = lambda **kwargs: lambda function: function
+    modal.App = Mock(return_value=application)
+    modal.Image = Mock()
+    modal.Secret = Mock()
+    modal.Volume = Mock()
+    path = Path(__file__).resolve().parents[1] / "modal" / "halo_app.py"
+    spec = importlib.util.spec_from_file_location("halo_launcher_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"modal": modal}), patch.dict(os.environ, {"POSTTRAIN_TRACK": "mistral"}):
+        spec.loader.exec_module(module)
+    return module
+
+
+class ModalRowLimitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.launcher = load_launcher()
+
+    def test_limit_parser(self):
+        for value, expected in (("full", 0), ("0", 0), (0, 0), ("27", 27), (42, 42)):
+            with self.subTest(value=value):
+                self.assertEqual(parse_row_limit(value), expected)
+        for value in ("", "-1", -1, "1.5", True, "all"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_row_limit(value)
+
+    def test_caps_preserve_disjoint_splits_and_disable_resplitting(self):
+        self._check_caps("7", "full", 7, 5)
+        self._check_caps("full", "2", 20, 2)
+        self._check_caps("full", "full", 20, 5)
+        self._check_caps("99", "99", 20, 5)
+
+    def _check_caps(self, train_limit, heldout_limit, n_train, n_eval):
+        native = DatasetDict({
+            "train": Dataset.from_dict({"id": list(range(20)), "messages": [[{"role": "user", "content": "x"}]] * 20}),
+            "test": Dataset.from_dict({"id": list(range(20, 25)), "messages": [[{"role": "user", "content": "x"}]] * 5}),
+        })
+        loader = types.ModuleType("halo.data.sources.loading")
+        loader.load_datasets_auto = Mock(return_value=(native, False))
+        args_class = type("Arguments", (), {"conversation_field": "prompt"})
+        original_dir = Path.cwd()
+        try:
+            with tempfile.TemporaryDirectory() as temporary, patch.dict(sys.modules, {"halo.data.sources.loading": loader}), patch.object(
+                self.launcher, "_halo_parser_dataclasses", return_value=(args_class,)
+            ):
+                root = Path(temporary)
+                snapshot = root / "config.yaml"
+                snapshot.write_text("dataset: org/source\ntest_size: 0.2\ndataset_ratio: 0.5\nconversation_field: messages\nseed: 9\n")
+                meta = self.launcher._materialize_row_limits(snapshot, root, "sft", train_limit, heldout_limit)
+                config = YAML(typ="safe").load(snapshot)
+                result = load_from_disk(config["dataset"])
+                self.assertEqual(len(result["train"]), n_train)
+                self.assertEqual(len(result["test"]), n_eval)
+                self.assertFalse(set(result["train"]["id"]) & set(result["test"]["id"]))
+                self.assertEqual(result["train"].features, native["train"].features)
+                self.assertIsNone(config["test_size"])
+                self.assertIsNone(config["dataset_ratio"])
+                self.assertEqual(meta["available"], {"train": 20, "test": 5})
+                self.assertEqual(meta["selected"], {"train": n_train, "test": n_eval})
+                args, kwargs = loader.load_datasets_auto.call_args
+                self.assertEqual(args, ("org/source", 0.2, 0.5))
+                self.assertEqual(kwargs["conversation_field"], "messages")
+                self.assertEqual(kwargs["seed"], 9)
+        finally:
+            os.chdir(original_dir)
+
+    def test_omitted_limits_do_not_load_or_rewrite_data(self):
+        self.assertIsNone(self.launcher._materialize_row_limits(Path("missing"), Path("missing"), "sft", "", ""))
+
+    def test_refuses_missing_disjoint_split_before_loading(self):
+        loader = types.ModuleType("halo.data.sources.loading")
+        loader.load_datasets_auto = Mock()
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(sys.modules, {"halo.data.sources.loading": loader}), patch.object(
+            self.launcher, "_halo_parser_dataclasses", return_value=(type("Arguments", (), {}),)
+        ):
+            root = Path(temporary)
+            snapshot = root / "config.yaml"
+            snapshot.write_text("dataset: org/source\n")
+            with self.assertRaisesRegex(ValueError, "disjoint held-out split"):
+                self.launcher._materialize_row_limits(snapshot, root, "sft", "5", "full")
+            loader.load_datasets_auto.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

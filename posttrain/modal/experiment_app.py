@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.experiments import compare_evaluations, load_eval_spec  # noqa: E402
 from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative, load_track  # noqa: E402
+from posttrain.limits import parse_row_limit  # noqa: E402
 from posttrain.modal import halo_app, release_app  # noqa: E402
 
 app = modal.App("halo-competition-experiments")
@@ -45,7 +46,7 @@ def _source_digest() -> str:
                 with path.open("rb") as handle:
                     for block in iter(lambda: handle.read(1024 * 1024), b""):
                         digest.update(block)
-    for name in ("experiments.py", "launch.py", "layout.py"):
+    for name in ("experiments.py", "launch.py", "layout.py", "limits.py"):
         digest.update((POSTTRAIN_DIR / name).read_bytes())
     return digest.hexdigest()
 
@@ -214,6 +215,9 @@ def run(
     report_to_none: bool = False,
     trackio: bool = True,
     rerun_baseline: bool = False,
+    train_limit: str = "",
+    heldout_limit: str = "",
+    eval_limit: str = "",
 ) -> None:
     """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id.
 
@@ -229,6 +233,9 @@ def run(
         raise ValueError("stage must be all, baseline, train, evaluate or compare")
     if max_steps < 0:
         raise ValueError("max_steps must be nonnegative; 0 uses the recipe budget")
+    for limit in (train_limit, heldout_limit, eval_limit):
+        if limit:
+            parse_row_limit(limit)
     if retry_failed and not resume:
         raise ValueError("retry_failed requires --resume")
     trackio = trackio and not report_to_none
@@ -238,12 +245,16 @@ def run(
     if not spec_path.is_file():
         spec_path = REPO_ROOT / eval_spec
     spec = load_eval_spec(spec_path)
+    if eval_limit:
+        spec["limit"] = parse_row_limit(eval_limit)
     original = config_path.read_text()
     request = {
         "config": checkout_relative(config_path), "config_text": original,
         "eval_spec": spec, "max_steps": max_steps, "method": method,
         "track": TRACK.name, "image": TRACK.halo_image, "source_digest": _source_digest(),
         "trackio": trackio,
+        "train_limit": train_limit,
+        "heldout_limit": heldout_limit,
     }
     if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
         raise ValueError("resume must be an experiment id")
@@ -296,7 +307,8 @@ def run(
         _call(root, state, "train", halo_app.remote_launch,
               method=method, config=request["config"], arm=experiment_id,
               config_text=state["training_config"], report_to_none=report_to_none, trackio=trackio,
-              push_settings={"push": False}, max_steps=0)
+              push_settings={"push": False}, max_steps=0,
+              train_limit=train_limit, heldout_limit=heldout_limit)
     if stage in {"all", "evaluate"}:
         if "train" not in state["results"]:
             raise ValueError("complete training before checkpoint evaluation")

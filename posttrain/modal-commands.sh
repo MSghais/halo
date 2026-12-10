@@ -38,6 +38,9 @@ Options:
   --data SOURCE      catalog (default) or synth; synth uses datasets/out/synth/<domain>/train.jsonl
                      for sft / teacher-distill
   --steps N          training steps (default 10); 0 uses the recipe budget
+  --train-limit N|full    training rows (alias: --n-train; default: recipe dataset)
+  --heldout-limit N|full  held-out loss rows (alias: --n-eval; default: recipe split)
+  --eval-limit N|full     examples per benchmark task (default: eval spec; 0 = full)
   --eval-spec PATH   evaluation YAML, relative to your current directory or posttrain/
                      math defaults to tracks/mistral/evals/math-smoke.yaml
   --foreground      keep Modal attached (default: --detach)
@@ -56,6 +59,10 @@ Examples:
   bash posttrain/modal-commands.sh experiment --domain math --method teacher-distill \
     --student ministral3-3b-base --teacher ministral3-8b-base --data synth --steps 20
   bash posttrain/modal-commands.sh experiment --domain math --steps 100
+  bash posttrain/modal-commands.sh experiment --domain math --steps 100 \
+    --train-limit 1000 --heldout-limit 100 --eval-limit 50
+  bash posttrain/modal-commands.sh experiment --domain math --steps 0 \
+    --train-limit full --heldout-limit full --eval-limit full
   bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
   bash posttrain/modal-commands.sh experiment --domain general --eval-spec /path/to/general.yaml
   bash posttrain/modal-commands.sh experiment --domain math -- --rerun-baseline --report-to-none
@@ -104,6 +111,8 @@ dry=0
 detached=1
 no_prepare=0
 hf_push=1
+size_args=()
+eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
@@ -124,6 +133,19 @@ while (( $# )); do
     --foreground) detached=0; shift ;;
     --no-prepare) no_prepare=1; shift ;;
     --no-hf-push) hf_push=0; shift ;;
+    --train-limit|--heldout-limit|--eval-limit|--n-train|--n-eval)
+      [[ $# -ge 2 && ( "$2" == full || "$2" =~ ^[0-9]+$ ) ]] || fail "$1 needs a nonnegative integer or full"
+      option="$1"
+      case "$option" in
+        --n-train) option=--train-limit ;;
+        --n-eval) option=--heldout-limit ;;
+      esac
+      if [[ "$option" == --eval-limit ]]; then
+        eval_args+=("$option" "$2")
+      else
+        size_args+=("$option" "$2")
+      fi
+      shift 2 ;;
     --) shift; extra=("$@"); break ;;
     *) fail "unknown option: $1 (app options go after --)" ;;
   esac
@@ -131,10 +153,17 @@ done
 
 for option in "${extra[@]}"; do
   case "${option%%=*}" in
-    --config|--method|--max-steps|--eval-spec|--stage)
+    --config|--method|--max-steps|--eval-spec|--stage|--train-limit|--heldout-limit|--eval-limit|--n-train|--n-eval)
       fail "$option is controlled by this helper; use its command/options" ;;
   esac
 done
+
+if (( ${#eval_args[@]} )) && [[ "$command" != experiment && "$command" != baseline ]]; then
+  fail "--eval-limit applies only to experiment/baseline"
+fi
+if (( ${#size_args[@]} )) && [[ "$command" == models || "$command" == domains || "$command" == compose ]]; then
+  fail "dataset limits apply to parse/train/experiment/baseline"
+fi
 
 [[ "$track" =~ ^[a-zA-Z0-9._-]+$ && -f "tracks/$track/track.yaml" ]] || fail "unknown track: $track"
 [[ "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
@@ -250,13 +279,13 @@ if (( detached )) && [[ "$command" != parse ]]; then
   modal+=(--detach)
 fi
 case "$command" in
-  parse) run "${modal[@]}" modal/halo_app.py::parse_config --method "$method" --config "$config" "${extra[@]}" ;;
-  train) run "${modal[@]}" modal/halo_app.py::launch --method "$method" --config "$config" --max-steps "$steps" "${extra[@]}" ;;
+  parse) run "${modal[@]}" modal/halo_app.py::parse_config --method "$method" --config "$config" "${size_args[@]}" "${extra[@]}" ;;
+  train) run "${modal[@]}" modal/halo_app.py::launch --method "$method" --config "$config" --max-steps "$steps" "${size_args[@]}" "${extra[@]}" ;;
   experiment|baseline)
     stage=all
     [[ "$command" != baseline ]] || stage=baseline
     # The card builder needs jinja2 and huggingface_hub, which live in the hub group.
     modal=(uv run --group hub "${modal[@]:2}")
     run "${modal[@]}" modal/experiment_app.py::run --config "$config" --eval-spec "$eval_spec" \
-      --method "$method" --max-steps "$steps" --stage "$stage" "${extra[@]}" ;;
+      --method "$method" --max-steps "$steps" --stage "$stage" "${size_args[@]}" "${eval_args[@]}" "${extra[@]}" ;;
 esac

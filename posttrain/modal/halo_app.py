@@ -74,6 +74,7 @@ from posttrain.layout import (  # noqa: E402
     load_track,
     run_config_path,
 )
+from posttrain.limits import parse_row_limit  # noqa: E402
 
 TRACK = load_track()
 
@@ -348,6 +349,55 @@ def _halo_parser_dataclasses(method: str):
     )
 
 
+def _materialize_row_limits(
+    snapshot: Path, run_dir: Path, method: str, train_limit: str, heldout_limit: str,
+) -> dict | None:
+    """Freeze native Halo splits with deterministic row caps and rewrite the launch snapshot."""
+    if not train_limit and not heldout_limit:
+        return None
+    from halo.data.sources.loading import load_datasets_auto  # noqa: PLC0415 — supplied by the Halo image
+
+    limits = {
+        "train": parse_row_limit(train_limit) if train_limit else 0,
+        "test": parse_row_limit(heldout_limit) if heldout_limit else 0,
+    }
+    yaml = YAML()
+    values = yaml.load(snapshot)
+    args_class = _halo_parser_dataclasses(method)[0]
+    source = values["dataset"]
+    test_size = values.get("test_size", getattr(args_class, "test_size", None))
+    if test_size is None or not 0 < test_size < 1:
+        raise ValueError("row limits require 0 < test_size < 1 in the recipe to create a disjoint held-out split")
+    os.chdir(REPO_ROOT)
+    datasets, preprocessed = load_datasets_auto(
+        source, test_size,
+        values.get("dataset_ratio", getattr(args_class, "dataset_ratio", None)),
+        seed=values.get("seed", 42),
+        conversation_field=values.get("conversation_field", getattr(args_class, "conversation_field", None)),
+        template_columns={
+            key: values.get(key, getattr(args_class, key, None))
+            for key in ("tools_field", "reasoning_effort_field")
+        },
+    )
+    if preprocessed:
+        raise ValueError("row limits require raw datasets; subset before preprocessing a tokenized dataset")
+    before = {split: len(datasets[split]) for split in limits}
+    for split, limit in limits.items():
+        if limit and limit < len(datasets[split]):
+            datasets[split] = datasets[split].shuffle(seed=values.get("seed", 42)).select(range(limit))
+    destination = run_dir / "dataset"
+    datasets.save_to_disk(str(destination))
+    values["dataset"] = str(destination)
+    values["test_size"] = None
+    values["dataset_ratio"] = None
+    yaml.dump(values, snapshot)
+    return {
+        "source": source, "requested": {"train": train_limit or "full", "test": heldout_limit or "full"},
+        "available": before, "selected": {split: len(datasets[split]) for split in limits},
+        "path": str(destination),
+    }
+
+
 @app.function(
     cpu=2,
     memory=8192,
@@ -357,10 +407,16 @@ def _halo_parser_dataclasses(method: str):
         RUNS_PATH: runs_vol,
     },
 )
-def remote_parse_config(method: str, config: str, trackio: bool = True, config_text: str = "") -> str:
+def remote_parse_config(
+    method: str, config: str, trackio: bool = True, config_text: str = "",
+    train_limit: str = "", heldout_limit: str = "",
+) -> str:
     """Call Halo's HaloArgumentParser on the YAML (its Trackio copy with ``trackio``). CPU only."""
     from halo.configs.parser import HaloArgumentParser
 
+    for limit in (train_limit, heldout_limit):
+        if limit:
+            parse_row_limit(limit)
     config_remote = _require_config(config)
     os.chdir(REPO_ROOT)
     if config_text:
@@ -426,8 +482,14 @@ def remote_launch(
     trackio: bool = False,
     push_settings: dict | None = None,
     config_text: str = "",
+    train_limit: str = "",
+    heldout_limit: str = "",
 ) -> dict:
     config_rel = _require_config(config)
+    if train_limit or heldout_limit:
+        for override in _parse_overrides(overrides):
+            if override.lstrip("-").split("=", 1)[0] in {"dataset", "test_size", "dataset_ratio", "seed"}:
+                raise ValueError("dataset and seed overrides cannot accompany row limits; set them in the recipe")
 
     rid = _run_id(arm)
     run_dir = Path(RUNS_PATH) / rid
@@ -436,6 +498,7 @@ def remote_launch(
 
     snapshot = run_dir / "training-config.yaml"
     snapshot.write_text(config_text or (REPO_ROOT / config_rel).read_text(), encoding="utf-8")
+    data_selection = _materialize_row_limits(snapshot, run_dir, method, train_limit, heldout_limit)
     launched_config = str(snapshot)
     env = dict(os.environ)
     tracking = None
@@ -469,6 +532,7 @@ def remote_launch(
         "method": method,
         "config": config_rel,
         "config_snapshot": str(snapshot),
+        "data_selection": data_selection,
         "launched_config": launched_config,
         "trackio": tracking,
         "halo_image": TRACK.halo_image,
@@ -598,9 +662,13 @@ def parse_config(
     method: str = "sft",
     config: str = "path_smoke_gemma4_lora.yaml",
     trackio: bool = True,
+    train_limit: str = "",
+    heldout_limit: str = "",
 ) -> None:
     """CPU-only: call Halo's HaloArgumentParser on the Trackio copy ::launch runs, or the YAML itself with ``--no-trackio``."""
-    print(remote_parse_config.remote(method=method, config=config, trackio=trackio))
+    print(remote_parse_config.remote(
+        method=method, config=config, trackio=trackio, train_limit=train_limit, heldout_limit=heldout_limit,
+    ))
 
 
 @app.local_entrypoint()
@@ -613,6 +681,8 @@ def launch(
     variant: str = "",
     report_to_none: bool = False,
     trackio: bool = True,
+    train_limit: str = "",
+    heldout_limit: str = "",
 ) -> None:
     """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
 
@@ -622,6 +692,9 @@ def launch(
     ``--variant`` names the arm when ``--overrides`` change the recipe.
     """
     trackio = trackio and not report_to_none
+    for limit in (train_limit, heldout_limit):
+        if limit:
+            parse_row_limit(limit)
     try:
         arm = _arm(_require_config(config), variant, overrides)
     except (FileNotFoundError, ValueError) as exc:
@@ -647,6 +720,8 @@ def launch(
         report_to_none=report_to_none,
         trackio=trackio,
         push_settings=push_settings,
+        train_limit=train_limit,
+        heldout_limit=heldout_limit,
     )
     print(json.dumps(meta, indent=2, sort_keys=True))
     if meta["hf_push"]["status"] == "failed":

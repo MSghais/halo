@@ -31,9 +31,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent.parent))
 
 import cells  # noqa: E402
 import data as catalog_data  # noqa: E402
+
+from posttrain.limits import parse_row_limit  # noqa: E402
 
 RUNS_DIR = HERE / "runs"
 # Same tree as the run outputs (gitignored). Project name matches train_core.
@@ -43,8 +46,10 @@ LOCAL_TRACKIO_PROJECT = "halo-small-train"
 
 def _add_train_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--student", default="smollm2-360m", help="students.yaml key")
-    p.add_argument("--n-train", type=int, default=1000)
-    p.add_argument("--n-eval", type=int, default=100)
+    p.add_argument("--n-train", "--train-limit", dest="n_train", type=parse_row_limit, default=1000,
+                   help="training rows; full or 0 uses all rows after reserving held-out data")
+    p.add_argument("--n-eval", "--heldout-limit", dest="n_eval", type=parse_row_limit, default=100,
+                   help="held-out rows; full or 0 uses all remaining rows (both full: 20%% held out)")
     p.add_argument("--max-length", type=int, default=1024)
     p.add_argument("--epochs", type=float, default=1.0)
     p.add_argument("--max-steps", type=int, default=0)
@@ -56,7 +61,8 @@ def _add_train_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--lora-r", type=int, default=16)
     p.add_argument("--lora-alpha", type=int, default=32)
     p.add_argument("--extra-tasks", default="", help="lm-eval forgetting guard, e.g. arc_easy")
-    p.add_argument("--eval-limit", type=int, default=50, help="examples per lm-eval task")
+    p.add_argument("--eval-limit", type=parse_row_limit, default=50,
+                   help="examples per lm-eval task; full or 0 evaluates the complete task")
     p.add_argument("--eval-batch-size", type=int, default=8)
     p.add_argument("--skip-lm-eval", action="store_true")
     p.add_argument("--halo-only", action="store_true")

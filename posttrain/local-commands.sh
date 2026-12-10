@@ -24,6 +24,27 @@ EVAL_TASKS="${EVAL_TASKS:-}"      # lm-eval task names; empty = loss only
 EVAL_LIMIT="${EVAL_LIMIT:-50}"
 MIN_FREE_KB="${MIN_FREE_KB:-1500000}"
 
+# Normalize the shared size options before dispatch so domain, sources and sweep agree.
+cmd="${1:-help}"; shift || true
+size_args=()
+while (( $# )); do
+  case "$1" in
+    --train-limit|--heldout-limit|--eval-limit|--n-train|--n-eval)
+      option="$1"
+      [[ $# -ge 2 && ( "$2" == full || "$2" =~ ^[0-9]+$ ) ]] || {
+        echo "$option needs a nonnegative integer or full" >&2; exit 2;
+      }
+      case "$option" in
+        --train-limit|--n-train) N_TRAIN="$2" ;;
+        --heldout-limit|--n-eval) N_EVAL="$2" ;;
+        --eval-limit) EVAL_LIMIT="$2" ;;
+      esac
+      shift 2 ;;
+    *) size_args+=("$1"); shift ;;
+  esac
+done
+set -- "${size_args[@]}"
+
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-0}"
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 export TRACKIO_DIR="${TRACKIO_DIR:-$HERE/small_train/runs/trackio}"
@@ -31,7 +52,7 @@ export TRACKIO_DIR="${TRACKIO_DIR:-$HERE/small_train/runs/trackio}"
 train_args() {
   local args=(--student "$STUDENT" --mode "$MODE" --n-train "$N_TRAIN" --n-eval "$N_EVAL"
     --max-length "$MAX_LENGTH" --batch-size 1 --grad-accum 4 --eval-batch-size 2
-    --eval-points "$EVAL_POINTS" --no-progress)
+    --eval-points "$EVAL_POINTS" --eval-limit "$EVAL_LIMIT" --no-progress)
   if [[ -n "$EVAL_TASKS" ]]; then
     args+=(--tasks "$EVAL_TASKS" --eval-limit "$EVAL_LIMIT")
   else
@@ -85,7 +106,7 @@ train_custom() {  # train [--domain D | --sources IDS | --jsonl PATH] [--student
   (( has_target )) || { echo "train needs --domain <name>, --sources <ids>, or --jsonl <path>" >&2; exit 1; }
   local defaults=(--student "$STUDENT" --mode "$MODE" --n-train "$N_TRAIN" --n-eval "$N_EVAL"
     --max-length "$MAX_LENGTH" --batch-size 1 --grad-accum 4 --eval-batch-size 2
-    --eval-points "$EVAL_POINTS" --no-progress)
+    --eval-points "$EVAL_POINTS" --eval-limit "$EVAL_LIMIT" --no-progress)
   if (( experiment && !has_eval )) && [[ "$domain" == code ]]; then
     echo "code benchmarks run model-written code on this machine: pass --eval-tasks explicitly" >&2; exit 1
   fi
@@ -158,6 +179,10 @@ train flags (all optional except --domain, --sources, or --jsonl; any local_run.
   --steps N (0 = use epochs)     --epochs E                   --lr 1e-4      learning rate (0 = mode default)
   --lr-scheduler cosine          --warmup-ratio 0.03          --lora-r 16    --lora-alpha 32
   --batch-size 1  --grad-accum 4 --max-length 384             --n-train N    --n-eval N
+  --train-limit N|full       training rows (alias: --n-train; default 200)
+  --heldout-limit N|full     held-out loss rows (alias: --n-eval; default 50)
+  --eval-limit N|full        examples per benchmark task (default 50; 0 also means full)
+  # Full dataset modes keep train and held-out rows separate; both full reserve 20% for held-out.
   --eval-tasks gsm8k --eval-limit 50   --extra-tasks arc_easy  --skip-lm-eval
   --eval-points 4  --seed 0  --tag NAME  --mode qlora  --dry-run (print the command only)
 
@@ -216,7 +241,6 @@ private (chmod go-w ~/nltk_data); code evals run model-written code, so EVAL_TAS
 EOF
 }
 
-cmd="${1:-help}"; shift || true
 case "$cmd" in
   check)
     guard
