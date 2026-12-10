@@ -365,15 +365,112 @@ entries:
     status: repo_known
     halo_ready: false
     export: true
-    source: labs/configs/finetune_jobs.yaml (finance-lora)
+    source_kind: huggingface
+    source: https://huggingface.co/datasets/nvidia/Nemotron-SpecializedDomains-Finance-v1
+    language: en
+    license: cc-by-4.0
     train:
       hf_path: nvidia/Nemotron-SpecializedDomains-Finance-v1
+      revision: "5a21b106168facb96ced11b883c2a9b4788ee939"
       split: train
-      format: prompt
+      format: messages
+      conversation_field: messages
       train_policy: ok
       halo_dataset: null
     eval: null
-    notes: Prepare Halo messages before use.
+    notes: >
+      English SEC-filing document QA. Auxiliary evidence-grounded reasoning data,
+      not French insurance knowledge. Preserve attribution, filter empty turns and
+      long responses, and check evaluation overlap before preparing Halo messages.
+
+  - id: finance_nemotron_document_grounded
+    domain: finance
+    sector: finance
+    task: document_grounded_reasoning_sft
+    knowledge: financial_document_reasoning
+    status: repo_known
+    halo_ready: false
+    submission_ready: false
+    export: true
+    source_kind: huggingface
+    source: https://huggingface.co/datasets/nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1
+    language: en
+    license: openmdw-1.1
+    train:
+      hf_path: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1
+      revision: "292812d664c918bcd2e9103a4b17ed6883ae8458"
+      split: train
+      format: messages
+      conversation_field: messages
+      train_policy: review_required
+      halo_dataset: null
+    eval: null
+    requirements:
+      - Inspect raw records and validate loading; the Hub viewer reported heterogeneous metadata schemas.
+      - Review OpenMDW-1.1 redistribution terms and preserve source provenance.
+      - Bound context and answer lengths and check overlap against the selected evaluations.
+    notes: >
+      Candidate auxiliary English finance document reasoning. Validate the message
+      schema and conversion before enabling in Halo; not an insurance evaluation.
+
+  - id: hub_seed_code_assurances
+    domain: insurance
+    sector: insurance
+    task: statutory_seed
+    knowledge: french_insurance
+    status: repo_known
+    halo_ready: false
+    submission_ready: false
+    export: true
+    source_kind: huggingface
+    source: https://huggingface.co/datasets/louisbrulenaudet/code-assurances
+    language: fr
+    license: apache-2.0
+    train:
+      hf_path: louisbrulenaudet/code-assurances
+      revision: "fb2b00061ba6f57658d0ae1ef40b848f6960cca4"
+      split: train
+      format: articles
+      train_policy: review_required
+      halo_dataset: null
+    eval: null
+    requirements:
+      - Preserve article IDs, version and effective-date metadata and source attribution.
+      - Split article families and versions before generating training and evaluation questions.
+      - Convert source passages to verified cited messages before enabling in Halo.
+    notes: >
+      French statutory passages for synthetic open-book QA, not ready-made QA or
+      policy wording. Keep fictional policy terms distinct from statutory rules.
+
+  - id: insurance_eu_compliance
+    domain: insurance
+    sector: insurance
+    task: compliance_classification
+    knowledge: insurance_compliance
+    status: repo_known
+    halo_ready: false
+    submission_ready: false
+    export: true
+    source_kind: huggingface
+    source: https://huggingface.co/datasets/toolathon123/eu-insurance-compliance
+    language: [en, fr, de]
+    license: cc-by-4.0
+    train:
+      hf_path: toolathon123/eu-insurance-compliance
+      revision: "4583e66974839084c00f5f15fcf27f6df42fb8de"
+      split: train
+      format: columns
+      train_policy: review_required
+      halo_dataset: null
+    eval: null
+    requirements:
+      - Inspect synthetic label quality and decode country and compliance ClassLabel values.
+      - Select French records explicitly for the French-only experiment.
+      - Hold out document and template families before conversion and evaluation.
+      - Add a classification converter and task evaluation before enabling in Halo.
+    notes: >
+      Multilingual synthetic insurance compliance classification. Keep as a separate
+      experimental arm; these labels do not establish citation QA correctness.
 
   - id: eval_finance_mmlu
     domain: finance
@@ -2837,6 +2934,8 @@ domains:
       - ref: finance_nemotron
         mix_weight_intent: 1
         include_in_halo: false
+      - ref: finance_nemotron_document_grounded
+        include_in_halo: false
     eval_benchmarks:
       - ref: eval_finance_mmlu
         role: primary
@@ -3013,6 +3112,14 @@ domains:
       - ref: fr_insurance_train
         mix_weight_intent: 3
         include_in_halo: true
+      - ref: hub_seed_code_assurances
+        include_in_halo: false
+      - ref: insurance_eu_compliance
+        include_in_halo: false
+      - ref: finance_nemotron
+        include_in_halo: false
+      - ref: finance_nemotron_document_grounded
+        include_in_halo: false
     eval_benchmarks:
       - ref: eval_insurance_fr
         role: primary
@@ -3148,6 +3255,14 @@ domains:
       - ref: fr_insurance_train
         mix_weight_intent: 3
         include_in_halo: true
+      - ref: hub_seed_code_assurances
+        include_in_halo: false
+      - ref: insurance_eu_compliance
+        include_in_halo: false
+      - ref: finance_nemotron
+        include_in_halo: false
+      - ref: finance_nemotron_document_grounded
+        include_in_halo: false
       - ref: fr_banking_train
         mix_weight_intent: 1
         include_in_halo: true

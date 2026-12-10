@@ -21,6 +21,7 @@ from ruamel.yaml import YAML
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.experiments import compare_evaluations, load_eval_spec  # noqa: E402
+from posttrain.launch import hub_repo_name  # noqa: E402
 from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative, load_track  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
 from posttrain.modal import halo_app, release_app  # noqa: E402
@@ -145,15 +146,15 @@ _FRENCH_DOMAINS = {
 
 def _publish_experiment_card(root: Path, state: dict) -> None:
     """Write the matched base/tuned card and upload it with the checkpoint when Hub push is on."""
-    from posttrain.scripts.build_model_card import build  # noqa: PLC0415 — jinja2 and huggingface_hub are the hub group
+    from posttrain.scripts.build_model_card import write_card_artifacts  # noqa: PLC0415 — jinja2 and huggingface_hub are the hub group
 
     train = state["results"]["train"]
     (root / "meta.json").write_text(json.dumps(train, indent=2) + "\n")
     settings = halo_app._push_settings()
-    repo_name = settings["repo"] or halo_app._repo_name(train["run_id"])
+    repo_name = settings["repo"] or hub_repo_name(train)
     context = release_app.remote_card_context.remote(train["run_id"], repo_name)
     domain = train.get("domain") or ""
-    card = build(argparse.Namespace(
+    card_path, chart_path = write_card_artifacts(argparse.Namespace(
         run_dir=str(root),
         repo_id=context["repo_id"],
         status="experiment",
@@ -167,11 +168,11 @@ def _publish_experiment_card(root: Path, state: dict) -> None:
         title="",
         summary="",
         weights_bytes=context["weights_bytes"],
+        trackio_series=context.get("trackio_series"),
         offline=False,
         out="",
-    ))
-    card_path = root / "README.md"
-    card_path.write_text(card, encoding="utf-8")
+    ), out=root / "README.md")
+    training_png = chart_path.read_bytes() if chart_path is not None else None
     if not settings["push"]:
         state["hf_publish"] = {"status": "disabled", "card": str(card_path)}
         _save(root, state)
@@ -180,9 +181,10 @@ def _publish_experiment_card(root: Path, state: dict) -> None:
     published = release_app.remote_publish.remote(
         run_id=train["run_id"],
         repo_id=context["repo_id"],
-        card=card,
+        card=card_path.read_text(encoding="utf-8"),
         private=not settings["public"],
         comparison=(root / "comparison.json").read_text(encoding="utf-8"),
+        training_png=training_png,
         commit_message=f"Halo experiment {state['experiment_id']}",
     )
     state["hf_publish"] = published

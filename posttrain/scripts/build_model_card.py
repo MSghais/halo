@@ -30,8 +30,10 @@ import argparse
 import json
 import math
 import shlex
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import yaml
@@ -41,6 +43,8 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from posttrain.layout import HUB_DIR, POSTTRAIN_DIR, REPO_ROOT, load_track, run_config_path  # noqa: E402
+
+TRAINING_CHART_PATH = "halo/training.png"
 
 HALO_URL = "https://whitecircle.com/halo/competition"
 
@@ -120,6 +124,131 @@ def format_bytes(size: int) -> str:
             return f"{value:.1f} {unit}"
         value /= 1024
     return f"{size} B"
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+
+def _pack_png(width: int, height: int, rgb: bytes) -> bytes:
+    """Encode tightly packed RGB rows (no alpha) as a PNG."""
+    raw = b"".join(b"\x00" + rgb[y * width * 3 : (y + 1) * width * 3] for y in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + _png_chunk(b"IDAT", zlib.compress(raw, 9))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _blend(canvas: bytearray, width: int, x: int, y: int, color: tuple[int, int, int], alpha: float) -> None:
+    if x < 0 or y < 0 or x >= width:
+        return
+    height = len(canvas) // (width * 3)
+    if y >= height:
+        return
+    i = (y * width + x) * 3
+    for c in range(3):
+        canvas[i + c] = int(canvas[i + c] * (1 - alpha) + color[c] * alpha)
+
+
+def _draw_line(
+    canvas: bytearray,
+    width: int,
+    height: int,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    color: tuple[int, int, int],
+) -> None:
+    steps = max(int(abs(x1 - x0)), int(abs(y1 - y0)), 1)
+    for i in range(steps + 1):
+        t = i / steps
+        x = x0 + (x1 - x0) * t
+        y = y0 + (y1 - y0) * t
+        for dx, dy, alpha in ((0, 0, 1.0), (1, 0, 0.35), (0, 1, 0.35), (-1, 0, 0.35), (0, -1, 0.35)):
+            _blend(canvas, width, int(round(x)) + dx, int(round(y)) + dy, color, alpha)
+
+
+def render_training_chart(series: dict | None) -> bytes | None:
+    """PNG of train/eval loss versus step. None when both series are empty."""
+    loss = list((series or {}).get("loss") or [])
+    eval_loss = list((series or {}).get("eval_loss") or [])
+    if not loss and not eval_loss:
+        return None
+    width, height = 720, 360
+    left, right, top, bottom = 48, 24, 24, 40
+    canvas = bytearray([248, 249, 250] * (width * height))
+    # Plot frame
+    for x in range(left, width - right):
+        _blend(canvas, width, x, top, (220, 223, 228), 1.0)
+        _blend(canvas, width, x, height - bottom, (220, 223, 228), 1.0)
+    for y in range(top, height - bottom):
+        _blend(canvas, width, left, y, (220, 223, 228), 1.0)
+        _blend(canvas, width, width - right - 1, y, (220, 223, 228), 1.0)
+
+    values = [p["value"] for p in loss + eval_loss if isinstance(p.get("value"), (int, float))]
+    steps = [p["step"] for p in loss + eval_loss if isinstance(p.get("step"), (int, float))]
+    if not values or not steps:
+        return None
+    ymin, ymax = min(values), max(values)
+    if math.isclose(ymin, ymax):
+        ymin -= 0.5
+        ymax += 0.5
+    xmin, xmax = min(steps), max(steps)
+    if math.isclose(xmin, xmax):
+        xmax = xmin + 1.0
+    plot_w = width - left - right
+    plot_h = height - top - bottom
+
+    def map_point(step: float, value: float) -> tuple[float, float]:
+        x = left + (step - xmin) / (xmax - xmin) * (plot_w - 1)
+        y = top + (1.0 - (value - ymin) / (ymax - ymin)) * (plot_h - 1)
+        return x, y
+
+    for points, color in ((loss, (37, 99, 235)), (eval_loss, (220, 38, 38))):
+        mapped = [map_point(p["step"], p["value"]) for p in points]
+        for (x0, y0), (x1, y1) in zip(mapped, mapped[1:]):
+            _draw_line(canvas, width, height, x0, y0, x1, y1, color)
+        for x, y in mapped:
+            for dx in range(-2, 3):
+                for dy in range(-2, 3):
+                    if dx * dx + dy * dy <= 4:
+                        _blend(canvas, width, int(round(x)) + dx, int(round(y)) + dy, color, 1.0)
+    # Legend swatches (loss blue, eval_loss red); labels live in the card markdown.
+    for label_color, x0 in (((37, 99, 235), 56), ((220, 38, 38), 140)):
+        for x in range(x0, x0 + 18):
+            for y in range(12, 20):
+                _blend(canvas, width, x, y, label_color, 1.0)
+    return _pack_png(width, height, bytes(canvas))
+
+
+def summarize_trackio(series: dict | None) -> dict | None:
+    """Template fields for the training-curves section, or None when nothing to show."""
+    if not series:
+        return None
+    loss = series.get("loss") or []
+    eval_loss = series.get("eval_loss") or []
+    if not loss and not eval_loss:
+        return None
+    tps = series.get("last_step_tokens_per_second")
+    peak = series.get("peak_allocated_gb")
+    return {
+        "chart_path": TRAINING_CHART_PATH,
+        "has_loss": bool(loss),
+        "has_eval_loss": bool(eval_loss),
+        "tokens_per_second": f"{tps:,.0f}" if isinstance(tps, (int, float)) else None,
+        "peak_memory_gb": f"{peak:.1f}" if isinstance(peak, (int, float)) else None,
+    }
+
+
+def default_card_title(meta: dict, repo_id: str) -> str:
+    student = str(meta.get("student_id") or "").strip()
+    domain = str(meta.get("domain") or "").strip()
+    if student and domain:
+        return f"{student} · {domain}"
+    return repo_id.split("/")[-1]
 
 
 def describe_dataset(raw: str) -> dict:
@@ -344,6 +473,8 @@ def build(args: argparse.Namespace) -> str:
     tags += args.tag
 
     model_name = args.repo_id.split("/")[-1]
+    title = args.title or default_card_title(meta, args.repo_id)
+    trackio = summarize_trackio(getattr(args, "trackio_series", None))
     card_data = ModelCardData(
         model_name=model_name,
         license=license_,
@@ -427,7 +558,7 @@ def build(args: argparse.Namespace) -> str:
     )
     body = env.get_template("card_template.md.j2").render(
         card_data=card_data.to_yaml(),
-        title=args.title or model_name,
+        title=title,
         summary=args.summary or (
             f"{method_label} of {base_model} on the `{meta.get('domain')}` domain mix, "
             "trained with Halo for the White Circle Halo Competition."
@@ -440,6 +571,7 @@ def build(args: argparse.Namespace) -> str:
         weights_label="LoRA adapter (load on top of the base model)" if is_adapter else "Full weights",
         weights_size=format_bytes(weights_bytes) if isinstance(weights_bytes, int) and weights_bytes > 0 else "",
         domain=meta.get("domain") or "—",
+        student_id=meta.get("student_id") or "—",
         halo_url=HALO_URL,
         halo_image=meta.get("halo_image", "—"),
         run_id=meta.get("run_id", run_dir.name),
@@ -461,6 +593,7 @@ def build(args: argparse.Namespace) -> str:
         baseline_name=args.baseline_name or "Baseline",
         limited=limited,
         comparison_repeats=comparison["repeats"] if comparison else None,
+        trackio=trackio,
         extra_limitations=args.limitation,
         repro=repro,
         git_commit=_git_commit(),
@@ -468,6 +601,21 @@ def build(args: argparse.Namespace) -> str:
     if args.status == "submission" and (limited or not eval_results):
         print("warn: status=submission but no full (non --limit) eval rows", file=sys.stderr)
     return body
+
+
+def write_card_artifacts(args: argparse.Namespace, *, out: Path | None = None) -> tuple[Path, Path | None]:
+    """Write README.md and optional ``halo/training.png``; return those paths."""
+    card = build(args)
+    dest = out or (Path(args.out) if args.out else Path(args.run_dir) / "README.md")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(card, encoding="utf-8")
+    chart = render_training_chart(getattr(args, "trackio_series", None))
+    chart_path = None
+    if chart is not None:
+        chart_path = dest.parent / TRAINING_CHART_PATH
+        chart_path.parent.mkdir(parents=True, exist_ok=True)
+        chart_path.write_bytes(chart)
+    return dest, chart_path
 
 
 def main() -> int:
@@ -485,14 +633,19 @@ def main() -> int:
     ap.add_argument("--title", default="")
     ap.add_argument("--summary", default="")
     ap.add_argument("--weights-bytes", type=int, default=0, help="uploaded weight bytes, for the card")
+    ap.add_argument("--trackio-series", default="", help="JSON file from read_trackio_series (optional)")
     ap.add_argument("--offline", action="store_true", help="skip Hub licence lookup")
     ap.add_argument("--out", default="", help="default: <run-dir>/README.md")
     args = ap.parse_args()
+    if args.trackio_series:
+        args.trackio_series = json.loads(Path(args.trackio_series).read_text(encoding="utf-8"))
+    else:
+        args.trackio_series = None
 
-    card = build(args)
-    out = Path(args.out) if args.out else Path(args.run_dir) / "README.md"
-    out.write_text(card, encoding="utf-8")
+    out, chart = write_card_artifacts(args)
     print(f"wrote {out}")
+    if chart is not None:
+        print(f"wrote {chart}")
     return 0
 
 

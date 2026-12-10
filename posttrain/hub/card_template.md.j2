@@ -11,6 +11,7 @@
 | | |
 | --- | --- |
 | Base model | [{{ base_model }}](https://huggingface.co/{{ base_model }}) |
+| Student | `{{ student_id }}` |
 | Method | {{ method_label }}{% if teacher_model %} (teacher: [{{ teacher_model }}](https://huggingface.co/{{ teacher_model }})){% endif %} |
 | Weights in this repo | {{ weights_label }}{% if weights_size %} — {{ weights_size }}{% endif %} |
 | Domain | {{ domain }} |
@@ -18,6 +19,72 @@
 | Competition | White Circle Halo Competition — `{{ track_id }}` track |
 | Arm | `{{ arm }}` |
 | Run id | `{{ run_id }}` |
+
+## Results
+{% if heldout %}
+
+### Held-out loss
+
+`test_size` holds one split out of the training file. Step 0 is the base model. The last
+evaluation is the tuned checkpoint.
+
+| | Base | Tuned | Δ |
+| --- | ---: | ---: | ---: |
+| Loss | {{ heldout.base }} | {{ heldout.trained }} | {{ heldout.delta }} |
+{% endif %}
+
+### Evaluation
+
+{% if eval_rows -%}
+Harness: lm-eval {{ lm_eval_version }}, `hf` backend, bf16, seed{% if comparison_repeats %}s{% endif %} {{ eval_seed }},
+chat template {{ "applied" if chat_template_applied else "not applied" }}.
+{% if comparison_repeats %}
+Scores are means across {{ comparison_repeats }} matched evaluation seed{% if comparison_repeats != 1 %}s{% endif %}.
+{% else %}
+± is the standard error lm-eval reports for that metric.
+{% endif %}
+
+| Benchmark | Split | n | Shots | Metric | Tuned |{% if has_baseline %} {{ baseline_name }} | Δ |{% endif %}
+| --- | --- | --- | --- | --- | --- |{% if has_baseline %} --- | --- |{% endif %}
+{% for r in eval_rows -%}
+| {{ r.display }} | {{ r.split }} | {{ r.n }} | {{ r.shots }} | `{{ r.metric }}`{% if r.auto %} (auto){% endif %} | {{ r.value }} |{% if has_baseline %} {{ r.baseline }} | {{ r.delta }} |{% endif %}
+{% endfor %}
+{% if has_baseline %}
+{% if comparison_repeats %}
+Δ is the mean of this model minus the baseline across matched seeds, tasks and settings.
+Statistical significance is not assessed in this card.
+{% else %}
+Δ is this model minus the baseline on the same task, settings and seed. It is an
+unpaired difference; significance is not assessed in this card.
+{% endif %}
+{% endif %}
+{% if limited %}
+**Some rows used `--limit` (subset smoke). They are excluded from `model-index`.**
+{% endif %}
+Raw per-task summaries: [`eval/`](./eval).
+{% else -%}
+No evaluation has been run for this checkpoint yet.
+{% endif %}
+{% if trackio %}
+
+## Training curves
+
+![Train and eval loss versus step]({{ trackio.chart_path }})
+
+Blue is train `loss`{% if trackio.has_eval_loss %}; red is held-out `eval_loss`{% endif %}.
+Logged with Trackio during the Halo run.
+{% if trackio.tokens_per_second or trackio.peak_memory_gb %}
+
+| | |
+| --- | --- |
+{% if trackio.tokens_per_second -%}
+| Last-step tokens/s | {{ trackio.tokens_per_second }} |
+{% endif -%}
+{% if trackio.peak_memory_gb -%}
+| Peak GPU memory | {{ trackio.peak_memory_gb }} GiB |
+{% endif -%}
+{% endif %}
+{% endif %}
 
 ## Usage
 
@@ -57,50 +124,6 @@ not an n-gram decontamination audit.
 | Exit code | {{ exit_code }} |
 
 The exact Halo YAML and run metadata are in [`halo/`](./halo) in this repo.
-{% if heldout %}
-
-## Held-out loss
-
-`test_size` holds one split out of the training file. Step 0 is the base model. The last
-evaluation is the tuned checkpoint.
-
-| | Base | Tuned | Δ |
-| --- | ---: | ---: | ---: |
-| Loss | {{ heldout.base }} | {{ heldout.trained }} | {{ heldout.delta }} |
-{% endif %}
-
-## Evaluation
-
-{% if eval_rows -%}
-Harness: lm-eval {{ lm_eval_version }}, `hf` backend, bf16, seed{% if comparison_repeats %}s{% endif %} {{ eval_seed }},
-chat template {{ "applied" if chat_template_applied else "not applied" }}.
-{% if comparison_repeats %}
-Scores are means across {{ comparison_repeats }} matched evaluation seed{% if comparison_repeats != 1 %}s{% endif %}.
-{% else %}
-± is the standard error lm-eval reports for that metric.
-{% endif %}
-
-| Benchmark | Split | n | Shots | Metric | Tuned |{% if has_baseline %} {{ baseline_name }} | Δ |{% endif %}
-| --- | --- | --- | --- | --- | --- |{% if has_baseline %} --- | --- |{% endif %}
-{% for r in eval_rows -%}
-| {{ r.display }} | {{ r.split }} | {{ r.n }} | {{ r.shots }} | `{{ r.metric }}`{% if r.auto %} (auto){% endif %} | {{ r.value }} |{% if has_baseline %} {{ r.baseline }} | {{ r.delta }} |{% endif %}
-{% endfor %}
-{% if has_baseline %}
-{% if comparison_repeats %}
-Δ is the mean of this model minus the baseline across matched seeds, tasks and settings.
-Statistical significance is not assessed in this card.
-{% else %}
-Δ is this model minus the baseline on the same task, settings and seed. It is an
-unpaired difference; significance is not assessed in this card.
-{% endif %}
-{% endif %}
-{% if limited %}
-**Some rows used `--limit` (subset smoke). They are excluded from `model-index`.**
-{% endif %}
-Raw per-task summaries: [`eval/`](./eval).
-{% else -%}
-No evaluation has been run for this checkpoint yet.
-{% endif %}
 
 ## Limitations
 

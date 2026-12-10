@@ -76,6 +76,23 @@ def filesystem_run_id(arm: str) -> str:
     return f"{arm}@{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
 
+def hub_slug(*parts: str) -> str:
+    """Hub-safe repo name (max 96 chars, no '--' or '..')."""
+    raw = "-".join(part for part in parts if part)
+    name = re.sub(r"[^a-z0-9._-]+", "-", raw.lower())
+    name = re.sub(r"([-.])[-.]+", r"\1", name)
+    return name[:96].strip("-._")
+
+
+def hub_repo_name(meta: dict) -> str:
+    """Default Hub repo slug: ``<student>-<domain>``, else ``halo-<run id>``."""
+    student = str(meta.get("student_id") or "").strip()
+    domain = str(meta.get("domain") or "").strip()
+    if student and domain:
+        return hub_slug(student, domain)
+    return hub_slug(f"halo-{meta['run_id']}")
+
+
 def trackio_run_name(arm: str, *, mode: str = "stable", run_id: str | None = None) -> str:
     """Trackio sidebar name: Halo ``arm`` when stable, stamped ``run_id`` when unique."""
     if mode not in TRACKIO_RUN_MODES:
@@ -277,3 +294,62 @@ def publish_trackio_run(
         finally:
             fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
     return merged
+
+
+def _series_points(logs: list[dict], key: str) -> list[dict[str, float]]:
+    points: list[dict[str, float]] = []
+    for row in logs:
+        value = row.get(key)
+        step = row.get("step")
+        if step is None or not isinstance(value, (int, float)) or value != value:
+            continue
+        if not isinstance(step, (int, float)) or step != step:
+            continue
+        points.append({"step": float(step), "value": float(value)})
+    return points
+
+
+def _last_finite(logs: list[dict], key: str) -> float | None:
+    for row in reversed(logs):
+        value = row.get(key)
+        if isinstance(value, (int, float)) and value == value:
+            return float(value)
+    return None
+
+
+def read_trackio_series(
+    trackio_dir: Path,
+    *,
+    project: str,
+    run_name: str,
+) -> dict:
+    """Loss curves and last efficiency figures from a run's Trackio SQLite.
+
+    Empty when the directory, package or run is missing. Keys: ``loss``, ``eval_loss``
+    (lists of ``{step, value}``), ``last_step_tokens_per_second``, ``peak_allocated_gb``.
+    """
+    empty = {
+        "loss": [],
+        "eval_loss": [],
+        "last_step_tokens_per_second": None,
+        "peak_allocated_gb": None,
+    }
+    trackio_dir = Path(trackio_dir)
+    if not trackio_dir.is_dir() or not project or not run_name:
+        return empty
+    try:
+        from trackio.sqlite_storage import SQLiteStorage
+    except ImportError:
+        return empty
+    try:
+        with _trackio_dir(trackio_dir):
+            logs = SQLiteStorage.get_logs(project, run_name) or []
+    except Exception:  # noqa: BLE001 — card build must not fail on a broken Trackio DB
+        return empty
+    return {
+        "loss": _series_points(logs, "loss"),
+        "eval_loss": _series_points(logs, "eval_loss"),
+        "last_step_tokens_per_second": _last_finite(logs, "step_tokens_per_second"),
+        "peak_allocated_gb": _last_finite(logs, "training_peak_allocated_gb")
+        or _last_finite(logs, "peak_allocated_gb"),
+    }

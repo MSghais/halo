@@ -27,7 +27,8 @@ repo. Local env vars:
 
     HALO_HF_PUSH=0                 skip the push after launch (default 1)
     HALO_HF_NAMESPACE=<org>        owner of the repo (default: the token's user)
-    HALO_HF_REPO=<owner>/<name>    exact repo (default: <namespace>/halo-<run id>)
+    HALO_HF_REPO=<owner>/<name>    exact repo (default: <namespace>/<student>-<domain>,
+                                   or halo-<run id> when those are missing)
     HALO_HF_PUBLIC=1               create the repo public (default 0)
 
 Runs the Halo the image holds, not the checkout's halo/. Logs / meta.json under /runs
@@ -62,6 +63,7 @@ from posttrain.launch import (  # noqa: E402
     TRACKIO_RUN_MODES,
     build_halo_argv,
     filesystem_run_id,
+    hub_repo_name,
     publish_trackio_run,
     replace_trackio_runs,
     resolve_arm,
@@ -176,11 +178,9 @@ def _push_settings() -> dict:
     }
 
 
-def _repo_name(run_id: str) -> str:
-    """Hub-safe repo name (max 96 chars, no '--' or '..')."""
-    name = re.sub(r"[^a-z0-9._-]+", "-", f"halo-{run_id}".lower())
-    name = re.sub(r"([-.])[-.]+", r"\1", name)
-    return name[:96].strip("-._")
+def _repo_name(meta: dict) -> str:
+    """Default Hub repo slug: ``<student>-<domain>``, else ``halo-<run id>``."""
+    return hub_repo_name(meta)
 
 
 def _find_model_dir(output: Path) -> Path:
@@ -220,7 +220,7 @@ def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
     repo_id = settings["repo"]
     if not repo_id:
         owner = settings["namespace"] or api.whoami()["name"]
-        repo_id = f"{owner}/{_repo_name(meta['run_id'])}"
+        repo_id = f"{owner}/{_repo_name(meta)}"
     private = not settings["public"]
     api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True)
     # create_repo(exist_ok=True) leaves an existing repo's visibility as it was.

@@ -42,7 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_benchmarks  # noqa: E402
 from posttrain.experiments import baseline_cache_key, lm_eval_model_name  # noqa: E402
-from posttrain.launch import RUNS_REMOTE  # noqa: E402
+from posttrain.launch import RUNS_REMOTE, read_trackio_series  # noqa: E402
 from posttrain.layout import (  # noqa: E402
     CONTAINER_MOUNT_IGNORE,
     CONTAINER_REPO_ROOT,
@@ -53,6 +53,8 @@ from posttrain.layout import (  # noqa: E402
     run_config_path,
 )
 from posttrain.providers import resolve_endpoint  # noqa: E402
+
+TRAINING_CHART_PATH = "halo/training.png"
 
 TRACK = load_track()
 
@@ -431,7 +433,7 @@ def evaluator_for(task_names: list[str]) -> modal.Function:
     secrets=[_hf_secret],
 )
 def remote_card_context(run_id: str, repo_name: str) -> dict:
-    """Repo id and uploaded weight bytes for the experiment model card."""
+    """Repo id, weight bytes and Trackio series for the experiment model card."""
     from huggingface_hub import HfApi
 
     if not re.fullmatch(r"[a-zA-Z0-9._@-]+", run_id):
@@ -439,14 +441,27 @@ def remote_card_context(run_id: str, repo_name: str) -> dict:
     if not repo_name or any(c.isspace() for c in repo_name):
         raise ValueError("invalid repo name")
     runs_vol.reload()
-    model_dir = _find_model_dir(Path(RUNS_PATH) / run_id / "output")
+    run_dir = Path(RUNS_PATH) / run_id
+    model_dir = _find_model_dir(run_dir / "output")
     weights_bytes = sum(
         path.stat().st_size
         for path in model_dir.iterdir()
         if path.is_file() and not any(skip in path.name for skip in _SKIP_UPLOAD)
     )
+    meta = {}
+    meta_path = run_dir / "meta.json"
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            meta = {}
+    tracking = meta.get("trackio") if isinstance(meta.get("trackio"), dict) else {}
+    project = tracking.get("project") or meta.get("track_id") or ""
+    run_name = meta.get("trackio_name") or tracking.get("run") or ""
+    trackio_dir = tracking.get("dir") or str(run_dir / "trackio")
+    series = read_trackio_series(Path(trackio_dir), project=str(project), run_name=str(run_name))
     repo_id = repo_name if "/" in repo_name else f"{HfApi().whoami()['name']}/{repo_name}"
-    return {"repo_id": repo_id, "weights_bytes": weights_bytes}
+    return {"repo_id": repo_id, "weights_bytes": weights_bytes, "trackio_series": series}
 
 
 @app.function(
@@ -464,6 +479,7 @@ def remote_publish(
     revision: str = "",
     commit_message: str = "",
     comparison: str = "",
+    training_png: bytes | None = None,
 ) -> dict:
     from huggingface_hub import HfApi
 
@@ -496,6 +512,10 @@ def remote_publish(
         cfg = Path(meta["config_snapshot"]) if meta.get("config_snapshot") else run_config_path(meta)
         if cfg.is_file():
             shutil.copy2(cfg, prov / "config.yaml")
+        if training_png:
+            chart = stage / TRAINING_CHART_PATH
+            chart.parent.mkdir(parents=True, exist_ok=True)
+            chart.write_bytes(training_png)
         for res in (run_dir / "eval").glob("*/results.json"):
             dst = stage / "eval" / res.parent.name
             dst.mkdir(parents=True, exist_ok=True)

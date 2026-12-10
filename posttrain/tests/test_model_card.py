@@ -6,7 +6,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from posttrain.scripts.build_model_card import build, describe_dataset
+from posttrain.launch import hub_repo_name
+from posttrain.scripts.build_model_card import (
+    TRAINING_CHART_PATH,
+    build,
+    default_card_title,
+    describe_dataset,
+    render_training_chart,
+    write_card_artifacts,
+)
 
 
 def _comparison(run_id: str) -> dict:
@@ -54,6 +62,54 @@ def _comparison(run_id: str) -> dict:
     }
 
 
+def _card_args(root: Path, **extra) -> argparse.Namespace:
+    args = {
+        "run_dir": str(root),
+        "repo_id": "MSGEncrypted/ministral3-8b-instruct-insurance",
+        "status": "experiment",
+        "baseline": [],
+        "comparison": str(root / "comparison.json"),
+        "baseline_name": "Base model",
+        "license": "apache-2.0",
+        "language": ["fr"],
+        "tag": [],
+        "limitation": [],
+        "title": "",
+        "summary": "",
+        "weights_bytes": 4096,
+        "trackio_series": None,
+        "offline": True,
+        "out": "",
+    }
+    args.update(extra)
+    return argparse.Namespace(**args)
+
+
+def _write_run(root: Path, run_id: str) -> None:
+    data = root / "train.jsonl"
+    data.write_text('{"messages": [{"role": "user", "content": "a"}]}\n', encoding="utf-8")
+    (root / "meta.json").write_text(json.dumps({
+        "run_id": run_id,
+        "method": "sft",
+        "domain": "insurance",
+        "student_id": "ministral3-8b-instruct",
+        "track": "mistral",
+        "halo_image": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+        "nproc": 1,
+        "elapsed_sec": 236,
+        "exit_code": 0,
+        "config": "generated/ministral3-8b-instruct__insurance__sft.yaml",
+    }), encoding="utf-8")
+    (root / "training-config.yaml").write_text(
+        "model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16\n"
+        "use_peft: true\n"
+        "max_steps: 100\n"
+        f"dataset:\n- {data}\n",
+        encoding="utf-8",
+    )
+    (root / "comparison.json").write_text(json.dumps(_comparison(run_id)), encoding="utf-8")
+
+
 class ModelCardTests(unittest.TestCase):
     def test_local_dataset_records_rows_and_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,49 +120,25 @@ class ModelCardTests(unittest.TestCase):
         self.assertEqual(described["rows"], 2)
         self.assertGreater(described["bytes"], 0)
 
+    def test_hub_slug_is_student_and_domain(self):
+        self.assertEqual(
+            hub_repo_name({"student_id": "ministral3-8b-instruct", "domain": "insurance", "run_id": "x@y"}),
+            "ministral3-8b-instruct-insurance",
+        )
+        self.assertEqual(
+            hub_repo_name({"run_id": "mistral-20261210t220931z-40415ee0@20261210T221342Z"}),
+            "halo-mistral-20261210t220931z-40415ee0-20261210t221342z",
+        )
+
     def test_card_shows_dataset_size_and_both_scores(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            data = root / "train.jsonl"
-            data.write_text('{"messages": [{"role": "user", "content": "a"}]}\n', encoding="utf-8")
             run_id = "ministral3-8b-instruct__insurance__sft@20261210T000745Z"
-            (root / "meta.json").write_text(json.dumps({
-                "run_id": run_id,
-                "method": "sft",
-                "domain": "insurance",
-                "student_id": "ministral3-8b-instruct",
-                "track": "mistral",
-                "halo_image": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
-                "nproc": 1,
-                "elapsed_sec": 236,
-                "exit_code": 0,
-                "config": "generated/ministral3-8b-instruct__insurance__sft.yaml",
-            }), encoding="utf-8")
-            (root / "training-config.yaml").write_text(
-                "model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16\n"
-                "use_peft: true\n"
-                "max_steps: 100\n"
-                f"dataset:\n- {data}\n",
-                encoding="utf-8",
-            )
-            (root / "comparison.json").write_text(json.dumps(_comparison(run_id)), encoding="utf-8")
-            card = build(argparse.Namespace(
-                run_dir=str(root),
-                repo_id="MSGEncrypted/example",
-                status="experiment",
-                baseline=[],
-                comparison=str(root / "comparison.json"),
-                baseline_name="Base model",
-                license="apache-2.0",
-                language=["fr"],
-                tag=[],
-                limitation=[],
-                title="",
-                summary="",
-                weights_bytes=4096,
-                offline=True,
-                out="",
-            ))
+            _write_run(root, run_id)
+            card = build(_card_args(root))
+        self.assertIn("ministral3-8b-instruct · insurance", card)
+        self.assertLess(card.index("## Results"), card.index("## Training data"))
+        self.assertLess(card.index("## Results"), card.index("## Usage"))
         self.assertIn("train.jsonl", card)
         self.assertIn("| 1 |", card)
         self.assertIn("0.7500", card)
@@ -121,3 +153,39 @@ class ModelCardTests(unittest.TestCase):
         self.assertIn("citation_faithfulness", card)
         self.assertIn("0.4000", card)
         self.assertIn("0.1000", card)
+        self.assertNotIn("Training curves", card)
+        self.assertEqual(
+            default_card_title(
+                {"student_id": "ministral3-8b-instruct", "domain": "insurance"},
+                "MSGEncrypted/other",
+            ),
+            "ministral3-8b-instruct · insurance",
+        )
+
+    def test_card_embeds_trackio_chart(self):
+        series = {
+            "loss": [{"step": 0, "value": 2.0}, {"step": 10, "value": 1.0}],
+            "eval_loss": [{"step": 0, "value": 2.5}, {"step": 10, "value": 1.2}],
+            "last_step_tokens_per_second": 1234.5,
+            "peak_allocated_gb": 18.25,
+        }
+        png = render_training_chart(series)
+        self.assertIsNotNone(png)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertIsNone(render_training_chart({"loss": [], "eval_loss": []}))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_id = "ministral3-8b-instruct__insurance__sft@20261210T000745Z"
+            _write_run(root, run_id)
+            card_path, chart_path = write_card_artifacts(
+                _card_args(root, trackio_series=series),
+                out=root / "README.md",
+            )
+            card = card_path.read_text(encoding="utf-8")
+            self.assertIn("## Training curves", card)
+            self.assertIn(TRAINING_CHART_PATH, card)
+            self.assertIn("1,234", card)
+            self.assertIn("18.2 GiB", card)
+            self.assertIsNotNone(chart_path)
+            self.assertEqual(chart_path, root / TRAINING_CHART_PATH)
+            self.assertTrue(chart_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
