@@ -41,22 +41,51 @@ class TerminalBenchTests(unittest.TestCase):
             "coworker_bench", served_model="student", base_url="https://x/v1",
             config_file=Path("/c.yaml"), jobs_dir=Path("/jobs"), job_name="cb", n_concurrent=4,
             n_tasks=1,
+            coworker_env={"CB_MODEL_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "or-test"},
         )
         self.assertEqual(argv[argv.index("-d") + 1], "mercor/coworker-bench@1")
         self.assertEqual(argv[argv.index("-a") + 1], "mini-swe-agent")
         self.assertEqual(argv[argv.index("-l") + 1], "1")
-        self.assertEqual(argv[argv.index("-k") + 1], "3")
+        self.assertEqual(argv[argv.index("-k") + 1], "1")
+        self.assertIn("config_file=/c.yaml", argv)
+        self.assertIn("--ve", argv)
+        self.assertIn("CB_MODEL_PROVIDER=openrouter", argv)
+        self.assertIn("OPENROUTER_API_KEY=or-test", argv)
+
+    def test_coworker_bench_defaults_to_openrouter_key(self):
+        with self.assertRaisesRegex(ValueError, "OPENROUTER_API_KEY"):
+            terminal_bench.require_coworker_provider_key(["coworker_bench"], openrouter_api_key="")
+        self.assertEqual(
+            terminal_bench.require_coworker_provider_key(
+                ["coworker_bench"], openrouter_api_key="or-test",
+            ),
+            "openrouter",
+        )
+        env = terminal_bench.coworker_provider_env(openrouter_api_key="or-test")
+        self.assertEqual(env["CB_MODEL_PROVIDER"], "openrouter")
+        self.assertEqual(env["OPENROUTER_API_KEY"], "or-test")
+        with self.assertRaisesRegex(ValueError, "FIREWORKS_API_KEY"):
+            terminal_bench.require_coworker_provider_key(
+                ["coworker_bench"], provider="fireworks", fireworks_api_key="",
+            )
+        self.assertEqual(
+            terminal_bench.require_coworker_provider_key(
+                ["coworker_bench"], provider="fireworks", fireworks_api_key="fw-test",
+            ),
+            "fireworks",
+        )
+        terminal_bench.require_coworker_provider_key(["terminal_bench"], openrouter_api_key="")
 
     def test_agent_config_sets_step_cap_and_command_timeout(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for bench, steps in (
-                ("terminal_bench", 500),
-                ("terminal_bench_science", 1000),
-                ("coworker_bench", 500),
+            for bench, steps, timeout in (
+                ("terminal_bench", 500, 30),
+                ("terminal_bench_science", 1000, 30),
+                ("coworker_bench", 2000, 300),
             ):
                 config = yaml.safe_load(terminal_bench.write_agent_config(bench, Path(tmp) / "c.yaml").read_text())
                 self.assertEqual(config["agent"]["step_limit"], steps)
-                self.assertEqual(config["environment"]["timeout"], 30)
+                self.assertEqual(config["environment"]["timeout"], timeout)
                 self.assertEqual(config["model"]["model_kwargs"]["temperature"], 0.0)
 
     def test_pass_at_1_counts_errored_and_missing_trials_as_failures(self):
@@ -80,6 +109,15 @@ class TerminalBenchTests(unittest.TestCase):
             got = terminal_bench.score_job(job)
         self.assertEqual(got["metrics"]["pass_at_1,harbor"], 0.5)
         self.assertEqual(got["n"], 2)
+
+    def test_all_errored_can_refuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            write_json(job / "result.json", {"n_total_trials": 2})
+            write_json(job / "t1" / "result.json", {"exception_info": {"type": "RuntimeError"}})
+            write_json(job / "t2" / "result.json", {"exception_info": {"type": "RuntimeError"}})
+            with self.assertRaisesRegex(RuntimeError, "all 2 harbor trials errored"):
+                terminal_bench.score_job(job, refuse_all_errored=True)
 
     def test_unexpected_reward_keys_fail_loud(self):
         with tempfile.TemporaryDirectory() as tmp:

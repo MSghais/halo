@@ -429,7 +429,7 @@ Scores use our harness and judge model: never cite them as an AA Index score.
 | --- | --- | --- | --- |
 | lm-eval | MMLU-Pro, GPQA Diamond, AIME 2025 | `release_app.py::evaluate` | — |
 | LLM-judged lm-eval | HLE, HLE-Diamond, AA-Omniscience (+ topic slices) | `release_app.py::evaluate` | secret `llm-judge` |
-| Agentic | Terminal-Bench 4.1, Terminal-Bench-Science 0.1, AutomationBench, AA-Briefcase-Lite, CoworkerBench | `agent_eval_app.py::evaluate` | secret `llm-judge` (Briefcase); `FIREWORKS_API_KEY` (CoworkerBench) |
+| Agentic | Terminal-Bench 4.1, Terminal-Bench-Science 0.1, AutomationBench, AA-Briefcase-Lite, CoworkerBench | `agent_eval_app.py::evaluate` | secret `llm-judge` (Briefcase); secret `openrouter` (CoworkerBench) |
 
 The `llm-judge` secret holds `JUDGE_API_KEY` and either `JUDGE_MODEL` or a
 `JUDGE_PROVIDER` with a default model (`providers/providers.yaml`). HLE and HLE-Diamond are
@@ -439,6 +439,7 @@ system Python raises `ModuleNotFoundError: No module named 'ruamel'`).
 
 ```bash
 modal secret create llm-judge JUDGE_PROVIDER=openai JUDGE_MODEL=<model> JUDGE_API_KEY=<key>
+modal secret create openrouter OPENROUTER_API_KEY=<key>
 POSTTRAIN_TRACK=mistral uv run modal run modal/release_app.py::evaluate \
     --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --tasks hle_diamond,aa_omniscience --limit 5
 POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate \
@@ -447,14 +448,24 @@ POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate \
     --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --benchmarks coworker_bench --n-tasks 1 --label smoke
 ```
 
+CoworkerBench defaults to OpenRouter for coworkers and the judge (`CB_MODEL_PROVIDER=openrouter`,
+as in the [dataset quickstart](https://huggingface.co/datasets/mercor/coworker-bench)). Create the
+`openrouter` Modal secret once; the Harbor worker reads `OPENROUTER_API_KEY` from it, so the smoke
+command needs no key on the line. Optional overrides: `OPENROUTER_API_KEY` in `posttrain/.env` or
+the shell, or the paper Fireworks route with
+`CB_MODEL_PROVIDER=fireworks FIREWORKS_API_KEY=…`.
+
 `agent_eval_app.py` serves the model with Halo's `vllm-0.32.0` image (a run's adapter is
 merged first, into `/runs/<id>/merged`) behind an API-keyed Modal tunnel, at temperature 0
-and 16,384 output tokens. Terminal-Bench runs through harbor's mini-swe-agent on Modal
-Sandboxes, AutomationBench on its simulated apps, and Briefcase through Stirrup in an offline
-Sandbox per task with LaTeX, LibreOffice and FFmpeg. Results land beside lm-eval's under
-`eval/<label>/results.json`; harness artifacts (harbor jobs, exports, deliverables,
-transcripts, verdicts) under `eval/<label>/artifacts/`. `--n-tasks` > 0 is a smoke the card
-marks limited. `--vllm-args` appends serve flags; the tool parser is `mistral`.
+and 16,384 output tokens. The vLLM image already has files under
+`/root/.cache/huggingface`, so the shared `hf-cache` volume is mounted at `/hf-cache` for
+serve (same volume root as training / lm-eval). Terminal-Bench runs through harbor's
+mini-swe-agent on Modal Sandboxes, AutomationBench on its simulated apps, and Briefcase
+through Stirrup in an offline Sandbox per task with LaTeX, LibreOffice and FFmpeg. Results
+land beside lm-eval's under `eval/<label>/results.json`; harness artifacts (harbor jobs,
+exports, deliverables, transcripts, verdicts) under `eval/<label>/artifacts/`. `--n-tasks`
+> 0 is a smoke the card marks limited. `--vllm-args` appends serve flags; the tool parser
+is `mistral`.
 
 ---
 

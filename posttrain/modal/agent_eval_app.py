@@ -11,12 +11,15 @@ From ``posttrain/`` (``uv run`` so host imports get ``ruamel.yaml`` / ``modal``)
       --benchmarks terminal_bench --n-tasks 2 --label smoke
   POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate \
       --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
-      --benchmarks coworker_bench --n-tasks 1 --label smoke   # needs FIREWORKS_API_KEY
+      --benchmarks coworker_bench --n-tasks 1 --label smoke
   POSTTRAIN_TRACK=mistral uv run modal run modal/agent_eval_app.py::evaluate --run-id <run_id>
 
 Briefcase grading needs the `llm-judge` secret (as release_app.py); harbor creates Modal
-Sandboxes from inside its container. CoworkerBench also needs ``FIREWORKS_API_KEY`` for the
-default judge and coworker models.
+Sandboxes from inside its container. CoworkerBench defaults to OpenRouter for coworkers and
+the judge (``CB_MODEL_PROVIDER=openrouter``). Create the Modal secret once
+(``modal secret create openrouter OPENROUTER_API_KEY=…``); the Harbor worker reads it, so
+the smoke command needs no key on the line. Optional overrides: ``posttrain/.env``, a shell
+export, or ``CB_MODEL_PROVIDER=fireworks FIREWORKS_API_KEY=…`` for the paper route.
 """
 
 from __future__ import annotations
@@ -56,6 +59,8 @@ from posttrain.modal.release_app import image as halo_eval_image  # noqa: E402
 from posttrain.providers import resolve_model  # noqa: E402
 
 APP_NAME = "halo-competition-agent-eval"
+# OPENROUTER_API_KEY for CoworkerBench coworkers/judge (CB_MODEL_PROVIDER=openrouter default).
+_openrouter_secret = modal.Secret.from_name("openrouter")
 VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0"
 SERVED_MODEL = "student"
 VLLM_PORT = 8000
@@ -64,6 +69,9 @@ MAX_OUTPUT_TOKENS = 16384
 AGENT_TIMEOUT_SEC = 24 * 60 * 60
 # What importing this app needs in every image (posttrain.layout, release_app, launch).
 _APP_IMPORT_DEPS = ("pyyaml>=6", "ruamel.yaml")
+# halo:vllm ships files under /root/.cache/huggingface; Modal refuses a volume there.
+# Same hf-cache volume as release_app / halo_app, mounted at an empty path for serve.
+SERVE_HF_CACHE_PATH = "/hf-cache"
 
 _env = {
     "HF_HOME": HF_CACHE_PATH,
@@ -84,7 +92,16 @@ serve_image = _with_posttrain(
     .entrypoint([])
     .pip_install(*_APP_IMPORT_DEPS)
     # The image's dev mode adds unauthenticated admin routes; the tunnel is public.
-    .env({**_env, "VLLM_SERVER_DEV_MODE": "0", "PYTHONPATH": f"/opt/vllm_patches:/opt/nccl_compat:{CONTAINER_REPO_ROOT}"})
+    .env(
+        {
+            TRACK_ENV: TRACK.name,
+            "HF_HOME": SERVE_HF_CACHE_PATH,
+            "HUGGINGFACE_HUB_CACHE": f"{SERVE_HF_CACHE_PATH}/hub",
+            "HF_DATASETS_CACHE": f"{SERVE_HF_CACHE_PATH}/datasets",
+            "VLLM_SERVER_DEV_MODE": "0",
+            "PYTHONPATH": f"/opt/vllm_patches:/opt/nccl_compat:{CONTAINER_REPO_ROOT}",
+        }
+    )
 )
 harbor_image = _with_posttrain(
     modal.Image.debian_slim(python_version="3.12")
@@ -215,26 +232,107 @@ def _verify_tool_calls(api_key: str) -> None:
 # ---------------------------------------------------------------- harnesses
 
 
-@app.function(image=harbor_image, cpu=4, memory=16 * 1024, timeout=AGENT_TIMEOUT_SEC, volumes={RUNS_PATH: runs_vol})
-def run_terminal_bench(benchmark: str, base_url: str, api_key: str, out_dir: str, n_concurrent: int, n_tasks: int) -> dict:
+def _score_harbor(
+    benchmark: str,
+    base_url: str,
+    api_key: str,
+    out_dir: str,
+    n_concurrent: int,
+    n_tasks: int,
+    openrouter_api_key: str = "",
+    fireworks_api_key: str = "",
+    coworker_provider: str = "",
+) -> dict:
     """harbor + mini-swe-agent on Modal Sandboxes; the agent inside each sandbox calls ``base_url``."""
+    # Args win; else container env (Modal secret `openrouter` on the coworker function).
+    openrouter_api_key = openrouter_api_key or os.environ.get("OPENROUTER_API_KEY", "")
+    fireworks_api_key = (
+        fireworks_api_key
+        or os.environ.get("FIREWORKS_API_KEY", "")
+        or os.environ.get("FIREWORKS_AI_API_KEY", "")
+    )
+    coworker_provider = coworker_provider or os.environ.get("CB_MODEL_PROVIDER", "")
+    provider = terminal_bench.require_coworker_provider_key(
+        [benchmark],
+        provider=coworker_provider or None,
+        openrouter_api_key=openrouter_api_key,
+        fireworks_api_key=fireworks_api_key,
+    ) if benchmark in terminal_bench.COWORKER_BENCHMARKS else ""
+    coworker_env = (
+        terminal_bench.coworker_provider_env(
+            provider=provider,
+            openrouter_api_key=openrouter_api_key,
+            fireworks_api_key=fireworks_api_key,
+        )
+        if provider
+        else {}
+    )
     jobs_dir = Path(out_dir) / "harbor"
     jobs_dir.mkdir(parents=True, exist_ok=True)
     config = terminal_bench.write_agent_config(benchmark, Path(f"/tmp/{benchmark}_mini.yaml"))
     job_name = benchmark
     shutil.rmtree(jobs_dir / job_name, ignore_errors=True)
     # harbor's Modal preflight wants token variables; inside a container Modal uses the
-    # container's own identity and ignores them.
-    env = {**os.environ, "OPENAI_API_KEY": api_key,
-           "MODAL_TOKEN_ID": os.environ.get("MODAL_TOKEN_ID", "in-container"),
-           "MODAL_TOKEN_SECRET": os.environ.get("MODAL_TOKEN_SECRET", "in-container")}
+    # container's own identity and ignores them. CoworkerBench world/judge keys must be set
+    # here: Modal functions do not see the laptop env; compose interpolates from this process.
+    env = {
+        **os.environ,
+        "OPENAI_API_KEY": api_key,
+        "MODAL_TOKEN_ID": os.environ.get("MODAL_TOKEN_ID", "in-container"),
+        "MODAL_TOKEN_SECRET": os.environ.get("MODAL_TOKEN_SECRET", "in-container"),
+        **coworker_env,
+    }
     argv = terminal_bench.build_harbor_argv(
         benchmark, served_model=SERVED_MODEL, base_url=base_url, config_file=config,
         jobs_dir=jobs_dir, job_name=job_name, n_concurrent=n_concurrent, n_tasks=n_tasks,
+        coworker_env=coworker_env,
     )
     subprocess.run(argv, check=True, env=env)
     runs_vol.commit()
-    return terminal_bench.score_job(jobs_dir / job_name)
+    return terminal_bench.score_job(
+        jobs_dir / job_name,
+        refuse_all_errored=benchmark in terminal_bench.COWORKER_BENCHMARKS,
+    )
+
+
+@app.function(image=harbor_image, cpu=4, memory=16 * 1024, timeout=AGENT_TIMEOUT_SEC, volumes={RUNS_PATH: runs_vol})
+def run_terminal_bench(
+    benchmark: str,
+    base_url: str,
+    api_key: str,
+    out_dir: str,
+    n_concurrent: int,
+    n_tasks: int,
+    openrouter_api_key: str = "",
+    fireworks_api_key: str = "",
+    coworker_provider: str = "",
+) -> dict:
+    """Terminal-Bench / Terminal-Bench-Science (no OpenRouter secret)."""
+    return _score_harbor(
+        benchmark, base_url, api_key, out_dir, n_concurrent, n_tasks,
+        openrouter_api_key, fireworks_api_key, coworker_provider,
+    )
+
+
+@app.function(
+    image=harbor_image, cpu=4, memory=16 * 1024, timeout=AGENT_TIMEOUT_SEC,
+    volumes={RUNS_PATH: runs_vol}, secrets=[_openrouter_secret],
+)
+def run_coworker_bench(
+    base_url: str,
+    api_key: str,
+    out_dir: str,
+    n_concurrent: int,
+    n_tasks: int,
+    openrouter_api_key: str = "",
+    fireworks_api_key: str = "",
+    coworker_provider: str = "",
+) -> dict:
+    """CoworkerBench: Modal secret `openrouter` supplies OPENROUTER_API_KEY by default."""
+    return _score_harbor(
+        "coworker_bench", base_url, api_key, out_dir, n_concurrent, n_tasks,
+        openrouter_api_key, fireworks_api_key, coworker_provider,
+    )
 
 
 @app.function(image=automationbench_image, cpu=4, memory=16 * 1024, timeout=AGENT_TIMEOUT_SEC, volumes={RUNS_PATH: runs_vol})
@@ -295,8 +393,19 @@ def run_briefcase(base_url: str, api_key: str, out_dir: str, n_tasks: int, max_m
     return {**result, "judge_model": judge_model}
 
 
+def _spawn_harbor(bench: str, a: dict):
+    keys = (a.get("openrouter_api_key", ""), a.get("fireworks_api_key", ""), a.get("coworker_provider", ""))
+    if bench in terminal_bench.COWORKER_BENCHMARKS:
+        return run_coworker_bench.spawn(
+            a["base_url"], a["api_key"], a["out_dir"], a["concurrency"], a["n_tasks"], *keys,
+        )
+    return run_terminal_bench.spawn(
+        bench, a["base_url"], a["api_key"], a["out_dir"], a["concurrency"], a["n_tasks"], *keys,
+    )
+
+
 _HARNESS_FUNCTIONS = {
-    "harbor": lambda bench, a: run_terminal_bench.spawn(bench, a["base_url"], a["api_key"], a["out_dir"], a["concurrency"], a["n_tasks"]),
+    "harbor": _spawn_harbor,
     "automationbench": lambda bench, a: run_automationbench.spawn(a["base_url"], a["api_key"], a["out_dir"], a["concurrency"], a["n_tasks"]),
     "stirrup": lambda bench, a: run_briefcase.spawn(a["base_url"], a["api_key"], a["out_dir"], a["n_tasks"], a["max_model_len"], a["vision"]),
 }
@@ -306,14 +415,25 @@ _HARNESS_FUNCTIONS = {
 
 
 @app.function(image=serve_image, gpu=TRACK.gpu, timeout=AGENT_TIMEOUT_SEC,
-              volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol}, secrets=[_hf_secret])
+              volumes={SERVE_HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol}, secrets=[_hf_secret])
 def remote_agent_evaluate(
     benchmarks: list[str], run_id: str = "", model: str = "", label: str = "", n_tasks: int = 0,
     max_model_len: int = 131072, vllm_args: str = "", concurrency: int = 16, vision: bool = True,
+    openrouter_api_key: str = "", fireworks_api_key: str = "", coworker_provider: str = "",
 ) -> dict:
     """Serve one model and run each benchmark's harness against it; writes halo-eval/v1 results."""
     if bool(run_id) == bool(model):
         raise ValueError("pass exactly one of --run-id (trained run) or --model (Hub model)")
+    # OpenRouter key is resolved in run_terminal_bench from Modal secret `openrouter`.
+    if terminal_bench.COWORKER_BENCHMARKS.intersection(benchmarks):
+        provider = terminal_bench.resolve_coworker_provider(coworker_provider or None)
+        if provider == "fireworks":
+            terminal_bench.require_coworker_provider_key(
+                benchmarks,
+                provider=provider,
+                fireworks_api_key=fireworks_api_key,
+            )
+        coworker_provider = provider
     runs_vol.reload()
     harness = {b: load_benchmarks()[b]["harness"] for b in benchmarks}
     if run_id:
@@ -340,8 +460,18 @@ def remote_agent_evaluate(
         _wait_healthy(proc, log)
         _verify_tool_calls(api_key)
         with modal.forward(VLLM_PORT) as tunnel:
-            args = {"base_url": f"{tunnel.url}/v1", "api_key": api_key, "out_dir": str(artifacts),
-                    "concurrency": concurrency, "n_tasks": n_tasks, "max_model_len": max_model_len, "vision": vision}
+            args = {
+                "base_url": f"{tunnel.url}/v1",
+                "api_key": api_key,
+                "out_dir": str(artifacts),
+                "concurrency": concurrency,
+                "n_tasks": n_tasks,
+                "max_model_len": max_model_len,
+                "vision": vision,
+                "openrouter_api_key": openrouter_api_key,
+                "fireworks_api_key": fireworks_api_key,
+                "coworker_provider": coworker_provider,
+            }
             calls = {b: _HARNESS_FUNCTIONS[harness[b]](b, args) for b in benchmarks}
             scores, failed = {}, {}
             for b, call in calls.items():
@@ -384,6 +514,22 @@ def remote_agent_evaluate(
     return summary
 
 
+def _load_posttrain_dotenv() -> None:
+    """Fill missing os.environ keys from posttrain/.env (git-ignored); never overrides a set var."""
+    path = POSTTRAIN_DIR / ".env"
+    if not path.is_file():
+        return
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if not key or key in os.environ:
+            continue
+        os.environ[key] = value.strip().strip("'").strip('"')
+
+
 @app.local_entrypoint()
 def evaluate(
     run_id: str = "",
@@ -397,15 +543,31 @@ def evaluate(
     no_vision: bool = False,
 ) -> None:
     """Agentic benchmarks (hub/benchmarks.yaml rows with `harness:`); --n-tasks > 0 is a smoke."""
+    _load_posttrain_dotenv()
     table = load_benchmarks()
     runnable = sorted(b for b, spec in table.items() if spec.get("harness") in _HARNESS_FUNCTIONS)
     chosen = [b.strip() for b in benchmarks.split(",") if b.strip()] or runnable
     unknown = [b for b in chosen if b not in runnable]
     if unknown:
         raise SystemExit(f"not agentic benchmarks: {unknown}; choose from {runnable}")
+    # Optional local overrides; CoworkerBench OpenRouter key normally comes from Modal secret
+    # `openrouter` inside run_terminal_bench (no export needed on the smoke command).
+    openrouter_api_key = os.environ.get("OPENROUTER_API_KEY", "")
+    fireworks_api_key = os.environ.get("FIREWORKS_API_KEY", "") or os.environ.get("FIREWORKS_AI_API_KEY", "")
+    coworker_provider = os.environ.get("CB_MODEL_PROVIDER", "")
+    if terminal_bench.COWORKER_BENCHMARKS.intersection(chosen):
+        provider = terminal_bench.resolve_coworker_provider(coworker_provider or None)
+        if provider == "fireworks" and not fireworks_api_key.strip():
+            raise SystemExit(
+                "coworker_bench with CB_MODEL_PROVIDER=fireworks needs FIREWORKS_API_KEY "
+                "in the shell or posttrain/.env (OpenRouter is the default via Modal secret "
+                "`openrouter`)"
+            )
     summary = remote_agent_evaluate.remote(
         chosen, run_id=run_id, model=model, label=label, n_tasks=n_tasks, max_model_len=max_model_len,
         vllm_args=vllm_args, concurrency=concurrency, vision=not no_vision,
+        openrouter_api_key=openrouter_api_key, fireworks_api_key=fireworks_api_key,
+        coworker_provider=coworker_provider,
     )
     print(json.dumps(summary, indent=2, default=str))
     rel = summary["path"].removeprefix(RUNS_PATH + "/")
