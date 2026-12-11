@@ -141,9 +141,7 @@ cmd_status() {
   printf '%-16s %-8s %-8s %-10s %s\n' BRANCH AHEAD BEHIND IDENTITY TIP
   while IFS= read -r branch; do
     [[ -n "$branch" ]] || continue
-    counts="$(git rev-list --left-right --count "$WORK...$branch")"
-    behind="${counts%% *}"
-    ahead="${counts##* }"
+    read -r behind ahead <<< "$(git rev-list --left-right --count "$WORK...$branch")"
     if git diff --quiet "$WORK" "$branch" -- "${IDENTITY[@]}"; then
       ident="same"
     else

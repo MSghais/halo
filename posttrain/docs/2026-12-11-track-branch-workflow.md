@@ -59,47 +59,26 @@ POSTTRAIN_TRACK=qwen
 
 ## Day-to-day commands
 
-Create a track branch from current `work`. Retarget only the manifest and `SUBMISSION.md`. Add `posttrain/tracks/gemma/` on `work` first when the folder is new shared code.
+Run these from anywhere in the checkout. A short name `gemma` means the branch `ft-gemma`. Pass `ft-hf` in full for Qwen, because a short name `qwen` would create `ft-qwen`. The script commits the merge. It does not pull, rebase, or push.
 
 ```bash
-git checkout work && git pull
-git checkout -b ft-gemma
-# retarget competition/submission.yaml + competition/SUBMISSION.md
+bash posttrain/scripts/track_branches.sh status
+bash posttrain/scripts/track_branches.sh new ft-gemma
+# edit competition/submission.yaml and competition/SUBMISSION.md, commit, then:
 git push -u origin ft-gemma
-```
 
-Same for Inkling:
-
-```bash
-git checkout work
-git checkout -b ft-inkling
-# retarget the manifest to ft-inkling and the Inkling Hub model
-git push -u origin ft-inkling
-```
-
-Bring shared work into a track often:
-
-```bash
-git checkout ft-gemma
-git merge work
-# on a conflict in competition/submission.yaml or SUBMISSION.md: keep the ft-gemma copies
+bash posttrain/scripts/track_branches.sh sync ft-gemma
 git push origin ft-gemma
-```
 
-If useful shared code appears on `ft-gemma` (a new `posttrain/tracks/gemma/` folder, with no manifest edit), land it on `work`, then fan it out:
-
-```bash
-git checkout work
-git merge ft-gemma   # or cherry-pick that shared commit
-# if competition/* diverged: keep work's copies
+# shared code that appeared on the track branch (no manifest edit in the commit you mean to keep):
+bash posttrain/scripts/track_branches.sh land ft-gemma
 git push origin work
-
-git checkout ft-inkling
-git merge work
-git push origin ft-inkling
+bash posttrain/scripts/track_branches.sh sync ft-inkling
 ```
 
-After a branch has been pushed, merge. The competition App records a commit by the first time it sees it. Rewriting that history drops the record.
+`new` starts the branch at the current local `work` tip. Pull `work` yourself before `new` when `origin/work` has commits this checkout lacks. `sync` merges `work` into the track branch. When both sides have changed `competition/submission.yaml` or `competition/SUBMISSION.md`, it keeps the track branch's copies, including when git would have auto-merged those two files. When only `work` has changed them, `sync` takes `work`'s copies. `land` merges the track branch into `work` and always keeps `work`'s copies. Any other conflict stops for you to finish.
+
+Add `posttrain/tracks/gemma/` on `work` before `new` when that folder is shared code. After a branch has been pushed, merge with `sync` or `land`. The competition App records a commit by the first time it sees it. Rewriting that history drops the record.
 
 Use a separate worktree when two tracks are active, so a checkout cannot change the files an experiment is reading. The December 8 note states that rule with the evidence process.
 
@@ -115,5 +94,5 @@ Use a separate worktree when two tracks are active, so a checkout cannot change 
 
 1. Develop on `work`. Push often.
 2. `ft-gemma`, `ft-inkling`, and later track branches stay a few commits ahead of `work`: the manifest, `SUBMISSION.md`, and any freeze notes under `tracks/<name>/POSTTRAINING.md`.
-3. Before measuring or submitting a track, merge `work` into that branch, then fill that branch's `result`, `finetune`, and `final_review`.
+3. Before measuring or submitting a track, `sync` that branch, then fill that branch's `result`, `finetune`, and `final_review`.
 4. Publish with `git push public <track-branch>` when you decide the hand-in, well before the cutoff.
