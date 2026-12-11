@@ -30,6 +30,43 @@ modal run …::launch ──────►  Halo ECR image (track.yaml halo_ima
 
 ## Matched before/after experiments
 
+For insurance SFT, choose a budget from
+[`insurance.yaml`](../tracks/mistral/presets/insurance.yaml):
+
+```bash
+# From the repository root, preview without starting a GPU:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke --dry-run
+
+# Run baseline, training and evaluation, then upload the model privately:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke
+
+# Use every available row and the recipe's training budget:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset full
+
+# Override a preset's limits and steps:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
+  --train-limit 1000 --heldout-limit 100 --eval-limit 200 --steps 100
+```
+
+| Preset | Training row cap | Held-out loss row cap | Task eval cap | Training steps |
+| --- | --- | --- | --- | --- |
+| `smoke` | 16 | all | 5 | 10 |
+| `pilot` | all | all | all | 20 |
+| `full` | all | all | all | recipe budget (`--steps 0`) |
+
+Explicit flags override preset values in either argument order. Presets select the insurance
+eval spec automatically and support `experiment` and `baseline` on Mistral with SFT/catalog data.
+You can edit the YAML to change the budgets. `full` means all available data; it does not
+generate data or establish final submission readiness. The selected eval spec still controls
+the tasks and seeds.
+
+Row limits cap existing splits. The insurance seed pack currently has 27 source rows, split
+by the SFT recipe into about 26 training rows and one held-out loss row, plus 11 separate task
+evaluation questions. Larger limits retain the available rows. Held-out loss rows are separate
+from task evaluation questions. The experiment saves the resolved row limits, selected counts
+and evaluation settings in its artifacts. Pass `--no-hf-push` to skip model uploads or
+`--foreground` to keep the run attached.
+
 From the repository root, use the [Modal command helper](../modal-commands.sh) to select a
 student and domain, compose its SFT config and launch the existing apps:
 
@@ -42,7 +79,7 @@ bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --
 ```
 
 The helper defaults to Mistral, ten training steps, detached Modal runs and the apps' Trackio
-logging. It disables Hub uploads. `--dry-run` prints commands without writing configs or calling
+logging. It enables private Hub uploads; `--no-hf-push` skips them. `--dry-run` prints commands without writing configs or calling
 Modal. `parse` composes and parses the config on a Modal CPU; `baseline` stops after baseline
 scoring. `--steps 0` uses the recipe budget. Model and dataset loading can take longer than training.
 

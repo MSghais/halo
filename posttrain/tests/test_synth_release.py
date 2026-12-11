@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from posttrain.synth.config import apply_cli_overrides, load_config
 from posttrain.synth.decontam import DOMAIN_BENCHMARKS, build_eval_corpus
@@ -12,7 +13,8 @@ from posttrain.synth.export import build_dpo_rows, build_grpo_offline_rows, read
 from posttrain.synth.generate import main
 from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.merge import user_fingerprint
-from posttrain.synth.publish import publish_domain
+from posttrain.synth.publish import main as publish_main
+from posttrain.synth.publish import publish_domain, repo_exists
 from posttrain.synth.release import validate_template_release
 from posttrain.synth.template import generate_template
 from posttrain.synth.writer import RunWriter
@@ -39,6 +41,25 @@ def build_rows(rid="phys-1", question="An object travels in a straight line at a
 
 
 class TemplateReleaseTests(unittest.TestCase):
+    def test_hub_probe_failure_is_not_treated_as_an_empty_repository(self):
+        class FakeHub:
+            def repo_exists(self, *args, **kwargs):
+                raise RuntimeError("network unavailable")
+
+        with self.assertRaisesRegex(RuntimeError, "network unavailable"):
+            repo_exists(FakeHub(), "tester/halo-synth-physics")
+
+    def test_publish_command_uses_reviewed_files_without_generating(self):
+        train, side = build_rows()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_jsonl(root / "physics/train.jsonl", [train])
+            write_jsonl(root / "physics/sidecar.jsonl", [side])
+            with patch("posttrain.synth.publish.publish_domain", return_value={"status": "test"}) as publish:
+                self.assertEqual(publish_main(["--domain", "physics", "--out-root", tmp, "--replace"]), 0)
+            self.assertEqual(publish.call_args.kwargs["train_path"], root / "physics/train.jsonl")
+            self.assertFalse(publish.call_args.kwargs["settings"].append)
+
     def test_release_recomputes_unit_comparison_and_decontamination(self):
         train, side = build_rows()
         out = validate_template_release("physics", [train], [side], corpus=build_corpus())
@@ -128,6 +149,18 @@ class TemplateReleaseTests(unittest.TestCase):
             write_exports(root, sidecar_rows=[good, bad], train_rows=[train])
             self.assertEqual({row["id"] for row in read_jsonl(root / "prompts.jsonl")}, {good["id"]})
             self.assertEqual({row["id"] for row in read_jsonl(root / "enriched.jsonl")}, {good["id"]})
+
+    def test_release_preserves_source_conflict_quarantine_in_exports(self):
+        train, good = build_rows()
+        _, bad = build_rows("conflict", "A different source question with a wrong reference.")
+        bad.update(kept=False, gold="2 m")
+        bad["check"].update(ok=False, detail="source_gold_conflict")
+        checked = validate_template_release("physics", [train], [good, bad], corpus=build_corpus())
+        self.assertEqual(checked[1]["check"]["detail"], "source_gold_conflict")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_exports(root, sidecar_rows=checked, train_rows=[train])
+            self.assertEqual({row["id"] for row in read_jsonl(root / "prompts.jsonl")}, {good["id"]})
 
     def test_dpo_rechecks_stored_student_units(self):
         _, side = build_rows()

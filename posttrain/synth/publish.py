@@ -10,6 +10,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
+from huggingface_hub.utils import RepositoryNotFoundError
+
 from posttrain.synth.config import PublishSettings, apply_cli_overrides, load_config
 from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports, write_jsonl
 from posttrain.synth.log import log
@@ -164,14 +166,12 @@ def repo_exists(api: Any, repo_id: str) -> bool:
             return bool(exists(repo_id, repo_type="dataset"))
         except TypeError:
             return bool(exists(repo_id))
-        except Exception:  # noqa: BLE001 — treat probe failures as missing
-            return False
     info = getattr(api, "dataset_info", None)
     if callable(info):
         try:
             info(repo_id)
             return True
-        except Exception:  # noqa: BLE001
+        except RepositoryNotFoundError:
             return False
     return False
 
@@ -245,6 +245,8 @@ def append_local_with_hub(
         new_train=local_train,
         new_sidecar=local_side,
     )
+    if template_domain is None and any(row.get("mode") == "template" for row in merged["sidecar"]):
+        raise ValueError("existing template rows require template release validation; use --mode template")
     if template_domain is not None:
         merged["sidecar"] = validate_template_release(template_domain, merged["train"], merged["sidecar"])
     write_merged_domain(out_dir, train=merged["train"], sidecar=merged["sidecar"])
@@ -581,6 +583,8 @@ def publish_domain(
     """
     if not settings.enabled:
         return {"status": "skipped", "reason": "publish.enabled is false"}
+    if mode != "template" and any(row.get("mode") == "template" for row in read_jsonl(sidecar_path)):
+        raise ValueError("template sidecar rows require --mode template")
     env = env if env is not None else os.environ
     key = token or env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN")
     if not key:

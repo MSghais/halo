@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from posttrain.synth.check import check_template_answer
-from posttrain.synth.decontam import EvalCorpus, annotate_decontam, build_eval_corpus
+from posttrain.synth.decontam import DOMAIN_BENCHMARKS, EvalCorpus, annotate_decontam, build_eval_corpus
 from posttrain.synth.export import group_by_id
 from posttrain.synth.merge import user_fingerprint
 
@@ -51,7 +51,10 @@ def validate_template_release(
         if row.get("mode") == "template" or check.get("method") == "final_answer":
             fresh = check_template_answer(str(row.get("assistant") or ""), str(row.get("gold") or ""))
             accepted = check.get("ok") is True and fresh["verdict"] != "mismatch"
+            source_conflict = check.get("detail") == "source_gold_conflict"
             check.update(fresh)
+            if source_conflict:
+                check["detail"] = "source_gold_conflict"
             check["ok"] = accepted
             check["program_verified"] = fresh["verdict"] == "match"
             check["verification"] = (
@@ -96,7 +99,12 @@ def validate_template_release(
         )
 
     corpus = corpus if corpus is not None else build_eval_corpus(domain)
-    if not corpus.complete or corpus.source != "hub":
+    expected = DOMAIN_BENCHMARKS.get(domain)
+    if (
+        not corpus.complete or corpus.source != "hub" or not expected or not corpus.n_docs
+        or set(corpus.required_benchmarks) != set(expected)
+        or set(corpus.loaded_benchmarks) != set(expected)
+    ):
         raise ValueError("template publication requires a complete Hub benchmark corpus")
     annotated, _ = annotate_decontam(checked, corpus)
     rejected = {

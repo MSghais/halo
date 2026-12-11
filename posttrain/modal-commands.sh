@@ -37,7 +37,8 @@ Options:
   --teacher ID       required for teacher-distill (models.yaml teachers)
   --data SOURCE      catalog (default) or synth; synth uses datasets/out/synth/<domain>/train.jsonl
                      for sft / teacher-distill
-  --steps N          training steps (default 10); 0 uses the recipe budget
+  --preset NAME      insurance experiment/baseline: smoke, pilot, full (Mistral SFT/catalog)
+  --steps N          training steps (default 10, or preset); 0 uses the recipe budget
   --train-limit N|full    training rows (alias: --n-train; default: recipe dataset)
   --heldout-limit N|full  held-out loss rows (alias: --n-eval; default: recipe split)
   --eval-limit N|full     examples per benchmark task (default: eval spec; 0 = full)
@@ -58,6 +59,8 @@ Examples:
   bash posttrain/modal-commands.sh train --domain math --method grpo/offline --steps 10
   bash posttrain/modal-commands.sh experiment --domain math --method teacher-distill \
     --student ministral3-3b-base --teacher ministral3-8b-base --data synth --steps 20
+  bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke
+  bash posttrain/modal-commands.sh experiment --domain insurance --preset full --train-limit 1000
   bash posttrain/modal-commands.sh experiment --domain math --steps 100
   bash posttrain/modal-commands.sh experiment --domain math --steps 100 \
     --train-limit 1000 --heldout-limit 100 --eval-limit 50
@@ -105,7 +108,11 @@ domain=""
 method=sft
 teacher=""
 data=catalog
-steps=10
+steps=""
+preset=""
+train_limit=""
+heldout_limit=""
+eval_limit=""
 eval_spec=""
 dry=0
 detached=1
@@ -116,7 +123,7 @@ eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--teacher|--data|--steps|--eval-spec)
+    --track|--student|--model|--domain|--method|--teacher|--data|--steps|--eval-spec|--preset)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
@@ -126,6 +133,7 @@ while (( $# )); do
         --teacher) teacher="$2" ;;
         --data) data="$2" ;;
         --steps) steps="$2" ;;
+        --preset) preset="$2" ;;
         --eval-spec) eval_spec="$2" ;;
       esac
       shift 2 ;;
@@ -140,16 +148,20 @@ while (( $# )); do
         --n-train) option=--train-limit ;;
         --n-eval) option=--heldout-limit ;;
       esac
-      if [[ "$option" == --eval-limit ]]; then
-        eval_args+=("$option" "$2")
-      else
-        size_args+=("$option" "$2")
-      fi
+      case "$option" in
+        --train-limit) train_limit="$2" ;;
+        --heldout-limit) heldout_limit="$2" ;;
+        --eval-limit) eval_limit="$2" ;;
+      esac
       shift 2 ;;
     --) shift; extra=("$@"); break ;;
     *) fail "unknown option: $1 (app options go after --)" ;;
   esac
 done
+
+if [[ -n "$preset" && "$command" != experiment && "$command" != baseline ]]; then
+  fail "--preset applies only to experiment/baseline"
+fi
 
 for option in "${extra[@]}"; do
   case "${option%%=*}" in
@@ -158,15 +170,15 @@ for option in "${extra[@]}"; do
   esac
 done
 
-if (( ${#eval_args[@]} )) && [[ "$command" != experiment && "$command" != baseline ]]; then
+if [[ -n "$eval_limit" ]] && [[ "$command" != experiment && "$command" != baseline ]]; then
   fail "--eval-limit applies only to experiment/baseline"
 fi
-if (( ${#size_args[@]} )) && [[ "$command" == models || "$command" == domains || "$command" == compose ]]; then
+if [[ -n "$train_limit$heldout_limit" ]] && [[ "$command" == models || "$command" == domains || "$command" == compose ]]; then
   fail "dataset limits apply to parse/train/experiment/baseline"
 fi
 
 [[ "$track" =~ ^[a-zA-Z0-9._-]+$ && -f "tracks/$track/track.yaml" ]] || fail "unknown track: $track"
-[[ "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
+[[ -z "$steps" || "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
 case "$method" in
   offline) method=grpo/offline ;;
 esac
@@ -207,6 +219,23 @@ esac
 for value in "$student" "$domain" ${teacher:+"$teacher"}; do
   [[ "$value" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid student/domain/teacher identifier: $value"
 done
+if [[ -n "$preset" ]]; then
+  [[ "$command" == experiment || "$command" == baseline ]] || fail "--preset applies only to experiment/baseline"
+  [[ "$method" == sft && "$data" == catalog ]] || fail "insurance presets require --method sft --data catalog"
+  preset_output=$(uv run python scripts/experiment_preset.py --track "$track" --domain "$domain" --preset "$preset") || fail "could not resolve preset $preset for $track/$domain"
+  mapfile -t preset_values <<< "$preset_output"
+  [[ -n "$steps" ]] || steps="${preset_values[0]}"
+  [[ -n "$train_limit" ]] || train_limit="${preset_values[1]}"
+  [[ -n "$heldout_limit" ]] || heldout_limit="${preset_values[2]}"
+  [[ -n "$eval_limit" ]] || eval_limit="${preset_values[3]}"
+  [[ -n "$eval_spec" ]] || eval_spec="${preset_values[4]}"
+  printf 'Preset %s (%s/%s): steps=%s train-limit=%s heldout-limit=%s eval-limit=%s; limits cap available rows.\n' \
+    "$preset" "$track" "$domain" "$steps" "$train_limit" "$heldout_limit" "$eval_limit"
+fi
+[[ -n "$steps" ]] || steps=10
+[[ -z "$train_limit" ]] || size_args+=(--train-limit "$train_limit")
+[[ -z "$heldout_limit" ]] || size_args+=(--heldout-limit "$heldout_limit")
+[[ -z "$eval_limit" ]] || eval_args+=(--eval-limit "$eval_limit")
 if [[ "$command" == experiment || "$command" == baseline ]]; then
   if [[ -z "$eval_spec" ]]; then
     [[ "$domain" == math ]] || fail "--eval-spec is required for domain $domain"

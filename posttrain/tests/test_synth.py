@@ -1490,6 +1490,8 @@ class PublishTests(unittest.TestCase):
     def setUp(self):
         corpus = build_eval_corpus("physics", injected=[("test", " ".join(f"benchmark{i}" for i in range(20)))])
         corpus.source = "hub"
+        corpus.required_benchmarks = DOMAIN_BENCHMARKS["physics"]
+        corpus.loaded_benchmarks = corpus.required_benchmarks
         self.corpus_patch = patch("posttrain.synth.release.build_eval_corpus", return_value=corpus)
         self.corpus_patch.start()
         self.addCleanup(self.corpus_patch.stop)
