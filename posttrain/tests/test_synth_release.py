@@ -6,13 +6,17 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from posttrain.synth.config import load_config
+from posttrain.synth.config import apply_cli_overrides, load_config
 from posttrain.synth.decontam import DOMAIN_BENCHMARKS, build_eval_corpus
-from posttrain.synth.export import read_jsonl, write_exports, write_jsonl
+from posttrain.synth.export import build_dpo_rows, build_grpo_offline_rows, read_jsonl, write_exports, write_jsonl
+from posttrain.synth.generate import main
 from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.publish import publish_domain
 from posttrain.synth.release import validate_template_release
+from posttrain.synth.template import generate_template
+from posttrain.synth.writer import RunWriter
+from posttrain.tests.test_synth_controller import ScriptedCompleter, build_roles
 
 
 def build_corpus():
@@ -56,6 +60,14 @@ class TemplateReleaseTests(unittest.TestCase):
                 side["assistant"] = "Final: 2 m"
             with self.subTest(defect=defect), self.assertRaisesRegex(ValueError, message):
                 validate_template_release("physics", [train], [side], corpus=build_corpus())
+
+    def test_extra_accepted_attempts_are_validated_too(self):
+        train, side = build_rows()
+        extra = copy.deepcopy(side)
+        extra["sample"] = 1
+        extra["hinted"] = True
+        with self.assertRaisesRegex(ValueError, "gold-conditioned"):
+            validate_template_release("physics", [train], [side, extra], corpus=build_corpus())
 
     def test_fixture_and_capped_corpora_cannot_certify_publication(self):
         train, side = build_rows()
@@ -115,12 +127,74 @@ class TemplateReleaseTests(unittest.TestCase):
             root = Path(tmp)
             write_exports(root, sidecar_rows=[good, bad], train_rows=[train])
             self.assertEqual({row["id"] for row in read_jsonl(root / "prompts.jsonl")}, {good["id"]})
+            self.assertEqual({row["id"] for row in read_jsonl(root / "enriched.jsonl")}, {good["id"]})
+
+    def test_dpo_rechecks_stored_student_units(self):
+        _, side = build_rows()
+        side["check"]["student"] = {"rollouts": [
+            {"text": "Final: 1 s", "verdict": "match"},
+            {"text": "Final: 1 m", "verdict": "match"},
+        ]}
+        rows = build_dpo_rows([side])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["chosen"][0]["content"], "Final: 1 m")
+        self.assertEqual(rows[0]["rejected"][0]["content"], "Final: 1 s")
+
+    def test_grpo_does_not_reward_failed_reasoning_or_length_checks(self):
+        _, side = build_rows()
+        for reason in ["judge_rejected_after_revise", "training_token_budget"]:
+            rejected = copy.deepcopy(side)
+            rejected.update(sample=1, kept=False)
+            rejected["check"].update(ok=False, detail=reason)
+            self.assertEqual(build_grpo_offline_rows([side, rejected])[0]["rewards"], [1.0, 0.0])
 
     def test_fingerprints_normalize_markup_and_whitespace(self):
         self.assertEqual(user_fingerprint({"question": "{eq}v = d / t{/eq}"}), user_fingerprint({"question": " v  = d / t "}))
 
 
 class TrainingLengthTests(unittest.TestCase):
+    def test_cli_requires_both_tokenizer_and_budget(self):
+        with self.assertRaisesRegex(ValueError, "give both"):
+            main(["template", "--student-tokenizer", "example/student", "--no-publish"])
+
+    def test_generation_rejects_long_solutions_without_truncating_them(self):
+        class Tokenizer:
+            def apply_chat_template(self, messages, **kwargs):
+                return " ".join(message["content"] for message in messages)
+
+            def __call__(self, text, **kwargs):
+                return {"input_ids": text.split()}
+
+        cfg = apply_cli_overrides(load_config(), n=1, samples=1, no_publish=True, no_judge=True)
+        client = ScriptedCompleter(["Use d = vt.\nFinal: 1 m"])
+        with tempfile.TemporaryDirectory() as tmp:
+            with RunWriter.open("physics", root=Path(tmp)) as writer:
+                result = generate_template(
+                    domain="physics", cfg=cfg, roles=build_roles(cfg, client), writer=writer,
+                    seeds=[{"id": "test", "question": "Find distance.", "gold": "1 m"}],
+                    token_budget=TrainingTokenBudget(Tokenizer(), "student", 3),
+                )
+            self.assertEqual(result["kept"], 0)
+            self.assertEqual(read_jsonl(writer.train_path), [])
+            attempt = read_jsonl(writer.sidecar_path)[0]
+            self.assertEqual(attempt["assistant"], "Use d = vt.\nFinal: 1 m")
+            self.assertEqual(attempt["check"]["detail"], "training_token_budget")
+
+    def test_contaminated_seed_is_rejected_before_teacher_calls(self):
+        question = " ".join(f"question{i}" for i in range(20))
+        corpus = build_eval_corpus("physics", injected=[("test", question)])
+        cfg = apply_cli_overrides(load_config(), n=1, no_publish=True)
+        client = ScriptedCompleter([])
+        with tempfile.TemporaryDirectory() as tmp:
+            with RunWriter.open("physics", root=Path(tmp)) as writer:
+                result = generate_template(
+                    domain="physics", cfg=cfg, roles=build_roles(cfg, client), writer=writer,
+                    seeds=[{"id": "test", "question": question, "gold": "1 m"}], corpus=corpus,
+                )
+            self.assertEqual(result["kept"], 0)
+            self.assertEqual(client.calls, [])
+            self.assertFalse(read_jsonl(writer.sidecar_path)[0]["check"]["decontam"]["ok"])
+
     def test_full_conversation_is_counted_without_truncation(self):
         class Tokenizer:
             def apply_chat_template(self, messages, **kwargs):

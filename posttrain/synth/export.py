@@ -115,7 +115,12 @@ def _student_rollouts(attempts: Sequence[Mapping[str, Any]]) -> list[dict[str, A
         student = check.get("student") if isinstance(check.get("student"), dict) else {}
         rollouts = student.get("rollouts")
         if isinstance(rollouts, list) and rollouts:
-            return [dict(r) for r in rollouts if isinstance(r, Mapping)]
+            checked = [dict(r) for r in rollouts if isinstance(r, Mapping)]
+            if check.get("method") == "final_answer":
+                for rollout in checked:
+                    result = check_template_answer(str(rollout.get("text") or ""), str(attempt.get("gold") or ""))
+                    rollout["verdict"] = result["verdict"]
+            return checked
     return []
 
 
@@ -197,7 +202,7 @@ def build_grpo_offline_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[s
             if verdict is None:
                 ok = bool(attempt.get("kept")) or bool(check.get("ok"))
             else:
-                ok = verdict == "match" and check.get("detail") != "judge_rejected"
+                ok = verdict == "match" and check.get("ok") is True
             rewards.append(1.0 if ok else 0.0)
         # Size-1 groups have no GRPO learning signal.
         if len(completions) < 2:
@@ -412,6 +417,7 @@ def write_exports(
         str(row.get("id") or "") for row in rows
         if (row.get("check") or {}).get("decontam", {}).get("ok") is False
         or (row.get("check") or {}).get("student", {}).get("keep_band") is False
+        or (row.get("check") or {}).get("detail") == "source_gold_conflict"
     }
     rows = [row for row in rows if str(row.get("id") or "") not in blocked]
     train = (
@@ -419,6 +425,7 @@ def write_exports(
         if train_rows is not None
         else read_jsonl(train_path or (out_dir / "train.jsonl"))
     )
+    train = [row for row in train if str(row.get("id") or "") not in blocked]
     builders = {
         "dpo": build_dpo_rows,
         "grpo_offline": build_grpo_offline_rows,

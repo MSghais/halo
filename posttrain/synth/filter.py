@@ -114,6 +114,8 @@ def filter_domain(
             max_per_benchmark=max_per_benchmark,
             injected=injected_corpus,
         )
+        if not corpus.complete and not dry_run:
+            raise ValueError("a capped benchmark corpus is only for --dry-run; remove --max-per-benchmark to rewrite data")
         annotated, deco_stats = annotate_decontam(rows, corpus)
     summary["decontam"] = deco_stats
 

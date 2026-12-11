@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
-from posttrain.synth.config import PublishSettings
+from posttrain.synth.config import PublishSettings, apply_cli_overrides, load_config
 from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports, write_jsonl
 from posttrain.synth.log import log
 from posttrain.synth.merge import merge_train_and_sidecar, write_merged_domain
 from posttrain.synth.release import validate_template_release
+from posttrain.synth.writer import OUT_ROOT
 
 # Licences that may keep the Hub card as apache-2.0 (or be listed alongside it).
 _PERMISSIVE_LICENSES = frozenset(
@@ -709,3 +713,38 @@ def _ensure_visibility(api: Any, repo_id: str, *, private: bool) -> None:
     except TypeError:
         # Older huggingface_hub: update_repo_visibility(repo_id, private, repo_type=...)
         update(repo_id, private, repo_type="dataset")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Publish reviewed local files without generating a different set of examples."""
+    parser = argparse.ArgumentParser(description="Validate and publish an existing synthetic dataset.")
+    parser.add_argument("--domain", required=True)
+    parser.add_argument("--mode", choices=("template", "grounded", "code", "tool_trace"), default="template")
+    parser.add_argument("--out-root", type=Path, default=OUT_ROOT)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--replace", action="store_true", help="publish the reviewed replacement instead of appending")
+    parser.add_argument("--public", action="store_true", help="make the dataset public")
+    args = parser.parse_args(argv)
+    cfg = load_config(args.config) if args.config else load_config()
+    cfg = apply_cli_overrides(cfg, replace=args.replace, public=args.public)
+    out_dir = args.out_root / args.domain
+    train_path, sidecar_path = out_dir / "train.jsonl", out_dir / "sidecar.jsonl"
+    if not train_path.is_file() or not sidecar_path.is_file():
+        raise FileNotFoundError("reviewed train.jsonl and sidecar.jsonl must both exist under out-root/domain")
+    sidecar = read_jsonl(sidecar_path)
+    teachers = sorted({
+        str(teacher["name"]) for row in sidecar for teacher in (row.get("teachers") or {}).values()
+        if isinstance(teacher, Mapping) and teacher.get("name")
+    })
+    sources = sorted({str((row.get("source") or {}).get("hub") or "") for row in sidecar} - {""})
+    result = publish_domain(
+        domain=args.domain, mode=args.mode, train_path=train_path, sidecar_path=sidecar_path,
+        settings=cfg.publish, teachers=teachers, source_note=", ".join(sources),
+        n_kept=count_jsonl_rows(train_path),
+    )
+    sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

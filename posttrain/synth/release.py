@@ -11,6 +11,27 @@ from posttrain.synth.export import group_by_id
 from posttrain.synth.merge import user_fingerprint
 
 
+def _attempt_errors(attempt: Mapping[str, Any]) -> list[str]:
+    rid = str(attempt.get("id") or "")
+    check = attempt.get("check") or {}
+    errors = []
+    if attempt.get("hinted") or check.get("hinted"):
+        errors.append(f"{rid}: gold-conditioned solution needs an independent blind solve")
+    if not (check.get("judge") or {}).get("ok"):
+        errors.append(f"{rid}: missing successful reasoning judge")
+    if check.get("verdict") == "mismatch":
+        errors.append(f"{rid}: reference-answer conflict")
+    if not check.get("ok"):
+        errors.append(f"{rid}: accepted attempt has failed validation")
+    if check.get("training_tokens", {}).get("ok") is False:
+        errors.append(f"{rid}: exceeds target training token budget")
+    if check.get("student", {}).get("keep_band") is False:
+        errors.append(f"{rid}: failed student difficulty filter")
+    if not check.get("final"):
+        errors.append(f"{rid}: missing complete Final answer")
+    return errors
+
+
 def validate_template_release(
     domain: str,
     train: Sequence[Mapping[str, Any]],
@@ -29,7 +50,9 @@ def validate_template_release(
         check = dict(row.get("check") or {})
         if row.get("mode") == "template" or check.get("method") == "final_answer":
             fresh = check_template_answer(str(row.get("assistant") or ""), str(row.get("gold") or ""))
+            accepted = check.get("ok") is True and fresh["verdict"] != "mismatch"
             check.update(fresh)
+            check["ok"] = accepted
             check["program_verified"] = fresh["verdict"] == "match"
             check["verification"] = (
                 "program_verified" if check["program_verified"]
@@ -41,7 +64,7 @@ def validate_template_release(
 
     by_id = group_by_id(checked)
     seen: set[str] = set()
-    errors: list[str] = []
+    errors = [error for row in checked if row.get("kept") for error in _attempt_errors(row)]
     for row in train:
         rid = str(row.get("id") or "")
         messages = row.get("messages")
@@ -66,18 +89,6 @@ def validate_template_release(
         if not candidates:
             errors.append(f"{rid}: no matching accepted sidecar attempt")
             continue
-        attempt = candidates[0]
-        check = attempt.get("check") or {}
-        if attempt.get("hinted") or check.get("hinted"):
-            errors.append(f"{rid}: gold-conditioned solution needs an independent blind solve")
-        if not (check.get("judge") or {}).get("ok"):
-            errors.append(f"{rid}: missing successful reasoning judge")
-        if check.get("verdict") == "mismatch":
-            errors.append(f"{rid}: reference-answer conflict")
-        if check.get("training_tokens", {}).get("ok") is False:
-            errors.append(f"{rid}: exceeds target training token budget")
-        if not check.get("final"):
-            errors.append(f"{rid}: missing complete Final answer")
     if errors:
         raise ValueError(
             "template release validation failed: " + "; ".join(errors[:10])

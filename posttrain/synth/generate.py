@@ -265,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         count_paths = [out_dir / "sidecar.jsonl", out_dir / ".hub_sidecar.jsonl"]
         if cfg.publish.enabled and cfg.publish.append:
             try:
-                        token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+                token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
                 api = HfApi(token=token)
                 repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
                 if repo_exists(api, repo_id):

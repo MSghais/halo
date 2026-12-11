@@ -12,6 +12,11 @@ class QuantityComparisonTests(unittest.TestCase):
             with self.subTest(predicted=predicted, gold=gold):
                 self.assertEqual(compare_answers(predicted, gold), ("mismatch", "numeric"))
 
+    def test_quantity_labels_cannot_bypass_dimensions(self):
+        self.assertEqual(compare_answers("E = 1 joules", "E = 1 meters"), ("mismatch", "numeric"))
+        self.assertEqual(compare_answers("E = 1 N", "E = 1 J"), ("mismatch", "numeric"))
+        self.assertEqual(compare_answers("d = 100 cm", "d = 1 m"), ("match", "numeric"))
+
     def test_equivalent_quantities(self):
         for predicted, gold in [("100 cm", "1 m"), ("1 kN", "1000 N"),
                                 ("1 N", "1 kg*m/s^2"), ("36 km/h", "10 m/s"),

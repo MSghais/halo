@@ -56,9 +56,16 @@ _NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _SCIENTIFIC = re.compile(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[*x]\s*10\s*\^\s*([+-]?\d+)")
 _UNIT_TOKEN = re.compile(r"[A-Za-zµμΩ°%]+|1|\*\*|[*/()^]|[+-]?\d+")
 _SYMBOLS = frozenset({"x", "y", "z", "n", "k", "t", "i", "j", "pi"})
+_UNIT_WORDS = {
+    "meter": "m", "meters": "m", "metre": "m", "metres": "m",
+    "second": "s", "seconds": "s", "kilogram": "kg", "kilograms": "kg",
+    "newton": "N", "newtons": "N", "joule": "J", "joules": "J",
+    "watt": "W", "watts": "W", "ampere": "A", "amperes": "A",
+}
 
 
 def _unit(name: str) -> tuple[float, tuple[int, ...]]:
+    name = _UNIT_WORDS.get(name, name)
     if name in _UNITS:
         return _UNITS[name]
     for prefix in sorted(_PREFIXES, key=len, reverse=True):
@@ -127,13 +134,14 @@ def parse_quantity(text: str) -> Quantity | None:
     Unsupported unit syntax returns a quantity with unknown dimensions, so it cannot
     fall through to a symbolic comparison that discards or reinterprets its units.
     """
-    cleaned = re.sub(r"\\(?:text|mathrm|operatorname)\s*\{", " ", text.strip())
+    cleaned = re.sub(r"\\(?:text|mathrm|operatorname|boxed)\s*\{", " ", text.strip())
     cleaned = re.sub(r"\$\$?|\\[()[\]]", "", cleaned)
     cleaned = cleaned.replace("−", "-").replace("×", "*").replace("·", "*")
     cleaned = cleaned.replace(r"\times", "*").replace(r"\cdot", "*").replace(r"\Omega", "Ω")
     cleaned = cleaned.replace(r"\mu", "µ").replace("{", "").replace("}", "")
     cleaned = re.sub(r"\\[,;! ]", " ", cleaned).strip().rstrip(".")
     cleaned = _SCIENTIFIC.sub(r"\1e\2", cleaned)
+    cleaned = re.sub(r"^[A-Za-z_]\w*\s*(?:=|≈)\s*", "", cleaned)
     match = _NUMBER.match(cleaned)
     if not match:
         return None
