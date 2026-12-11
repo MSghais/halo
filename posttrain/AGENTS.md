@@ -1,6 +1,6 @@
 # Agent map — Halo competition post-training
 
-Shared workshop for the `ft-*` tracks. Shared stages live at the top of `posttrain/`; each track's model registry, Halo YAMLs and freeze notes live under `tracks/<track>/` (only `mistral` today).
+Shared workshop for the `ft-*` tracks. Shared stages live at the top of `posttrain/`; each track's model registry, Halo YAMLs and freeze notes live under `tracks/<track>/` (`mistral` and `qwen` today). Branch merges: [`docs/2026-12-11-track-branch-workflow.md`](docs/2026-12-11-track-branch-workflow.md).
 
 Pipeline: `datasets/` → `scripts/compose_config.py` → `tracks/<track>/configs/` → `modal/halo_app.py::launch` (or `halo launch` in a local Halo container) → `modal/release_app.py::evaluate` (`hub/`) → `scripts/build_model_card.py` → `release_app.py::publish`.
 
@@ -58,7 +58,7 @@ HALO_HF_PUSH=0 modal run modal/halo_app.py::parse_config --method sft --config s
 
 1. `tracks/<model>/track.yaml` with `track_id` (`ft-<model>`, the manifest's `track`), `halo_image` (`hopper-*` for H100/H200, `blackwell-*` for B200/B300) and `gpu`.
 2. `tracks/<model>/models.yaml` and `tracks/<model>/configs/templates/{sft_base,distill_base,dpo_base,grpo_offline_base}.yaml` with that family's LoRA targets.
-3. Each submission is its own branch from `competition` with its own `competition/submission.yaml`; this folder is shared, the manifest is not.
+3. Each submission is its own branch from `work` (itself descended from `competition`) with its own `competition/submission.yaml`; this folder is shared, the manifest is not. Merge `work` into the track branch. Day-to-day commands: [`docs/2026-12-11-track-branch-workflow.md`](docs/2026-12-11-track-branch-workflow.md).
 
 ## Rules
 

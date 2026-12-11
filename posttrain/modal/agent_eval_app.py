@@ -282,17 +282,91 @@ def _score_harbor(
         "MODAL_TOKEN_SECRET": os.environ.get("MODAL_TOKEN_SECRET", "in-container"),
         **coworker_env,
     }
+    agent_env = {
+        key: value
+        for key, value in {
+            # Probe only for now: whether we pass UV override is logged; fix gated on evidence.
+            "UV_PYTHON_DOWNLOADS": os.environ.get("UV_PYTHON_DOWNLOADS", ""),
+        }.items()
+        if value
+    }
     argv = terminal_bench.build_harbor_argv(
         benchmark, served_model=SERVED_MODEL, base_url=base_url, config_file=config,
         jobs_dir=jobs_dir, job_name=job_name, n_concurrent=n_concurrent, n_tasks=n_tasks,
-        coworker_env=coworker_env,
+        coworker_env=coworker_env, agent_env=agent_env,
     )
+    # #region agent log
+    try:
+        debug_path = Path(out_dir) / "debug-8a6f5e.ndjson"
+        ae_flags = [a for a in argv if a.startswith("UV_") or a.startswith("--ae")]
+        payload = {
+            "sessionId": "8a6f5e",
+            "runId": "pre-harbor",
+            "hypothesisId": "B",
+            "location": "agent_eval_app.py:_score_harbor",
+            "message": "harbor argv before run",
+            "data": {
+                "benchmark": benchmark,
+                "is_coworker": benchmark in terminal_bench.COWORKER_BENCHMARKS,
+                "provider": provider or None,
+                "has_openrouter_key": bool(openrouter_api_key),
+                "agent_env_keys": sorted(agent_env),
+                "argv_has_ae_uv": any("UV_PYTHON_DOWNLOADS=" in a for a in argv),
+                "ae_related": ae_flags[:20],
+                "mini_swe_version": terminal_bench.MINI_SWE_AGENT_VERSION,
+            },
+            "timestamp": int(time.time() * 1000),
+        }
+        with debug_path.open("a") as fh:
+            fh.write(json.dumps(payload) + "\n")
+        print(f"[debug-8a6f5e] {payload['message']}: {payload['data']}", flush=True)
+    except Exception as _dbg_exc:
+        print(f"[debug-8a6f5e] pre-harbor log failed: {_dbg_exc}", flush=True)
+    # #endregion
     subprocess.run(argv, check=True, env=env)
     runs_vol.commit()
-    return terminal_bench.score_job(
-        jobs_dir / job_name,
-        refuse_all_errored=benchmark in terminal_bench.COWORKER_BENCHMARKS,
-    )
+    try:
+        return terminal_bench.score_job(
+            jobs_dir / job_name,
+            refuse_all_errored=benchmark in terminal_bench.COWORKER_BENCHMARKS,
+        )
+    except RuntimeError as exc:
+        # #region agent log
+        try:
+            sample = None
+            trial_paths = sorted((jobs_dir / job_name).glob("*/result.json"))
+            for p in trial_paths:
+                doc = json.loads(p.read_text())
+                if doc.get("exception_info"):
+                    sample = doc["exception_info"]
+                    break
+            flags = terminal_bench.classify_harbor_exception(sample)
+            payload = {
+                "sessionId": "8a6f5e",
+                "runId": "post-harbor",
+                "hypothesisId": "A",
+                "location": "agent_eval_app.py:_score_harbor",
+                "message": "score_job refused",
+                "data": {
+                    "benchmark": benchmark,
+                    "flags": flags,
+                    "argv_has_ae_uv": any("UV_PYTHON_DOWNLOADS=" in a for a in argv),
+                    "error_type": type(exc).__name__,
+                },
+                "timestamp": int(time.time() * 1000),
+            }
+            with (Path(out_dir) / "debug-8a6f5e.ndjson").open("a") as fh:
+                fh.write(json.dumps(payload) + "\n")
+            job_dbg = jobs_dir / job_name / "debug-8a6f5e.ndjson"
+            if job_dbg.is_file():
+                with (Path(out_dir) / "debug-8a6f5e.ndjson").open("a") as fh:
+                    fh.write(job_dbg.read_text())
+            print(f"[debug-8a6f5e] {payload['message']}: {payload['data']}", flush=True)
+            runs_vol.commit()
+        except Exception as _dbg_exc:
+            print(f"[debug-8a6f5e] post-harbor log failed: {_dbg_exc}", flush=True)
+        # #endregion
+        raise
 
 
 @app.function(image=harbor_image, cpu=4, memory=16 * 1024, timeout=AGENT_TIMEOUT_SEC, volumes={RUNS_PATH: runs_vol})
@@ -563,12 +637,54 @@ def evaluate(
                 "in the shell or posttrain/.env (OpenRouter is the default via Modal secret "
                 "`openrouter`)"
             )
+    # #region agent log
+    _dbg_log = Path("/home/msg-encrypted/Documents/dev/hackathon/halo-private/.cursor/debug-8a6f5e.log")
+    try:
+        _dbg_log.parent.mkdir(parents=True, exist_ok=True)
+        with _dbg_log.open("a") as fh:
+            fh.write(json.dumps({
+                "sessionId": "8a6f5e", "runId": "local-start", "hypothesisId": "C",
+                "location": "agent_eval_app.py:evaluate", "message": "local evaluate start",
+                "data": {
+                    "chosen": chosen,
+                    "has_local_openrouter": bool(openrouter_api_key),
+                    "coworker_provider": coworker_provider or terminal_bench.COWORKER_MODEL_PROVIDER,
+                    "uv_python_downloads_env": os.environ.get("UV_PYTHON_DOWNLOADS", ""),
+                },
+                "timestamp": int(time.time() * 1000),
+            }) + "\n")
+    except Exception:
+        pass
+    # #endregion
     summary = remote_agent_evaluate.remote(
         chosen, run_id=run_id, model=model, label=label, n_tasks=n_tasks, max_model_len=max_model_len,
         vllm_args=vllm_args, concurrency=concurrency, vision=not no_vision,
         openrouter_api_key=openrouter_api_key, fireworks_api_key=fireworks_api_key,
         coworker_provider=coworker_provider,
     )
+    # #region agent log
+    try:
+        failed = summary.get("failed") or {}
+        cw = str(failed.get("coworker_bench") or "")
+        flags = {
+            "python_downloads_blocked": "python-downloads" in cw.lower() and "never" in cw.lower(),
+            "uv_python_install": "uv python install" in cw.lower(),
+            "mini_swe_install": "mini-swe-agent" in cw.lower(),
+            "nonzero_agent_exit": "NonZeroAgentExitCodeError" in cw,
+            "failed_keys": sorted(failed),
+            "failed_head": cw[:300],
+        }
+        with _dbg_log.open("a") as fh:
+            fh.write(json.dumps({
+                "sessionId": "8a6f5e", "runId": "local-end", "hypothesisId": "A",
+                "location": "agent_eval_app.py:evaluate", "message": "local evaluate finished",
+                "data": flags, "timestamp": int(time.time() * 1000),
+            }) + "\n")
+        rel_dbg = summary["path"].removeprefix(RUNS_PATH + "/") + "/artifacts/debug-8a6f5e.ndjson"
+        print(f"[debug-8a6f5e] also fetch: modal volume get halo-competition-runs {rel_dbg} /tmp/debug-8a6f5e.ndjson")
+    except Exception:
+        pass
+    # #endregion
     print(json.dumps(summary, indent=2, default=str))
     rel = summary["path"].removeprefix(RUNS_PATH + "/")
     print(f"\nfetch: modal volume get halo-competition-runs {rel} runs/{rel}")

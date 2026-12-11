@@ -24,6 +24,10 @@ More: [README.md](README.md) · [datasets/README.md](datasets/README.md) ·
 [**modal/README.md**](modal/README.md) (full Modal CLI for post-training) ·
 [tracks/mistral/POSTTRAINING.md](tracks/mistral/POSTTRAINING.md).
 
+Track branches (`work` plus `ft-gemma`, `ft-inkling`, `ft-hf`): [`scripts/track_branches.sh`](scripts/track_branches.sh).
+`status`, `new`, `sync`, and `land`. The script commits the merge and does not push.
+Workflow: [December 11 track branches](docs/2026-12-11-track-branch-workflow.md).
+
 ---
 
 ## Enabled domains / sectors (catalog v1 — multi train + multi eval)

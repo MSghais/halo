@@ -32,7 +32,9 @@ only — Halo training uses the Halo image / this checkout's `halo/`.
 Agent map: [`AGENTS.md`](AGENTS.md).
 
 Submission workflow: [December 8 methodology](docs/2026-12-08-halo-submission-methodology.md)
-covers shared development, separate track branches, experiment evidence and pending readiness fixes.
+covers shared development, experiment evidence and pending readiness fixes.
+Day-to-day branch merges (`work` into `ft-gemma`, `ft-inkling`, and the rest):
+[December 11 track branches](docs/2026-12-11-track-branch-workflow.md).
 
 For cloud training, use `bash posttrain/modal-commands.sh help` from the repository root.
 The [Modal guide](modal/README.md#matched-beforeafter-experiments) shows model/domain selection

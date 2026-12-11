@@ -100,11 +100,13 @@ def build_harbor_argv(
     n_concurrent: int,
     n_tasks: int = 0,
     coworker_env: dict[str, str] | None = None,
+    agent_env: dict[str, str] | None = None,
 ) -> list[str]:
     """`harbor run` for one dataset on Modal sandboxes; ``n_tasks`` > 0 is a smoke subset.
 
     ``coworker_env`` values are also passed as ``--ve KEY=VALUE`` so the verifier container
     gets literal keys (compose still reads the Harbor process env for the world service).
+    ``agent_env`` becomes ``--ae KEY=VALUE`` for the agent install/run inside ``main``.
     """
     dataset = DATASETS[benchmark]
     argv = [
@@ -131,10 +133,33 @@ def build_harbor_argv(
     ]
     if n_tasks:
         argv += ["-l", str(n_tasks)]
+    for key, value in sorted((agent_env or {}).items()):
+        if value:
+            argv += ["--ae", f"{key}={value}"]
     for key, value in sorted((coworker_env or {}).items()):
         if value:
             argv += ["--ve", f"{key}={value}"]
     return argv
+
+
+def classify_harbor_exception(sample: dict | None) -> dict[str, bool | str]:
+    """Compact, secret-free flags from a trial exception_info (for debug / error hints)."""
+    msg = ""
+    typ = ""
+    if isinstance(sample, dict):
+        typ = str(sample.get("exception_type") or "")
+        msg = str(sample.get("exception_message") or "")
+    lower = msg.lower()
+    return {
+        "exception_type": typ,
+        "python_downloads_blocked": "python-downloads" in lower and "never" in lower,
+        "uv_python_install": "uv python install" in lower,
+        "mini_swe_install": "mini-swe-agent" in lower,
+        "nonzero_agent_exit": typ == "NonZeroAgentExitCodeError" or "nonzeroagentexitcodeerror" in typ.lower(),
+        "docker_compose_failed": "docker compose up failed" in lower,
+        "world_exited": "env-world" in lower and "exited" in lower,
+        "msg_head": msg[:240],
+    }
 
 
 def coworker_provider_env(
@@ -220,6 +245,25 @@ def score_job(job_dir: Path, *, refuse_all_errored: bool = False) -> dict:
     n_errored = errored + (total - len(trials))
     if refuse_all_errored and total and n_errored == total:
         sample = next((t.get("exception_info") for t in trials if t.get("exception_info")), None)
+        # #region agent log
+        try:
+            flags = classify_harbor_exception(sample if isinstance(sample, dict) else None)
+            (job_dir / "debug-8a6f5e.ndjson").write_text(
+                json.dumps(
+                    {
+                        "sessionId": "8a6f5e",
+                        "hypothesisId": "A",
+                        "location": "terminal_bench.py:score_job",
+                        "message": "all trials errored",
+                        "data": {"job_dir": str(job_dir), "flags": flags, "ae_uv": None},
+                        "timestamp": __import__("time").time_ns() // 1_000_000,
+                    }
+                )
+                + "\n"
+            )
+        except Exception:
+            pass
+        # #endregion
         raise RuntimeError(
             f"all {total} harbor trials errored under {job_dir}; "
             f"sample exception_info={sample!r}. "
