@@ -58,7 +58,8 @@ built-ins: `--tasks cti_mcq,cti_rcm`.
 | `cti_rcm` | AI4Sec/cti-bench `cti-rcm` | 1000 | generate; last `CWE-<n>` == gold |
 | `cybermetric_2000` / `_500` | tihanyin/CyberMetric JSON | 2000 / 500 | 4-way log-likelihood |
 | `secqa_v1` / `_v2` | zefang-liu/secqa | 110 / 100 | 4-way log-likelihood |
-| `insurance_fr` / `banking_fr` / `health_docs_fr` / `admin_fr` / `utilities_fr` | local JSONL under `tasks/fr_regulated/data/` | seed ~27–40 each | generate; citation / refusal / abstention |
+| `insurance_fr` | local JSONL under `tasks/fr_regulated/data/` | 456 | generate; citation / refusal / abstention |
+| `banking_fr` / `health_docs_fr` / `admin_fr` / `utilities_fr` | local JSONL under `tasks/fr_regulated/data/` | from each manual | generate; citation / refusal / abstention |
 | `tweet_human_vs_ai` | poseljacob/tweet-human-vs-ai-v5 `human_vs_ai_eval_v5.jsonl` (pinned) | 327 | 2-way log-likelihood; mcc headline (78% AI) |
 
 Checked with lm-eval 0.4.13 and its `dummy` model: data loads, prompts and gold letters

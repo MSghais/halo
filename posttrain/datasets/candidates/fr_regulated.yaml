@@ -54,7 +54,7 @@ entries:
     tool: lm-eval
     train_policy: never
     role: primary
-    n_nominal: 40
+    n_nominal: 456
   notes: Held-out Aurora documents only. train_policy never.
 
 - id: fr_banking_train

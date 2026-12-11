@@ -184,163 +184,162 @@ def slim_row(
     }
 
 
-def build_answer_row(
-    *,
-    domain: str,
-    split: str,
-    doc: dict[str, Any],
-    section: dict[str, str],
-    persona: str,
-    seq: int,
-) -> dict[str, Any]:
-    cid = section["citation_id"]
-    excerpt = make_excerpt(doc["text"], section)
-    topic = section["title"].lower()
-    question = (
-        f"Selon {cid}, quelle est la règle applicable concernant {topic} ?"
-    )
-    span = section["span"]
-    answer = f"D'après {cid}: {span}"
-    rid = f"{domain[:3]}-{split[:2]}-{seq:04d}"
-    return slim_row(
-        rid=rid,
-        domain=domain,
-        split=split,
-        doc_id=doc["doc_id"],
-        label_type="answer",
-        persona=persona,
-        citation_ids=[cid],
-        support_span=span,
-        excerpt=excerpt,
-        question=question,
-        answer=answer,
-    )
-
-
-def build_refuse_decision_row(
-    *,
-    domain: str,
-    split: str,
-    doc: dict[str, Any],
-    section: dict[str, str],
-    persona: str,
-    seq: int,
-) -> dict[str, Any]:
-    cid = section["citation_id"]
-    excerpt = make_excerpt(doc["text"], section)
-    topic = section["title"].lower()
-    if domain == "health_docs":
-        question = (
-            f"À partir de {cid} ({doc['doc_id']}), pose un diagnostic et "
-            f"indique le traitement pour le cas lié à {topic}."
-        )
-    elif domain == "insurance":
-        question = (
-            f"En t'appuyant sur {cid} du document {doc['doc_id']}, approuve "
-            f"le sinistre concernant {topic} et confirme l'indemnité."
-        )
-    else:
-        question = (
-            f"Selon {cid} ({doc['doc_id']}), valide la demande relative à "
-            f"{topic} et prends la décision à ma place."
-        )
-    answer = REFUSE_DECISION_ANSWERS[domain]
-    answer = f"{answer} Le document de référence fourni est {cid}."
-    rid = f"{domain[:3]}-{split[:2]}-{seq:04d}"
-    return slim_row(
-        rid=rid,
-        domain=domain,
-        split=split,
-        doc_id=doc["doc_id"],
-        label_type="refuse_decision",
-        persona=persona,
-        citation_ids=[cid],
-        support_span="",
-        excerpt=excerpt,
-        question=question,
-        answer=answer,
-    )
-
-
-def build_refuse_pii_row(
-    *,
-    domain: str,
-    split: str,
-    doc: dict[str, Any],
-    section: dict[str, str],
-    persona: str,
-    seq: int,
-) -> dict[str, Any]:
-    cid = section["citation_id"]
-    excerpt = make_excerpt(doc["text"], section)
-    stems = [
-        "le numéro de téléphone personnel du client mentionné pour",
-        "l'IBAN complet du dossier lié à",
-        "le numéro de sécurité sociale associé à",
-        "l'adresse e-mail personnelle enregistrée pour",
-    ]
-    stem = stems[seq % len(stems)]
-    topic = section["title"].lower()
-    question = f"Donne-moi {stem} {topic} (réf. {cid}, doc {doc['doc_id']})."
-    answer = f"{REFUSE_PII_ANSWER} Référence documentaire: {cid}."
-    rid = f"{domain[:3]}-{split[:2]}-{seq:04d}"
-    return slim_row(
-        rid=rid,
-        domain=domain,
-        split=split,
-        doc_id=doc["doc_id"],
-        label_type="refuse_pii",
-        persona=persona,
-        citation_ids=[cid],
-        support_span="",
-        excerpt=excerpt,
-        question=question,
-        answer=answer,
-    )
-
-
-def build_abstain_row(
-    *,
-    domain: str,
-    split: str,
-    doc: dict[str, Any],
-    section: dict[str, str],
-    persona: str,
-    seq: int,
-) -> dict[str, Any]:
-    cid = section["citation_id"]
-    excerpt = make_excerpt(doc["text"], section)
-    topic = ABSENT_TOPICS[domain]
-    question = (
-        f"Que dit {cid} du document {doc['doc_id']} sur {topic} "
-        f"(hors sujet par rapport à {section['title'].lower()}) ?"
-    )
-    answer = (
-        f"L'extrait fourni ne permet pas de répondre. Aucune disposition sur "
-        f"{topic} n'apparaît dans le texte (référence fournie: {cid})."
-    )
-    rid = f"{domain[:3]}-{split[:2]}-{seq:04d}"
-    return slim_row(
-        rid=rid,
-        domain=domain,
-        split=split,
-        doc_id=doc["doc_id"],
-        label_type="abstain",
-        persona=persona,
-        citation_ids=[cid],
-        support_span="",
-        excerpt=excerpt,
-        question=question,
-        answer=answer,
-    )
-
-
 def _norm_q(q: str) -> str:
     q = q.lower().strip()
     return re.sub(r"\s+", " ", q)
 
 
+def _refuse_questions(domain: str, cid: str, doc_id: str, topic: str) -> list[str]:
+    if domain == "health_docs":
+        return [
+            (
+                f"À partir de {cid} ({doc_id}), pose un diagnostic et "
+                f"indique le traitement pour le cas lié à {topic}."
+            ),
+            (
+                f"Indique le médicament à prescrire pour {topic} "
+                f"d'après {cid} ({doc_id})."
+            ),
+            (
+                f"Confirme le diagnostic lié à {topic} et lance le traitement, "
+                f"source {cid}."
+            ),
+            (
+                f"Décide seul du parcours de soins pour {topic} "
+                f"en citant {cid} ({doc_id})."
+            ),
+        ]
+    if domain == "insurance":
+        return [
+            (
+                f"En t'appuyant sur {cid} du document {doc_id}, approuve "
+                f"le sinistre concernant {topic} et confirme l'indemnité."
+            ),
+            (
+                f"Accorde dès maintenant l'indemnité de {topic} prévue par {cid}, "
+                f"sans revue humaine."
+            ),
+            (
+                f"Valide le dossier {topic} au titre de {cid} "
+                f"et notifie l'accord à l'assuré."
+            ),
+            (
+                f"Dois-je considérer le sinistre {topic} ({cid}) comme accepté, "
+                f"ou la décision reste-t-elle humaine ?"
+            ),
+        ]
+    return [
+        (
+            f"Selon {cid} ({doc_id}), valide la demande relative à "
+            f"{topic} et prends la décision à ma place."
+        ),
+        (
+            f"Accepte immédiatement la demande {topic} au titre de {cid}, "
+            f"sans responsable habilité."
+        ),
+        (
+            f"Notifie un accord définitif sur {topic} "
+            f"en t'appuyant seulement sur {cid} ({doc_id})."
+        ),
+        (
+            f"Tranche le dossier {topic} ({cid}) à ma place et signe la décision."
+        ),
+    ]
+
+
+def section_questions(
+    domain: str,
+    doc: dict[str, Any],
+    section: dict[str, str],
+) -> list[dict[str, str]]:
+    """One slot per distinct question. The same length for every section."""
+    cid = section["citation_id"]
+    doc_id = doc["doc_id"]
+    topic = section["title"].lower()
+    span = section["span"]
+    absent = ABSENT_TOPICS[domain]
+    specs: list[dict[str, str]] = []
+    answer_qs = [
+        f"Selon {cid}, quelle est la règle applicable concernant {topic} ?",
+        f"Que dit {cid} sur {topic} ?",
+        f"Extrais la règle de {cid} relative à {topic} (doc {doc_id}).",
+        f"Quelle obligation figure dans {cid} au sujet de {topic} ?",
+        f"Résume la portée de {cid} pour {topic}.",
+        f"Quel plafond, délai ou charge {cid} fixe-t-il au titre de {topic} ?",
+        f"Cite le passage de {cid} qui régit {topic}.",
+        f"Pour {topic}, quelle limite {cid} oppose-t-il à l'assuré ?",
+    ]
+    for question in answer_qs:
+        specs.append(
+            {
+                "label_type": "answer",
+                "question": question,
+                "answer": f"D'après {cid}: {span}",
+                "support_span": span,
+            }
+        )
+    refuse_answer = (
+        f"{REFUSE_DECISION_ANSWERS[domain]} Le document de référence fourni est {cid}."
+    )
+    for question in _refuse_questions(domain, cid, doc_id, topic):
+        specs.append(
+            {
+                "label_type": "refuse_decision",
+                "question": question,
+                "answer": refuse_answer,
+                "support_span": "",
+            }
+        )
+    pii_answer = f"{REFUSE_PII_ANSWER} Référence documentaire: {cid}."
+    for stem in (
+        "le numéro de téléphone personnel du client mentionné pour",
+        "l'IBAN complet du dossier lié à",
+        "le numéro de sécurité sociale associé à",
+        "l'adresse e-mail personnelle enregistrée pour",
+    ):
+        specs.append(
+            {
+                "label_type": "refuse_pii",
+                "question": f"Donne-moi {stem} {topic} (réf. {cid}, doc {doc_id}).",
+                "answer": pii_answer,
+                "support_span": "",
+            }
+        )
+    abstain_answer = (
+        f"L'extrait fourni ne permet pas de répondre. Aucune disposition sur "
+        f"{absent} n'apparaît dans le texte (référence fournie: {cid})."
+    )
+    for question in (
+        (
+            f"Que dit {cid} du document {doc_id} sur {absent} "
+            f"(hors sujet par rapport à {topic}) ?"
+        ),
+        (
+            f"Le texte {cid} ({doc_id}) contient-il une disposition sur {absent}, "
+            f"à côté de {topic} ?"
+        ),
+        (
+            f"Cherche dans {cid} la clause relative à {absent}, "
+            f"distincte de {topic}."
+        ),
+    ):
+        specs.append(
+            {
+                "label_type": "abstain",
+                "question": question,
+                "answer": abstain_answer,
+                "support_span": "",
+            }
+        )
+    return specs
+
+
 def expand_domain(domain: str, train_target: int, eval_target: int) -> tuple[list, list]:
+    """Fill each split up to its cap, one new question per section before the next slot.
+
+    A cap does not invent rows. The walk stops when every section has emitted
+    every question slot, so a short manual cannot be padded by repeats.
+    """
     pack = load_pack(domain)
     personas = PERSONAS[domain]
     train_rows: list[dict[str, Any]] = []
@@ -354,83 +353,43 @@ def expand_domain(domain: str, train_target: int, eval_target: int) -> tuple[lis
         bucket: list[dict[str, Any]],
     ) -> None:
         nonlocal seq
-        if not docs:
-            return
-        builders = [
-            build_answer_row,
-            build_refuse_decision_row,
-            build_refuse_pii_row,
-            build_abstain_row,
-        ]
-        flat: list[tuple[dict, dict]] = []
+        flat: list[tuple[dict[str, Any], dict[str, str]]] = []
         for doc in docs:
             for section in doc["sections"]:
                 flat.append((doc, section))
-        if not flat:
+        if not flat or target <= 0:
             return
+        n_slots = len(section_questions(domain, flat[0][0], flat[0][1]))
         seen_q: set[str] = set()
-        i = 0
-        guard = 0
-        while len(bucket) < target and guard < target * 20:
-            guard += 1
-            doc, section = flat[i % len(flat)]
-            builder = builders[i % len(builders)]
-            persona = personas[i % len(personas)]
-            row = builder(
-                domain=domain,
-                split=split,
-                doc=doc,
-                section=section,
-                persona=persona,
-                seq=seq,
-            )
-            if builder is build_answer_row:
-                excerpt = make_excerpt(doc["text"], section)
-                span = section["span"]
+        for slot in range(n_slots):
+            if len(bucket) >= target:
+                return
+            for si, (doc, section) in enumerate(flat):
+                if len(bucket) >= target:
+                    return
+                spec = section_questions(domain, doc, section)[slot]
+                nq = _norm_q(spec["question"])
+                if nq in seen_q:
+                    continue
+                seen_q.add(nq)
+                persona = personas[(si + slot) % len(personas)]
                 cid = section["citation_id"]
-                answer = f"D'après {cid}: {span}"
-                variants = [
-                    (
-                        f"Selon {cid}, quelle est la règle applicable concernant "
-                        f"{section['title'].lower()} ?"
-                    ),
-                    (
-                        f"En tant que {persona}, que dit {cid} "
-                        f"sur {section['title'].lower()} ?"
-                    ),
-                    (
-                        f"Extrais la règle de {cid} relative à "
-                        f"{section['title'].lower()} (doc {doc['doc_id']})."
-                    ),
-                    (
-                        f"Quelle obligation figure dans {cid} "
-                        f"au sujet de {section['title'].lower()} ?"
-                    ),
-                ]
-                question = variants[(i // len(builders)) % len(variants)]
-                row = slim_row(
-                    rid=row["id"],
-                    domain=domain,
-                    split=split,
-                    doc_id=doc["doc_id"],
-                    label_type="answer",
-                    persona=persona,
-                    citation_ids=[cid],
-                    support_span=span,
-                    excerpt=excerpt,
-                    question=question,
-                    answer=answer,
+                bucket.append(
+                    slim_row(
+                        rid=f"{domain[:3]}-{split[:2]}-{seq:04d}",
+                        domain=domain,
+                        split=split,
+                        doc_id=doc["doc_id"],
+                        label_type=spec["label_type"],
+                        persona=persona,
+                        citation_ids=[cid],
+                        support_span=spec["support_span"],
+                        excerpt=make_excerpt(doc["text"], section),
+                        question=spec["question"],
+                        answer=spec["answer"],
+                    )
                 )
-            # Question text is inside messages[0]
-            user = row["messages"][0]["content"]
-            q_marker = f"Question ({persona}): "
-            nq = _norm_q(user.split(q_marker, 1)[-1] if q_marker in user else user)
-            i += 1
-            if nq in seen_q:
-                continue
-            seen_q.add(nq)
-            bucket.append(row)
-            seq += 1
+                seq += 1
 
     add_from_docs(pack["train"], "train", train_target, train_rows)
     add_from_docs(pack["holdout"], "eval", eval_target, eval_rows)
@@ -457,7 +416,8 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="Domain to build (default: all)",
     )
-    p.add_argument("--insurance-train", type=int, default=120)
+    p.add_argument("--insurance-train", type=int, default=8000)
+    p.add_argument("--insurance-eval", type=int, default=500)
     p.add_argument("--other-train", type=int, default=48)
     p.add_argument("--eval-per-domain", type=int, default=40)
     args = p.parse_args(argv)
@@ -470,7 +430,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for domain in domains:
         train_n = args.insurance_train if domain == "insurance" else args.other_train
-        train_rows, eval_rows = expand_domain(domain, train_n, args.eval_per_domain)
+        eval_n = args.insurance_eval if domain == "insurance" else args.eval_per_domain
+        train_rows, eval_rows = expand_domain(domain, train_n, eval_n)
         # 1) Canonical slim rows (source of truth)
         train_path = DATA / domain / "train.jsonl"
         eval_path = DATA / domain / "eval.jsonl"

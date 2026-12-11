@@ -4,13 +4,13 @@ Open-book citation, refusal, and abstention data for the Mistral post-training t
 
 | Domain | Train seed | Eval seed | Fictional org |
 | --- | ---: | ---: | --- |
-| insurance | 120 | 40 | Aurora Mutuelle |
+| insurance | 1520 | 456 | Aurora Mutuelle |
 | banking | 48 | ~27 | Banque Rivage |
 | health_docs | 48 | ~27 | Luciole Docs |
 | admin | 48 | ~27 | Mairie de Clairval |
 | utilities | 48 | ~27 | HydraVal |
 
-Eval rows come from **held-out documents** only. Teacher expansion can grow train toward 2k–8k and eval toward 80–100 per domain after `verify.py` passes.
+Eval rows come from **held-out documents** only. The insurance seed is 1,520 train rows and 456 eval rows, from whole documents. Teacher expansion can still grow train toward 3,000–8,000 after `verify.py` passes.
 
 ## Layout
 

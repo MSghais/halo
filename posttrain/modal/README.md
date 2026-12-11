@@ -68,10 +68,10 @@ per-stage steps. You can edit the YAML to change the budgets. `full` means all a
 data; it does not generate data or establish final submission readiness. The selected eval
 spec still controls the tasks and seeds.
 
-Row limits cap existing splits. The insurance seed pack currently has 27 source rows, split
-by the SFT recipe into about 26 training rows and one held-out loss row, plus 11 separate task
-evaluation questions. Larger limits retain the available rows. Held-out loss rows are separate
-from task evaluation questions. The experiment saves the resolved row limits, selected counts
+Row limits cap existing splits. The insurance seed pack has 1,520 train rows. The SFT
+recipe holds out one percent for loss (about 16 rows) and the task eval is 456 questions
+from held-out documents. Larger limits retain the available rows. Held-out loss rows are
+separate from task evaluation questions. The experiment saves the resolved row limits, selected counts
 and evaluation settings in its artifacts. Pass `--no-hf-push` to skip model uploads or
 `--foreground` to keep the run attached.
 
