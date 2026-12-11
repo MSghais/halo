@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from posttrain.synth.config import PublishSettings
-from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports
+from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports, write_jsonl
 from posttrain.synth.log import log
 from posttrain.synth.merge import merge_train_and_sidecar, write_merged_domain
+from posttrain.synth.release import validate_template_release
 
 # Licences that may keep the Hub card as apache-2.0 (or be listed alongside it).
 _PERMISSIVE_LICENSES = frozenset(
@@ -218,6 +219,7 @@ def append_local_with_hub(
     sidecar_path: Path,
     repo_id: str,
     download: Downloader,
+    template_domain: str | None = None,
 ) -> dict[str, Any]:
     """Pull Hub train/sidecar if present, merge with local run, rewrite local files, rebuild exports."""
     hub_train = pull_hub_jsonl(repo_id, HUB_TRAIN, download=download)
@@ -239,6 +241,8 @@ def append_local_with_hub(
         new_train=local_train,
         new_sidecar=local_side,
     )
+    if template_domain is not None:
+        merged["sidecar"] = validate_template_release(template_domain, merged["train"], merged["sidecar"])
     write_merged_domain(out_dir, train=merged["train"], sidecar=merged["sidecar"])
     export_summary = write_exports(
         out_dir,
@@ -595,14 +599,14 @@ def publish_domain(
             sidecar_path=sidecar_path,
             repo_id=repo_id,
             download=dl,
+            template_domain=domain if mode == "template" else None,
         )
         merge_info["append"] = True
-        n_kept = count_jsonl_rows(train_path)
     elif settings.append:
         log(f"hub {repo_id}: does not exist yet — creating on first publish")
         merge_info = {"merged": False, "append": True, "created": True}
 
-    rows = n_kept if n_kept > 0 else count_jsonl_rows(train_path)
+    rows = count_jsonl_rows(train_path)
     if rows < 1:
         return {
             "status": "skipped",
@@ -614,6 +618,9 @@ def publish_domain(
         source_licenses, allow_share_alike=settings.allow_share_alike
     )
     license_name = resolve_license_name(source_licenses, card_license)
+    if mode == "template" and not merge_info.get("merged"):
+        checked = validate_template_release(domain, read_jsonl(train_path), read_jsonl(sidecar_path))
+        write_jsonl(sidecar_path, checked)
     api.create_repo(repo_id, repo_type="dataset", private=settings.private, exist_ok=True)
     _ensure_visibility(api, repo_id, private=settings.private)
     # Rebuild enriched (+ other exports) so Hub always sees join of current train/sidecar.

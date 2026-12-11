@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+
+from huggingface_hub import HfApi
 
 from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.code import generate_code
 from posttrain.synth.config import apply_cli_overrides, load_config
+from posttrain.synth.decontam import build_eval_corpus
 from posttrain.synth.export import write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
+from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.log import log
 from posttrain.synth.meta import domain_spec, resolve_template_source
 from posttrain.synth.publish import (
@@ -100,6 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     tp = sub.add_parser("template", help="generate answers from a question/answer dataset")
     _add_shared_flags(tp)
     tp.add_argument("--domain", default="physics")
+    tp.add_argument("--student-tokenizer", default=None, help="target student tokenizer for complete-answer length checks")
+    tp.add_argument("--max-training-tokens", type=int, default=None, help="maximum full conversation tokens; requires --student-tokenizer")
     tp.add_argument(
         "--dataset",
         default=None,
@@ -179,7 +186,21 @@ def main(argv: list[str] | None = None) -> int:
         score_student=getattr(args, "score_student", None),
     )
     template_source = None
+    corpus = None
+    token_budget = None
     if args.mode == "template":
+        if bool(args.student_tokenizer) != (args.max_training_tokens is not None):
+            raise ValueError("give both --student-tokenizer and --max-training-tokens")
+        if args.student_tokenizer:
+            from transformers import AutoTokenizer  # noqa: PLC0415 — optional target-tokenizer audit
+
+            token_budget = TrainingTokenBudget(
+                AutoTokenizer.from_pretrained(args.student_tokenizer), args.student_tokenizer, args.max_training_tokens
+            )
+        if cfg.publish.enabled:
+            if not cfg.limits.judge:
+                raise ValueError("template publication requires a reasoning judge; use --no-publish for unchecked experiments")
+            corpus = build_eval_corpus(args.domain)
         if args.dataset is None:
             template_source = resolve_template_source(args.domain)
         else:
@@ -219,10 +240,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.mode == "template" and cfg.publish.enabled and cfg.publish.append:
         # Pull Hub fingerprints so a fresh local dir still skips published seeds.
         try:
-            import os
-
-            from huggingface_hub import HfApi  # noqa: PLC0415
-
             token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
             api = HfApi(token=token)
             repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
@@ -248,11 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         count_paths = [out_dir / "sidecar.jsonl", out_dir / ".hub_sidecar.jsonl"]
         if cfg.publish.enabled and cfg.publish.append:
             try:
-                import os
-
-                from huggingface_hub import HfApi  # noqa: PLC0415
-
-                token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+                        token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
                 api = HfApi(token=token)
                 repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
                 if repo_exists(api, repo_id):
@@ -276,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
                 writer=writer,
                 source=template_source,
                 known_paths=known_paths or None,
+                corpus=corpus,
+                token_budget=token_budget,
             )
         elif args.mode == "code":
             summary = generate_code(
@@ -318,11 +333,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     except RuntimeError as exc:
         summary["publish"] = {"status": "error", "detail": str(exc)}
-        print(json.dumps(summary, ensure_ascii=False, indent=2))
-        print(f"error: {exc}", file=sys.stderr)
+        sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+        sys.stderr.write(f"error: {exc}\n")
         return 1
     summary["publish"] = pub
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     return 0
 
 
@@ -330,5 +345,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001 — CLI surface
-        print(f"error: {exc}", file=sys.stderr)
+        sys.stderr.write(f"error: {exc}\n")
         raise SystemExit(1) from exc

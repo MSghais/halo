@@ -17,7 +17,9 @@ from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.controller import gate_template_row
+from posttrain.synth.decontam import EvalCorpus, check_question_contamination
 from posttrain.synth.export import read_jsonl
+from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.log import log, log_check
 from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import flatten_meta_for_sidecar, resolve_template_source, stamp_seed_meta
@@ -289,6 +291,8 @@ def generate_template(
     seeds: Iterable[dict[str, Any]] | None = None,
     known_paths: Sequence[Path] | None = None,
     factory: ClientFactory | None = None,
+    corpus: EvalCorpus | None = None,
+    token_budget: TrainingTokenBudget | None = None,
 ) -> dict[str, Any]:
     """Write accepted template rows from a Hub source or injected seeds."""
     paths = list(known_paths or [])
@@ -331,6 +335,16 @@ def generate_template(
         row_source = seed.get("source") or {}
         meta = seed["meta"]
         seed_i += 1
+        decontam = check_question_contamination(question, corpus) if corpus is not None else None
+        if decontam is not None and not decontam["ok"]:
+            reject_reasons[str(decontam["detail"])] += 1
+            writer.write(train_row=None, sidecar={
+                "id": rid, "mode": "template", "domain": domain, "sample": 0,
+                "kept": False, "question": question, "gold": gold, "assistant": "",
+                "source": row_source, "check": {"ok": False, "decontam": decontam},
+                **flatten_meta_for_sidecar(meta),
+            })
+            continue
         log(
             f"seed {seed_i}/{cfg.limits.n} {rid}: gold={gold!r} "
             f"topic={meta.get('topic')} difficulty={meta.get('difficulty')} "
@@ -342,6 +356,12 @@ def generate_template(
             assistant, teachers, phash, check, hinted, controller = gate_template_row(
                 roles, cfg=cfg, question=question, gold=gold, factory=factory
             )
+            if decontam is not None:
+                check["decontam"] = decontam
+            if token_budget is not None:
+                check["training_tokens"] = token_budget.check(question, assistant)
+                if not check["training_tokens"]["ok"]:
+                    check = {**check, "ok": False, "detail": "training_token_budget"}
             for t in teachers.values():
                 if isinstance(t, Mapping) and t.get("name"):
                     teacher_names.add(str(t["name"]))

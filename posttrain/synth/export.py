@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import sys
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import Any
 from posttrain.datasets.fr_regulated.build_examples import make_messages
 from posttrain.synth.check import check_template_answer, is_checkable_answer
 from posttrain.synth.log import log
+from posttrain.synth.writer import OUT_ROOT
 
 EXPORT_NAMES = ("dpo", "grpo_offline", "prompts", "traces", "enriched")
 
@@ -98,8 +101,6 @@ def _answer_verdict(attempt: Mapping[str, Any]) -> str | None:
     check = attempt.get("check") or {}
     if check.get("method") != "final_answer":
         return None
-    if "verdict" in check:
-        return str(check["verdict"])
     assistant, gold = str(attempt.get("assistant") or ""), str(attempt.get("gold") or "")
     return str(check_template_answer(assistant, gold)["verdict"])
 
@@ -407,6 +408,12 @@ def write_exports(
     rows = list(sidecar_rows) if sidecar_rows is not None else read_jsonl(
         sidecar_path or (out_dir / "sidecar.jsonl")
     )
+    blocked = {
+        str(row.get("id") or "") for row in rows
+        if (row.get("check") or {}).get("decontam", {}).get("ok") is False
+        or (row.get("check") or {}).get("student", {}).get("keep_band") is False
+    }
+    rows = [row for row in rows if str(row.get("id") or "") not in blocked]
     train = (
         list(train_rows)
         if train_rows is not None
@@ -434,18 +441,14 @@ def write_exports(
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse
-
     p = argparse.ArgumentParser(description="Rebuild Halo method exports from a synth sidecar.")
     p.add_argument("--domain", required=True)
     p.add_argument("--out-root", type=Path, default=None)
     args = p.parse_args(argv)
-    from posttrain.synth.writer import OUT_ROOT
-
     root = args.out_root or OUT_ROOT
     out_dir = root / args.domain
     summary = write_exports(out_dir, sidecar_path=out_dir / "sidecar.jsonl")
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     return 0
 
 

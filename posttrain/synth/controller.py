@@ -46,7 +46,7 @@ def critic_revise_assistant(
             "role": "system",
             "content": (
                 "You revise a worked STEM solution. Fix errors named in the feedback. "
-                "Do not invent constants to force an answer. At most 20 lines. "
+                "Do not invent constants to force an answer. Give a concise, complete solution: only necessary equations and substitutions, without repeating the question. "
                 "The last line MUST be exactly: Final: <answer> (plain text, no LaTeX)."
             ),
         },
@@ -74,6 +74,17 @@ def _blind_pool(cfg: SynthConfig) -> list[ModelSpec]:
     return pool[:2]
 
 
+def check_answer_evidence(assistant: str, gold: str) -> dict[str, Any]:
+    """Reference-answer check with explicit program evidence, independent of the reasoning judge."""
+    check = check_template_answer(assistant, gold)
+    program_verified = check.get("verdict") == "match"
+    return {
+        **check,
+        "program_verified": program_verified,
+        "verification": "program_verified" if program_verified else "unverified",
+    }
+
+
 def gate_template_row(
     roles: RoleClients,
     *,
@@ -82,7 +93,7 @@ def gate_template_row(
     gold: str,
     factory: ClientFactory | None = None,
 ) -> tuple[str, dict[str, dict[str, Any]], str, dict[str, Any], bool, dict[str, Any]]:
-    """Teacher pool → gold check → hint → judge → optional critic → optional student band.
+    """Blind teacher pool → reference check → judge → optional critic → optional student band.
 
     Returns ``(assistant, teachers, prompt_hash, check, hinted, controller)``.
     """
@@ -97,21 +108,19 @@ def gate_template_row(
 
     pool = _blind_pool(cfg)
     active = roles
-    last_spec = pool[0]
 
     for i, spec in enumerate(pool):
         if i == 0 and spec.name == roles.specs["reasoning"].name:
             active = roles
         else:
             active = roles_with_teacher(roles, spec, factory(spec, None))
-        last_spec = spec
         log(f"controller teacher_try={i} name={spec.name}")
         assistant, try_teachers, phash = run_template_chain(active, question=question)
         teachers.update(try_teachers)
         teachers[f"teacher_try_{i}"] = try_teachers.get("reasoning") or next(
             iter(try_teachers.values())
         )
-        check = check_template_answer(assistant, gold)
+        check = check_answer_evidence(assistant, gold)
         steps.append(
             {
                 "step": "blind_solve",
@@ -129,28 +138,7 @@ def gate_template_row(
             break
 
     if check.get("verdict") == "mismatch":
-        log(f"controller: gold mismatch after {len(pool)} blind try/tries; one hinted retry")
-        if last_spec.name == roles.specs["reasoning"].name:
-            active = roles
-        else:
-            active = roles_with_teacher(roles, last_spec, factory(last_spec, None))
-        assistant, try_teachers, phash = run_template_chain(
-            active, question=question, gold=gold
-        )
-        teachers.update(try_teachers)
-        check = {**check_template_answer(assistant, gold), "hinted": True}
-        hinted = True
-        steps.append(
-            {
-                "step": "hinted_retry",
-                "teacher": last_spec.name,
-                "verdict": check.get("verdict"),
-                "ok": bool(check.get("ok")),
-            }
-        )
-
-    if check.get("verdict") == "mismatch":
-        check = {**check, "detail": "gold_mismatch", "ok": False}
+        check = {**check, "detail": "source_gold_conflict", "ok": False}
         return assistant, teachers, phash, check, hinted, _controller_meta(steps)
 
     if check.get("verdict") == "unverifiable" and not use_judge:
@@ -163,6 +151,8 @@ def gate_template_row(
         if judge.get("teacher"):
             teachers["judge"] = judge["teacher"]
         check["ok"] = bool(judge["ok"])
+        if check["ok"] and not check["program_verified"]:
+            check["verification"] = "judge_only"
         steps.append({"step": "judge", "ok": bool(judge["ok"]), "detail": judge.get("detail")})
         if not judge["ok"]:
             check["detail"] = "judge_rejected"
@@ -177,7 +167,7 @@ def gate_template_row(
                 )
                 teachers.update(rev_teachers)
                 assistant = revised
-                check = check_template_answer(assistant, gold)
+                check = check_answer_evidence(assistant, gold)
                 steps.append(
                     {
                         "step": "critic_revise",
@@ -198,6 +188,8 @@ def gate_template_row(
                         "judge": {k: v for k, v in judge2.items() if k != "teacher"},
                         "ok": bool(judge2["ok"]),
                     }
+                    if check["ok"] and not check["program_verified"]:
+                        check["verification"] = "judge_only"
                     if judge2.get("teacher"):
                         teachers["judge_after_revise"] = judge2["teacher"]
                     steps.append(
