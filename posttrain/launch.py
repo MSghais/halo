@@ -84,13 +84,45 @@ def hub_slug(*parts: str) -> str:
     return name[:96].strip("-._")
 
 
-def hub_repo_name(meta: dict) -> str:
-    """Default Hub repo slug: ``<student>-<domain>``, else ``halo-<run id>``."""
+def adapter_from_config(cfg: dict | None) -> str:
+    """``lora``, ``qlora``, or ``full`` from a frozen Halo recipe."""
+    if not isinstance(cfg, dict) or not cfg.get("use_peft", False):
+        return "full"
+    if cfg.get("load_in_4bit") or cfg.get("load_in_8bit"):
+        return "qlora"
+    return "lora"
+
+
+def _method_slug(method: str) -> str:
+    return str(method).replace("/", "-")
+
+
+def hub_repo_name(meta: dict, *, config: dict | None = None, stages: Sequence[dict] | None = None) -> str:
+    """Hub repo slug: ``<student>-<domain>[-<method>-<adapter>…]``, else ``halo-<run id>``.
+
+    Pass ``config`` for a single-stage run, or ``stages`` as ordered
+    ``{method, config|adapter}`` dicts for a chain. Without a method, the slug
+    stays ``<student>-<domain>``.
+    """
     student = str(meta.get("student_id") or "").strip()
     domain = str(meta.get("domain") or "").strip()
-    if student and domain:
-        return hub_slug(student, domain)
-    return hub_slug(f"halo-{meta['run_id']}")
+    if not (student and domain):
+        return hub_slug(f"halo-{meta['run_id']}")
+    parts: list[str] = [student, domain]
+    if stages:
+        for stage in stages:
+            method = str(stage.get("method") or "").strip()
+            if not method:
+                continue
+            stage_cfg = stage.get("config") if isinstance(stage.get("config"), dict) else None
+            adapter = str(stage.get("adapter") or "").strip() or adapter_from_config(stage_cfg)
+            parts.extend([_method_slug(method), adapter])
+    else:
+        method = str(meta.get("method") or "").strip()
+        if method:
+            adapter = str(meta.get("adapter") or "").strip() or adapter_from_config(config)
+            parts.extend([_method_slug(method), adapter])
+    return hub_slug(*parts)
 
 
 def trackio_run_name(arm: str, *, mode: str = "stable", run_id: str | None = None) -> str:

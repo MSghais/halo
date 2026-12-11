@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -11,11 +12,21 @@ import yaml
 
 POSTTRAIN_DIR = Path(__file__).resolve().parents[1]
 
+_BUDGET_FIELDS = ("steps", "train_limit", "heldout_limit", "eval_limit")
+_STACK_SHARED = ("train_limit", "heldout_limit", "eval_limit", "adapter", "stages")
+_STAGE_REQUIRED = ("method", "data", "steps")
+_FIRST_METHODS = frozenset({"sft", "teacher-distill"})
+_SECOND_METHODS = frozenset({"dpo", "grpo/offline"})
+_ADAPTERS = frozenset({"lora", "qlora", "full"})
+_DATA_SOURCES = frozenset({"catalog", "synth"})
 
-def resolve_preset(track: str, domain: str, preset: str) -> list[str]:
-    """Return validated steps, row caps and eval spec, or raise ValueError."""
+
+def _require_names(track: str, domain: str, preset: str) -> None:
     if any(not re.fullmatch(r"[a-zA-Z0-9_-]+", value) for value in (track, domain, preset)):
         raise ValueError("track, domain and preset must be names, not paths")
+
+
+def _load_config(track: str, domain: str) -> dict:
     path = POSTTRAIN_DIR / "tracks" / track / "presets" / f"{domain}.yaml"
     if not path.is_file():
         raise ValueError(f"no experiment presets for {track}/{domain}")
@@ -24,26 +35,142 @@ def resolve_preset(track: str, domain: str, preset: str) -> list[str]:
         raise ValueError(f"invalid preset configuration: {path}")
     if config["domain"] != domain:
         raise ValueError("preset domain must match --domain")
-    presets = config["presets"]
-    if not isinstance(presets, dict) or preset not in presets:
-        raise ValueError(f"unknown preset {preset!r} for {track}/{domain}")
-    budget = presets[preset]
-    fields = ("steps", "train_limit", "heldout_limit", "eval_limit")
-    if not isinstance(budget, dict) or set(budget) != set(fields):
-        raise ValueError(f"preset {preset!r} must declare {', '.join(fields)}")
-    for field in fields:
-        value = budget[field]
-        if field != "steps" and value == "full":
-            continue
-        if type(value) is not int or value < 0:
-            raise ValueError(f"{field} must be a nonnegative integer" + (" or full" if field != "steps" else ""))
-    spec = config["eval_spec"]
+    return config
+
+
+def _validate_eval_spec(spec: str) -> str:
     if not isinstance(spec, str) or "\n" in spec or "\r" in spec:
         raise ValueError("eval_spec must be a path on one line")
     target = (POSTTRAIN_DIR / spec).resolve()
     if not target.is_relative_to(POSTTRAIN_DIR) or not target.is_file():
         raise ValueError("eval_spec must name an existing file inside posttrain/")
-    return [str(budget[field]) for field in fields] + [spec]
+    return spec
+
+
+def _validate_limit(field: str, value: object, *, allow_full: bool = True) -> object:
+    if allow_full and value == "full":
+        return value
+    if type(value) is not int or value < 0:
+        raise ValueError(
+            f"{field} must be a nonnegative integer" + (" or full" if allow_full else "")
+        )
+    return value
+
+
+def _validate_budget(name: str, budget: dict) -> dict:
+    if not isinstance(budget, dict) or set(budget) != set(_BUDGET_FIELDS):
+        raise ValueError(f"preset {name!r} must declare {', '.join(_BUDGET_FIELDS)}")
+    out = {}
+    for field in _BUDGET_FIELDS:
+        out[field] = _validate_limit(field, budget[field], allow_full=field != "steps")
+    return out
+
+
+def _validate_stage(index: int, stage: object, *, default_adapter: str) -> dict:
+    if not isinstance(stage, dict):
+        raise ValueError(f"stages[{index}] must be a mapping")
+    allowed = set(_STAGE_REQUIRED) | {"adapter"}
+    if not set(stage) <= allowed or not set(_STAGE_REQUIRED) <= set(stage):
+        raise ValueError(
+            f"stages[{index}] must declare method, data, steps "
+            f"(optional adapter); got {sorted(stage)}"
+        )
+    method = stage["method"]
+    data = stage["data"]
+    steps = stage["steps"]
+    if method not in _FIRST_METHODS | _SECOND_METHODS:
+        raise ValueError(
+            f"stages[{index}].method must be sft, teacher-distill, dpo, or grpo/offline"
+        )
+    if data not in _DATA_SOURCES:
+        raise ValueError(f"stages[{index}].data must be catalog or synth")
+    if type(steps) is not int or steps < 0:
+        raise ValueError(f"stages[{index}].steps must be a nonnegative integer")
+    adapter = stage.get("adapter", default_adapter)
+    if adapter not in _ADAPTERS:
+        raise ValueError(f"stages[{index}].adapter must be lora, qlora, or full")
+    return {"method": method, "data": data, "steps": steps, "adapter": adapter}
+
+
+def _validate_stack(name: str, budget: dict) -> dict:
+    if not isinstance(budget, dict) or set(budget) != set(_STACK_SHARED):
+        raise ValueError(
+            f"stack preset {name!r} must declare "
+            f"{', '.join(_STACK_SHARED)}"
+        )
+    adapter = budget["adapter"]
+    if adapter not in _ADAPTERS:
+        raise ValueError(f"adapter must be lora, qlora, or full")
+    stages_raw = budget["stages"]
+    if not isinstance(stages_raw, list) or len(stages_raw) != 2:
+        raise ValueError(f"stack preset {name!r} must declare exactly two stages")
+    stages = [_validate_stage(i, stage, default_adapter=adapter) for i, stage in enumerate(stages_raw)]
+    if stages[0]["method"] not in _FIRST_METHODS:
+        raise ValueError("first stage method must be sft or teacher-distill")
+    if stages[1]["method"] not in _SECOND_METHODS:
+        raise ValueError("second stage method must be dpo or grpo/offline")
+    for stage in stages:
+        if "sdpg" in stage or stage["method"] == "grpo/online":
+            raise ValueError("online GRPO / OPD stages are not supported yet")
+    return {
+        "train_limit": _validate_limit("train_limit", budget["train_limit"]),
+        "heldout_limit": _validate_limit("heldout_limit", budget["heldout_limit"]),
+        "eval_limit": _validate_limit("eval_limit", budget["eval_limit"]),
+        "adapter": adapter,
+        "stages": stages,
+    }
+
+
+def load_preset(track: str, domain: str, preset: str) -> dict:
+    """Return a validated budget or stack preset with eval_spec."""
+    _require_names(track, domain, preset)
+    config = _load_config(track, domain)
+    presets = config["presets"]
+    if not isinstance(presets, dict) or preset not in presets:
+        raise ValueError(f"unknown preset {preset!r} for {track}/{domain}")
+    budget = presets[preset]
+    eval_spec = _validate_eval_spec(config["eval_spec"])
+    if isinstance(budget, dict) and "stages" in budget:
+        stack = _validate_stack(preset, budget)
+        return {"kind": "stack", "eval_spec": eval_spec, **stack}
+    validated = _validate_budget(preset, budget)
+    return {"kind": "budget", "eval_spec": eval_spec, **validated}
+
+
+def resolve_preset(track: str, domain: str, preset: str) -> list[str]:
+    """Return validated steps, row caps and eval spec for a budget preset."""
+    loaded = load_preset(track, domain, preset)
+    if loaded["kind"] != "budget":
+        raise ValueError(f"preset {preset!r} is a stack; use load_preset")
+    return [str(loaded[field]) for field in _BUDGET_FIELDS] + [loaded["eval_spec"]]
+
+
+def format_shell(loaded: dict) -> str:
+    """Emit key=value lines the Modal helper can source."""
+    lines = [f"kind={loaded['kind']}", f"eval_spec={loaded['eval_spec']}"]
+    if loaded["kind"] == "budget":
+        for field in _BUDGET_FIELDS:
+            lines.append(f"{field}={loaded[field]}")
+        return "\n".join(lines) + "\n"
+    lines.extend(
+        [
+            f"adapter={loaded['adapter']}",
+            f"train_limit={loaded['train_limit']}",
+            f"heldout_limit={loaded['heldout_limit']}",
+            f"eval_limit={loaded['eval_limit']}",
+            f"stage_count={len(loaded['stages'])}",
+        ]
+    )
+    for index, stage in enumerate(loaded["stages"]):
+        lines.extend(
+            [
+                f"stage_{index}_method={stage['method']}",
+                f"stage_{index}_data={stage['data']}",
+                f"stage_{index}_steps={stage['steps']}",
+                f"stage_{index}_adapter={stage['adapter']}",
+            ]
+        )
+    return "\n".join(lines) + "\n"
 
 
 def main() -> None:
@@ -51,12 +178,26 @@ def main() -> None:
     parser.add_argument("--track", required=True)
     parser.add_argument("--domain", required=True)
     parser.add_argument("--preset", required=True)
+    parser.add_argument(
+        "--format",
+        choices=("lines", "shell", "json"),
+        default="lines",
+        help="lines: budget five-line protocol; shell/json: budget or stack",
+    )
     args = parser.parse_args()
     try:
-        values = resolve_preset(args.track, args.domain, args.preset)
+        loaded = load_preset(args.track, args.domain, args.preset)
     except (ValueError, yaml.YAMLError) as exc:
         parser.error(str(exc))
-    sys.stdout.write("\n".join(values) + "\n")
+    if args.format == "json":
+        sys.stdout.write(json.dumps(loaded, sort_keys=True) + "\n")
+        return
+    if args.format == "shell":
+        sys.stdout.write(format_shell(loaded))
+        return
+    if loaded["kind"] != "budget":
+        parser.error(f"preset {args.preset!r} is a stack; pass --format shell or --format json")
+    sys.stdout.write("\n".join(resolve_preset(args.track, args.domain, args.preset)) + "\n")
 
 
 if __name__ == "__main__":

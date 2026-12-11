@@ -17,3 +17,15 @@ presets:
     train_limit: full
     heldout_limit: full
     eval_limit: full
+  sft-dpo:
+    adapter: lora
+    train_limit: full
+    heldout_limit: full
+    eval_limit: full
+    stages:
+      - method: sft
+        data: catalog
+        steps: 0
+      - method: dpo
+        data: synth
+        steps: 0

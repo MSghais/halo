@@ -178,23 +178,16 @@ def _push_settings() -> dict:
     }
 
 
-def _repo_name(meta: dict) -> str:
-    """Default Hub repo slug: ``<student>-<domain>``, else ``halo-<run id>``."""
-    return hub_repo_name(meta)
+def _repo_name(meta: dict, *, config: dict | None = None, stages: list[dict] | None = None) -> str:
+    """Default Hub repo slug including method and adapter when known."""
+    return hub_repo_name(meta, config=config, stages=stages)
 
 
 def _find_model_dir(output: Path) -> Path:
     """Final save in output/, else the newest checkpoint-N/."""
-    markers = ("adapter_config.json", "config.json")
-    ckpts = sorted(
-        (p for p in output.glob("checkpoint-*") if p.name.split("-")[-1].isdigit()),
-        key=lambda p: int(p.name.split("-")[-1]),
-        reverse=True,
-    )
-    for d in [output, *ckpts]:
-        if any((d / m).is_file() for m in markers):
-            return d
-    raise FileNotFoundError(f"no adapter_config.json / config.json under {output}")
+    from posttrain.merge_checkpoint import find_model_dir
+
+    return find_model_dir(output)
 
 
 def _read_heldout_loss(output: Path) -> dict | None:
@@ -211,6 +204,17 @@ def _read_heldout_loss(output: Path) -> dict | None:
     return heldout_loss(state.get("log_history") or [], state.get("global_step"))
 
 
+def _frozen_config(run_dir: Path, meta: dict) -> dict:
+    """Training YAML from the run snapshot when present."""
+    snapshot = run_dir / "training-config.yaml"
+    if not snapshot.is_file() and meta.get("config_snapshot"):
+        snapshot = Path(meta["config_snapshot"])
+    if snapshot.is_file():
+        loaded = YAML(typ="safe").load(snapshot.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {}
+    return {}
+
+
 def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
     """Upload the model, config and run meta. Evaluation and the full card: release_app.py."""
     from huggingface_hub import HfApi
@@ -220,7 +224,7 @@ def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
     repo_id = settings["repo"]
     if not repo_id:
         owner = settings["namespace"] or api.whoami()["name"]
-        repo_id = f"{owner}/{_repo_name(meta)}"
+        repo_id = f"{owner}/{_repo_name(meta, config=_frozen_config(run_dir, meta))}"
     private = not settings["public"]
     api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True)
     # create_repo(exist_ok=True) leaves an existing repo's visibility as it was.
@@ -248,6 +252,25 @@ def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
             repo_id=repo_id, folder_path=str(stage), commit_message=f"Halo run {meta['run_id']}"
         )
     return {"status": "pushed", "repo_id": repo_id, "url": f"https://huggingface.co/{repo_id}"}
+
+
+@app.function(
+    cpu=8,
+    memory=96 * 1024,
+    timeout=2 * 60 * 60,
+    volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
+    secrets=[_hf_secret],
+)
+def remote_merge_checkpoint(run_id: str) -> str:
+    """Merge a run's adapter into bf16 (or return a full checkpoint) for the next stage."""
+    from posttrain.merge_checkpoint import merge_or_copy_checkpoint
+
+    if not re.fullmatch(r"[a-zA-Z0-9._@-]+", run_id):
+        raise ValueError(f"invalid run_id: {run_id!r}")
+    runs_vol.reload()
+    merged = merge_or_copy_checkpoint(Path(RUNS_PATH) / run_id)
+    runs_vol.commit()
+    return str(merged)
 
 
 @app.function(
