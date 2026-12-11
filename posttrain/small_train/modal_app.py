@@ -42,6 +42,7 @@ except ImportError:
     cells = None  # type: ignore[assignment]
 
 APP_NAME = "halo-small-train"
+MODAL_TRACKIO_PROJECT = "halo-small-train-modal"
 HF_CACHE_PATH = "/root/.cache/huggingface"
 RUNS_PATH = "/runs"
 REMOTE_ROOT = "/workspace/posttrain"
@@ -121,7 +122,6 @@ def _core():
 
 @app.function(gpu="L4", timeout=6 * 60 * 60, volumes=_VOLUMES, secrets=[_hf_secret])
 def remote_train(cfg: dict) -> dict:
-    # Same SQLite the README pulls (`modal volume get hf-cache trackio`); no Space.
     trackio_dir = Path(HF_CACHE_PATH) / "trackio"
     trackio_dir.mkdir(parents=True, exist_ok=True)
     os.environ["TRACKIO_DIR"] = str(trackio_dir)
@@ -129,7 +129,7 @@ def remote_train(cfg: dict) -> dict:
     os.environ.pop("TRACKIO_SERVER_URL", None)
     core = _core()
     runs_vol.reload()  # see baselines another container just wrote
-    result = core.run(cfg, Path(RUNS_PATH))
+    result = core.run({**cfg, "project": MODAL_TRACKIO_PROJECT}, Path(RUNS_PATH))
     runs_vol.commit()
     hf_cache_vol.commit()
     return result
@@ -383,8 +383,12 @@ def logs(run_id: str) -> None:
         return
     cells.print_log(got["run_id"], rows)
     print(f"\nTensorBoard: modal volume get halo-small-train {got['run_id']}/tb ./tb && tensorboard --logdir ./tb")
-    print("Trackio:     modal volume get hf-cache trackio ./trackio && "
-          "TRACKIO_DIR=./trackio uvx 'trackio<0.21' show --project halo-small-train")
+    project = (got["result"].get("config") or {}).get("project") or APP_NAME
+    print(
+        f"Trackio:     mkdir -p ./trackio-modal && modal volume get hf-cache "
+        f"trackio/{project}.db ./trackio-modal/{project}.db && "
+        f"TRACKIO_DIR=./trackio-modal uvx 'trackio<0.21' show --project {project}"
+    )
 
 
 @app.local_entrypoint()
