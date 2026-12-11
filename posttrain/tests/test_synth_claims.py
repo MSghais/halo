@@ -82,6 +82,41 @@ class SpanEntailmentTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["detail"], "unsupported_claim")
 
+    def test_quantities_use_exact_values_units_and_comparators(self):
+        for claim, span in (
+            ("Le délai est de 5 jours.", "Le délai est de 15 jours."),
+            ("Le délai est de 15 mois.", "Le délai est de 15 jours."),
+            ("15 jours ouvrés", "15 jours calendaires"),
+            ("La franchise est de 15 %.", "La franchise est de 15 euros."),
+            ("Plus de 15 jours", "Moins de 15 jours"),
+            ("Au moins 15 jours", "Au plus 15 jours"),
+            ("La prime baisse de 5 %.", "La prime baisse de 5,2 %."),
+            ("Le vol est couvert.", "Le vol n'est pas couvert."),
+            ("Le vol n’est pas couvert.", "Le vol est couvert."),
+            ("Le vol est couvert.", "Le vol est couvert sauf la nuit."),
+            ("Délai de 5 jours.", "Délai de 12 jours. Franchise de 5 euros."),
+        ):
+            with self.subTest(claim=claim, span=span):
+                self.assertFalse(claim_supported_by_span(claim, span))
+
+    def test_equivalent_french_amounts(self):
+        self.assertTrue(
+            claim_supported_by_span(
+                "D’après REF-§1: Franchise de 1\u202f500,50 €.",
+                "Franchise de 1500.5 euros.",
+            )
+        )
+
+    def test_late_claim_and_refusal_keywords_cannot_hide_unsupported_amount(self):
+        span = "Le contrat protège les données personnelles."
+        result = verify_claims_against_span(
+            assistant=(span + " ") * 4 + "Les données personnelles valent 123 €.",
+            support_span=span,
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(len(result["claims"]), 5)
+        self.assertFalse(result["claims"][-1]["ok"])
+
     def test_overlap_with_a_different_page_is_not_enough(self):
         # Lexical overlap on another page would pass claim_supported; span check refuses.
         claim = "La franchise s'élève à 150 euros."

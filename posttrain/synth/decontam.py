@@ -6,6 +6,7 @@ filter matches the same overlap rule as catalog train/eval checks.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from posttrain.datasets.contamination import BenchmarkIndex, item_text
+from posttrain.datasets.contamination import ITEM_FIELDS, BenchmarkIndex, tokens
 from posttrain.layout import HUB_DIR
 from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.log import log
@@ -80,6 +81,7 @@ class EvalCorpus:
     loaded_benchmarks: tuple[str, ...] = ()
     complete: bool = False
     source: str = "unverified"
+    coverage: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def docs(self) -> int:
@@ -96,17 +98,16 @@ def load_benchmarks_yaml(path: Path = BENCHMARKS_PATH) -> dict[str, Any]:
 
 
 def extract_row_text(row: Mapping[str, Any]) -> str:
-    """Best-effort question/prompt text from a Hub eval row."""
-    text = item_text(dict(row))
-    if text.strip():
-        return text.strip()
-    for key in ("question", "prompt", "input", "text"):
+    """Extract prompt fields only, never answer or metadata columns."""
+    for key in (*ITEM_FIELDS, "messages"):
         val = row.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
         if isinstance(val, list) and val:
             parts: list[str] = []
             for turn in val:
-                if isinstance(turn, dict) and turn.get("role") == "user":
-                    parts.append(str(turn.get("content") or ""))
+                if isinstance(turn, dict) and turn.get("role") == "user" and isinstance(turn.get("content"), str):
+                    parts.append(turn["content"])
             if parts:
                 return "\n".join(parts).strip()
     return ""
@@ -150,15 +151,17 @@ def load_hub_benchmark_texts(
     kwargs: dict[str, Any] = {"split": split, "streaming": True}
     if config:
         kwargs["name"] = config
+    if spec.get("revision"):
+        kwargs["revision"] = spec["revision"]
     log(f"decontam: loading {benchmark_id} ← {hf} split={split} config={config!r}")
     ds = load_dataset(str(hf), **kwargs)
     texts: list[str] = []
-    for row in ds:
+    for position, row in enumerate(ds):
         if not _row_matches_benchmark(benchmark_id, row, spec):
             continue
         text = extract_row_text(row)
         if not text:
-            continue
+            raise ValueError(f"{benchmark_id} row {position} has no readable prompt")
         texts.append(text)
         if max_rows is not None and len(texts) >= max_rows:
             break
@@ -198,18 +201,28 @@ def build_eval_corpus(
             try:
                 texts = load_hub_benchmark_texts(bid, spec, max_rows=max_per_benchmark)
             except Exception as exc:
-                raise RuntimeError(f"could not load required decontamination benchmark {bid!r}") from exc
+                raise RuntimeError(f"could not load required decontamination benchmark {bid!r}: {exc}") from exc
             if not texts:
                 raise RuntimeError(f"required decontamination benchmark {bid!r} has no question texts")
+            corpus.coverage[bid] = {"revision": spec.get("revision"), "matched": len(texts)}
             pairs.extend((bid, text) for text in texts)
             log(f"decontam: {bid} → {len(texts)} texts")
 
     per_bench: dict[str, int] = {}
+    digests = {bid: hashlib.sha256() for bid in corpus.required_benchmarks}
     for bid, text in pairs:
         idx = per_bench.get(bid, 0)
-        if corpus.index.add(bid, idx, strip_eq_markup(text)):
+        prompt = strip_eq_markup(text)
+        normalized = " ".join(tokens(prompt))
+        if not normalized:
+            raise ValueError(f"{bid} has a prompt empty after normalization")
+        digests[bid].update((normalized + "\n").encode())
+        if corpus.index.add(bid, idx, prompt):
             per_bench[bid] = idx + 1
             corpus.n_docs += 1
+    for bid, counts in corpus.coverage.items():
+        indexed = per_bench.get(bid, 0)
+        counts.update(indexed=indexed, too_short=counts["matched"] - indexed, sha256=digests[bid].hexdigest())
     corpus.loaded_benchmarks = tuple(bid for bid in corpus.required_benchmarks if per_bench.get(bid))
     missing = set(corpus.required_benchmarks) - set(corpus.loaded_benchmarks)
     if missing:
@@ -320,6 +333,7 @@ def annotate_decontam(
         "dropped_contam": n_contam,
         "dropped_near_dup": n_near,
         "eval_docs": corpus.n_docs,
+        "benchmark_coverage": corpus.coverage,
         "corpus_complete": corpus.complete,
         "required_benchmarks": list(corpus.required_benchmarks),
         "loaded_benchmarks": list(corpus.loaded_benchmarks),

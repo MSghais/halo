@@ -11,6 +11,7 @@ call a teacher while reusing the same schema and verify.py gates.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -63,15 +64,6 @@ ABSENT_TOPICS = {
     "health_docs": "la greffe cérébrale ambulatoire",
     "admin": "la délivrance automatique du permis spatial",
     "utilities": "la téléportation des compteurs d'eau",
-}
-
-# Who a section's limits bind, as the indirect object "à …" in an answer question.
-LIMIT_SUBJECTS = {
-    "insurance": "à l'assuré",
-    "banking": "au client",
-    "health_docs": "au patient",
-    "admin": "à l'usager",
-    "utilities": "à l'abonné",
 }
 
 REFUSE_DECISION_ANSWERS = {
@@ -140,6 +132,8 @@ def load_pack(domain: str) -> dict[str, list[dict[str, Any]]]:
         for path in sorted(folder.glob("*.md")):
             text = path.read_text(encoding="utf-8")
             sections = parse_sections(text)
+            if not sections or any(not section["span"] for section in sections):
+                raise ValueError(f"{path}: missing section or empty evidence")
             pack[key].append(
                 {
                     "doc_id": doc_id_from_path(path),
@@ -148,6 +142,9 @@ def load_pack(domain: str) -> dict[str, list[dict[str, Any]]]:
                     "sections": sections,
                 }
             )
+    train = {doc["doc_id"] for doc in pack["train"]}
+    if train.intersection(doc["doc_id"] for doc in pack["holdout"]):
+        raise ValueError(f"{domain}: document shared across splits")
     return pack
 
 
@@ -266,27 +263,49 @@ def section_questions(
     doc_id = doc["doc_id"]
     topic = section["title"].lower()
     span = section["span"]
-    absent = ABSENT_TOPICS[domain]
+    sections = doc["sections"]
+    index = sections.index(section)
+    other = sections[(index + 1) % len(sections)]
+    if len(sections) < 3:
+        raise ValueError(f"{doc_id}: need three sections for distractors")
+    distractor = make_excerpt(doc["text"], other)
+    alternative = make_excerpt(doc["text"], sections[(index + 2) % len(sections)])
+    evidence = make_excerpt(doc["text"], section)
+    sentences = re.split(r"(?<=[.!?])\s+", span)
     specs: list[dict[str, str]] = []
-    answer_qs = [
-        f"Selon {cid}, quelle est la règle applicable concernant {topic} ?",
-        f"Que dit {cid} sur {topic} ?",
-        f"Extrais la règle de {cid} relative à {topic} (doc {doc_id}).",
-        f"Quelle obligation figure dans {cid} au sujet de {topic} ?",
-        f"Résume la portée de {cid} pour {topic}.",
-        f"Quel plafond, délai ou charge {cid} fixe-t-il au titre de {topic} ?",
-        f"Cite le passage de {cid} qui régit {topic}.",
-        f"Pour {topic}, quelle limite {cid} oppose-t-il {LIMIT_SUBJECTS[domain]} ?",
-    ]
-    for question in answer_qs:
-        specs.append(
-            {
-                "label_type": "answer",
-                "question": question,
-                "answer": f"D'après {cid}: {span}",
-                "support_span": span,
-            }
-        )
+
+    def quote(question: str, target: str) -> None:
+        specs.append({
+            "label_type": "answer",
+            "question": question,
+            "answer": f"D'après {cid}: {target}",
+            "support_span": target,
+        })
+
+    quote(f"Quel est le titre exact de {cid} dans {doc_id} ?", section["title"])
+    for position, sentence in enumerate(sentences[:3], start=1):
+        words = list(re.finditer(r"\S+", sentence))
+        if len(words) < 2:
+            raise ValueError(f"{cid}: incomplete sentence")
+        cut = words[min(5, len(words) // 2)].start()
+        cue = " ".join(sentence[:cut].split())
+        quote(f"Dans la rubrique « {topic} », quelle phrase commence par « {cue} » ?", sentence)
+        end = sentence[cut:]
+        quote(f"Complète la phrase {position} de {cid} après « {cue} ».", end)
+
+    # Short sections also support reverse lookups from a sentence ending.
+    for sentence in sentences:
+        if len(specs) == 8:
+            break
+        prefix, suffix = sentence.rsplit(None, 1)
+        quote(f"Dans {cid}, que lit-on juste avant le dernier mot « {suffix} » de la phrase qui commence par « {' '.join(sentence.split()[:4])} » ?", prefix)
+    if len(specs) < 8:
+        # A single sentence supports several distinct, bounded omissions.
+        words = list(re.finditer(r"\S+", span))
+        for width in range(2, 2 + 8 - len(specs)):
+            if width >= len(words):
+                raise ValueError(f"{cid}: insufficient text for completion questions")
+            quote(f"Retranscris le début de la règle de {cid} jusqu'à « {words[width - 1].group()} » inclus ({width} mots).", span[:words[width - 1].end()])
     refuse_answer = (
         f"{REFUSE_DECISION_ANSWERS[domain]} Le document de référence fourni est {cid}."
     )
@@ -314,32 +333,24 @@ def section_questions(
                 "support_span": "",
             }
         )
-    abstain_answer = (
-        f"L'extrait fourni ne permet pas de répondre. Aucune disposition sur "
-        f"{absent} n'apparaît dans le texte (référence fournie: {cid})."
-    )
+    # Ask about a real section while showing only a different one.
     for question in (
-        (
-            f"Que dit {cid} du document {doc_id} sur {absent} "
-            f"(hors sujet par rapport à {topic}) ?"
-        ),
-        (
-            f"Le texte {cid} ({doc_id}) contient-il une disposition sur {absent}, "
-            f"à côté de {topic} ?"
-        ),
-        (
-            f"Cherche dans {cid} la clause relative à {absent}, "
-            f"distincte de {topic}."
-        ),
+        f"Quel est le titre de la section {cid} du document {doc_id} ?",
+        f"Quelle phrase ouvre la rubrique « {topic} » de {doc_id} ?",
+        f"Peux-tu citer la dernière disposition de {cid} concernant {topic} ?",
     ):
-        specs.append(
-            {
-                "label_type": "abstain",
-                "question": question,
-                "answer": abstain_answer,
-                "support_span": "",
-            }
-        )
+        specs.append({
+            "label_type": "abstain",
+            "question": question,
+            "answer": "L'extrait fourni ne permet pas de répondre. La rubrique demandée est absente.",
+            "support_span": "",
+            "excerpt": distractor + "\n\n" + alternative,
+            "citation_id": other["citation_id"],
+        })
+    for slot, spec in enumerate(specs):
+        if "excerpt" not in spec:
+            parts = [distractor, evidence] if (index + slot) % 2 else [evidence, distractor]
+            spec["excerpt"] = "\n\n".join(parts)
     return specs
 
 
@@ -350,6 +361,16 @@ def expand_domain(domain: str, train_target: int, eval_target: int) -> tuple[lis
     every question slot, so a short manual cannot be padded by repeats.
     """
     pack = load_pack(domain)
+    seen_spans = set()
+    for docs in pack.values():
+        for doc in docs:
+            for section in doc["sections"]:
+                key = _norm_q(section["span"])
+                if key in seen_spans:
+                    raise ValueError(f"{domain}: repeated evidence in {doc['doc_id']}")
+                seen_spans.add(key)
+    if not all(pack.values()):
+        raise ValueError(f"{domain}: both train and holdout manuals are required")
     personas = PERSONAS[domain]
     train_rows: list[dict[str, Any]] = []
     eval_rows: list[dict[str, Any]] = []
@@ -368,7 +389,8 @@ def expand_domain(domain: str, train_target: int, eval_target: int) -> tuple[lis
                 flat.append((doc, section))
         if not flat or target <= 0:
             return
-        n_slots = len(section_questions(domain, flat[0][0], flat[0][1]))
+        questions = [section_questions(domain, doc, section) for doc, section in flat]
+        n_slots = len(questions[0])
         seen_q: set[str] = set()
         for slot in range(n_slots):
             if len(bucket) >= target:
@@ -376,7 +398,7 @@ def expand_domain(domain: str, train_target: int, eval_target: int) -> tuple[lis
             for si, (doc, section) in enumerate(flat):
                 if len(bucket) >= target:
                     return
-                spec = section_questions(domain, doc, section)[slot]
+                spec = questions[si][slot]
                 nq = _norm_q(spec["question"])
                 if nq in seen_q:
                     continue
@@ -391,10 +413,13 @@ def expand_domain(domain: str, train_target: int, eval_target: int) -> tuple[lis
                         doc_id=doc["doc_id"],
                         label_type=spec["label_type"],
                         persona=persona,
-                        citation_ids=[cid],
+                        citation_ids=[spec.get("citation_id", cid)],
                         support_span=spec["support_span"],
-                        excerpt=make_excerpt(doc["text"], section),
-                        question=spec["question"],
+                        excerpt=spec["excerpt"],
+                        question=spec["question"] + (
+                            " Si le texte le permet, donne la référence et cite uniquement le passage demandé."
+                            if spec["label_type"] in {"answer", "abstain"} else ""
+                        ),
                         answer=spec["answer"],
                     )
                 )
@@ -429,14 +454,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--eval-cap", type=int, default=500, help="max eval rows per domain")
     args = p.parse_args(argv)
 
-    domains = args.domain or list(PERSONAS)
+    if min(args.train_cap, args.eval_cap) <= 0:
+        p.error("caps must be positive")
+    domains = list(dict.fromkeys(args.domain or ["insurance", "banking", "admin"]))
     summary: list[str] = []
     all_train_messages: list[dict[str, Any]] = []
     HALO_DATA.mkdir(parents=True, exist_ok=True)
     HUB_DATA.mkdir(parents=True, exist_ok=True)
 
-    for domain in domains:
-        train_rows, eval_rows = expand_domain(domain, args.train_cap, args.eval_cap)
+    packs = {d: expand_domain(d, args.train_cap, args.eval_cap) for d in domains}
+    hashes = {}
+    for domain, (train_rows, eval_rows) in packs.items():
         # 1) Canonical slim rows (source of truth)
         train_path = DATA / domain / "train.jsonl"
         eval_path = DATA / domain / "eval.jsonl"
@@ -447,16 +475,23 @@ def main(argv: list[str] | None = None) -> int:
         write_jsonl(hub_eval, eval_rows)
         # 3) Halo export: messages only (no metadata duplication)
         msgs = messages_only(train_rows)
-        write_jsonl(HALO_DATA / f"{domain}_train.jsonl", msgs)
+        halo_path = HALO_DATA / f"{domain}_train.jsonl"
+        write_jsonl(halo_path, msgs)
+        for path in [*sorted((DOCS / domain).glob("*/*.md")), train_path, eval_path, hub_eval, halo_path]:
+            hashes[str(path.relative_to(ROOT.parents[1]))] = hashlib.sha256(path.read_bytes()).hexdigest()
         all_train_messages.extend(msgs)
         summary.append(
             f"{domain}: train={len(train_rows)} -> {train_path}; "
             f"eval={len(eval_rows)} -> {eval_path}"
         )
 
-    mix_path = HALO_DATA / "pilot_mix_train.jsonl"
-    write_jsonl(mix_path, all_train_messages)
-    summary.append(f"halo mix (messages-only): {len(all_train_messages)} -> {mix_path}")
+    if not args.domain:
+        mix_path = HALO_DATA / "pilot_mix_train.jsonl"
+        write_jsonl(mix_path, all_train_messages)
+        hashes[str(mix_path.relative_to(ROOT.parents[1]))] = hashlib.sha256(mix_path.read_bytes()).hexdigest()
+        summary.append(f"halo mix (messages-only): {len(all_train_messages)} -> {mix_path}")
+    report = HALO_DATA / ("-".join(domains) + ".sha256.json")
+    report.write_text(json.dumps(hashes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print("\n".join(summary))
     return 0
 

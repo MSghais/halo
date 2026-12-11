@@ -49,7 +49,7 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--temperature", type=float, default=None)
     p.add_argument("--max-tokens", type=int, default=None)
     p.add_argument("--max-pages", type=int, default=None)
-    p.add_argument("--seed", type=int, default=None, help="Hub shuffle seed")
+    p.add_argument("--seed", type=int, default=None, help="Hub shuffle or manual sampling seed")
     p.add_argument("--offset", type=int, default=None, help="skip first N matching Hub rows")
     p.add_argument(
         "--sample-all",
@@ -315,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
                 web_query=web_query,
                 web_coverage=web_coverage,
                 coverage=coverage,
+                known_paths=known_paths if cfg.publish.append else (),
             )
     summary["train_path"] = str(writer.train_path)
     summary["sidecar_path"] = str(writer.sidecar_path)

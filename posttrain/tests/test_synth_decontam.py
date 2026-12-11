@@ -1,11 +1,13 @@
 """Incomplete benchmark coverage must not be reported as a clean synthetic dataset."""
 
+import hashlib
 import unittest
 from unittest.mock import patch
 
 from posttrain.synth.decontam import (
     DOMAIN_BENCHMARKS,
     EvalCorpus,
+    annotate_decontam,
     build_eval_corpus,
     check_question_contamination,
     near_duplicate_ids,
@@ -13,6 +15,37 @@ from posttrain.synth.decontam import (
 
 
 class CorpusCoverageTests(unittest.TestCase):
+    def test_partial_schema_loss_cannot_be_certified(self):
+        rows = [
+            {"question": "Which of the listed forces is acting on the body?"},
+            {"question": "", "answer": "A long reference answer must never be treated as a question."},
+        ]
+        with (
+            patch.dict(DOMAIN_BENCHMARKS, {"demo": ("bench",)}),
+            patch("datasets.load_dataset", return_value=rows),
+            self.assertRaisesRegex(RuntimeError, "bench row 1 has no readable prompt"),
+        ):
+            build_eval_corpus("demo", benches={"bench": {"hf_dataset": "example/demo"}})
+
+    def test_revision_and_coverage_include_short_prompts(self):
+        question = "Which of the listed forces is acting on the body?"
+        rows = [
+            {"prompt": [{"role": "user", "content": question}], "answer": "irrelevant"},
+            {"question": "Why?"},
+        ]
+        spec = {"hf_dataset": "example/demo", "revision": "a" * 40}
+        with (
+            patch.dict(DOMAIN_BENCHMARKS, {"demo": ("bench",)}),
+            patch("datasets.load_dataset", return_value=rows) as load,
+        ):
+            corpus = build_eval_corpus("demo", benches={"bench": spec})
+        load.assert_called_once_with("example/demo", split="test", streaming=True, revision=spec["revision"])
+        _, stats = annotate_decontam([], corpus)
+        self.assertEqual(stats["benchmark_coverage"]["bench"], {
+            "revision": spec["revision"], "matched": 2, "indexed": 1, "too_short": 1,
+            "sha256": hashlib.sha256(b"which of the listed forces is acting on the body\nwhy\n").hexdigest(),
+        })
+
     def test_missing_failed_and_empty_benchmarks_fail_loud(self):
         benches = {bid: {"hf_dataset": "example/bench"} for bid in DOMAIN_BENCHMARKS["physics"]}
         with self.assertRaisesRegex(ValueError, "metadata"):

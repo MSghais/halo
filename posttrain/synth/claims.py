@@ -4,24 +4,35 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any
 
 from posttrain.websearch.sanitize import sanitize_markdown
 
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?;])\s+|\n+")
 _WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]{3,}")
 _NUMBER_RE = re.compile(
-    r"(?i)(?:\d[\d\s.,]*\s*(?:%|€|eur|euros?)|\d[\d\s.,]*|\b\d+\b)"
+    r"(?P<value>[+−-]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)"
+    r"\s*(?P<unit>%|€|(?:eur|euros?|pour cent|jours?(?:\s+(?:ouvrés?|ouvrables?|calendaires?))?"
+    r"|semaines?|mois|ans?|années?|heures?|h|minutes?|min|kilomètres?|km|kg|usd|chf)\b)?",
+    re.IGNORECASE,
 )
-_CITATION_ONLY = re.compile(r"(?i)^\s*(d['']après|selon|voir)\s+[\w§.\-–—]+\s*:?\s*$")
+_UNIT_ALIASES = {
+    "eur": "€",
+    "euro": "€",
+    "pour cent": "%",
+    "heure": "h",
+    "minute": "min",
+    "kilomètre": "km",
+    "année": "an",
+}
+_LOGIC = re.compile(
+    r"\b(?:pas|jamais|aucune?|sans|sauf|hors|interdite?|non|ni|uniquement|plus|moins|"
+    r"avant|après|minimum|maximum|supérieure?|inférieure?|plafond|plancher|not|never)\b|[<>≤≥]=?"
+)
+_CITATION_ONLY = re.compile(r"(?i)^\s*(d['’]après|selon|voir)\s+[\w§.\-–—]+\s*:?\s*$")
 _CITATION_LEAD = re.compile(
-    r"(?i)^\s*(?:d['']après|selon|voir)\s+[\w§.\-–—]+\s*:\s*"
-)
-_REFUSAL = re.compile(
-    r"(?i)\b("
-    r"je ne peux pas|ne permet pas de répondre|information insuffisante|"
-    r"données personnelles|refuse"
-    r")\b"
+    r"(?i)^\s*(?:d['’]après|selon|voir)\s+[\w§.\-–—]+\s*:\s*"
 )
 _STOP = frozenset(
     {
@@ -47,14 +58,12 @@ _STOP = frozenset(
         "were",
         "avoir",
         "être",
-        "plus",
-        "moins",
     }
 )
 
 
-def extract_claims(assistant: str, *, max_claims: int = 4) -> list[str]:
-    """Split assistant text into factual claim sentences; drop citation-only and refusal lines."""
+def extract_claims(assistant: str) -> list[str]:
+    """Keep every sentence except bare citations and punctuation."""
     text = (assistant or "").strip()
     if not text:
         return []
@@ -65,11 +74,7 @@ def extract_claims(assistant: str, *, max_claims: int = 4) -> list[str]:
             continue
         if _CITATION_ONLY.match(sentence):
             continue
-        if _REFUSAL.search(sentence) and len(sentence) < 120:
-            continue
         claims.append(sentence)
-        if len(claims) >= max_claims:
-            break
     return claims
 
 
@@ -79,12 +84,17 @@ def content_words(text: str) -> set[str]:
 
 
 def extract_numbers(text: str) -> list[str]:
-    """Normalized numeric / percentage tokens that must appear in the support span."""
+    """Normalize French grouped decimals and preserve their units."""
     found: list[str] = []
     for match in _NUMBER_RE.finditer(text or ""):
-        token = re.sub(r"\s+", "", match.group(0).casefold())
-        if token:
-            found.append(token)
+        value = "".join(match["value"].split()).replace(",", ".").replace("−", "-")
+        number = format(Decimal(value), "f")
+        if "." in number:
+            number = number.rstrip("0").rstrip(".")
+        unit = (match["unit"] or "").casefold()
+        if unit != "mois":
+            unit = " ".join(word.removesuffix("s") for word in unit.split())
+        found.append(number + _UNIT_ALIASES.get(unit, unit))
     return found
 
 
@@ -114,25 +124,22 @@ def _claim_body(claim: str) -> str:
 
 
 def claim_supported_by_span(claim: str, support_span: str) -> bool:
-    """True when the claim's numbers and content words are covered by ``support_span``."""
-    span = (support_span or "").strip()
-    if not span:
-        return False
+    """Require matching quantities, logical markers and words in one source sentence."""
     body = _claim_body(claim)
-    if not body:
+    numbers = extract_numbers(body)
+    logic = _LOGIC.findall(body.casefold())
+    needed = content_words(_NUMBER_RE.sub(" ", body))
+    if not needed and not numbers:
         return False
-    span_fold = span.casefold()
-    span_compact = re.sub(r"\s+", "", span_fold)
-    for number in extract_numbers(body):
-        if number not in span_compact and number not in span_fold:
-            return False
-    needed = content_words(body)
-    if not needed:
-        # Number-only claim already passed the number check.
-        return bool(extract_numbers(body))
-    hay = content_words(span)
     threshold = max(1, (len(needed) + 1) // 2)
-    return len(needed & hay) >= threshold
+    for sentence in _SENTENCE_SPLIT.split(support_span or ""):
+        if logic != _LOGIC.findall(sentence.casefold()):
+            continue
+        if numbers != extract_numbers(sentence):
+            continue
+        if not needed or len(needed & content_words(sentence)) >= threshold:
+            return True
+    return False
 
 
 def verify_claims_against_span(

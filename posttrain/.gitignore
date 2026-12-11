@@ -16,10 +16,8 @@ tracks/*/configs/generated/
 # after capture_fixtures.py
 datasets/out/
 
-# fr_regulated source manuals and generated rows. Rebuild locally:
+# Rebuild generated rows from the tracked fictional manuals.
 #   python datasets/fr_regulated/build_examples.py
-# A published copy is loaded from the Hub, not committed here.
-datasets/fr_regulated/documents/**/*.md
 datasets/fr_regulated/data/**/*.json
 datasets/fr_regulated/data/**/*.jsonl
 hub/tasks/fr_regulated/data/*.jsonl
