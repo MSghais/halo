@@ -19,13 +19,13 @@ Eval rows come from **held-out documents** only. The insurance seed is 1,520 tra
 | `schema.yaml` | Slim v2 fields and label types |
 | `verify.py` | Citation span, PII, dedup, document holdout |
 | `build_examples.py` | Deterministic JSONL builder (no teacher API) |
-| `documents/<domain>/{train,holdout}/` | Source manuals (edit these) |
+| `documents/<domain>/{train,holdout}/` | Source manuals (edit these, **gitignored**) |
 | `data/<domain>/{train,eval}.jsonl` | Generated slim JSONL (**gitignored**) |
 | `templates/questions.yaml` | Teacher / builder prompts |
 | `../..datasets/out/fr_regulated/` | Generated Halo exports (**gitignored**); catalog paths are `posttrain/datasets/out/fr_regulated/*.jsonl` |
 | `../../hub/tasks/fr_regulated/` | lm-eval tasks + generated eval JSONL (**gitignored**) |
 
-Generated JSONL is not committed. Always run the builder before train/eval.
+Source manuals and generated JSONL are not committed. On a machine that already has the manuals, run the builder before train/eval. A published pack is loaded from the Hub.
 
 ## Slim JSON (v2)
 
