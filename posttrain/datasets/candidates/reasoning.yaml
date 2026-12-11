@@ -3,13 +3,54 @@ version: 1
 standalone: true
 domain: reasoning
 audited_at: '2026-12-01'
-scope: Local configuration inventory; no new Hub validation or training performed.
+scope: Local configuration inventory and public evaluation candidates.
 notes:
 - Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
 - lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
 - export means the source is Hub-addressable, not permission to redistribute.
 - A missing split/revision is unresolved, not an implicit train/latest selection.
 entries:
+- id: eval_fever
+  domain: reasoning
+  sector: reasoning
+  task: evidence_verification
+  knowledge: factual_claims
+  status: eval_only
+  halo_ready: false
+  submission_ready: false
+  export: false
+  source: https://fever.ai/dataset/fever.html
+  train: null
+  eval:
+  - benchmark: fever
+    subset: '1.0'
+    split: shared_task_dev
+    data_files: https://fever.ai/download/fever/shared_task_dev.jsonl
+    sha256: e89865bfe1b4dd054e03dd57d7241a6fde24862905f31117cf0cd719f7c78df7
+    train_policy: never
+  notes: >-
+    Use the original labeled JSONL. For evidence scoring, resolve page and
+    sentence IDs against the official June 2017 Wikipedia snapshot.
+- id: eval_squad_v2
+  domain: reasoning
+  sector: reasoning
+  task: extractive_qa_abstention
+  knowledge: reading_comprehension
+  status: eval_only
+  halo_ready: false
+  submission_ready: false
+  export: true
+  license: cc-by-sa-4.0
+  source: https://huggingface.co/datasets/rajpurkar/squad_v2
+  train: null
+  eval:
+  - benchmark: squad_v2
+    hf_path: rajpurkar/squad_v2
+    revision: 3ffb306f725f7d2ce8394bc1873b24868140c412
+    subset: squad_v2
+    split: validation
+    train_policy: never
+  notes: Score answerable questions and abstention on unanswerable questions separately.
 - id: labs_supralabs_reasoning_corpus_4k_5m_v1
   domain: reasoning
   sector: reasoning
@@ -510,7 +551,7 @@ entries:
 domains:
   reasoning:
     sector: reasoning
-    description: reasoning sources configured in labs; candidate inventory, not an enabled training mix.
+    description: Reasoning training candidates with evidence verification and abstention benchmarks
     train_sources:
     - ref: labs_supralabs_reasoning_corpus_4k_5m_v1
       include_in_halo: false
@@ -528,7 +569,11 @@ domains:
       include_in_halo: false
     - ref: labs_openbmb_ultradata_math_ultradata_math_l3_qa_synthetic
       include_in_halo: false
-    eval_benchmarks: []
+    eval_benchmarks:
+    - ref: eval_fever
+      role: primary
+    - ref: eval_squad_v2
+      role: secondary
     halo_ready: false
     halo_dataset: null
 evaluation_profiles:

@@ -3,7 +3,7 @@ version: 1
 standalone: true
 domain: finance
 audited_at: '2026-12-01'
-scope: Local configuration inventory; no new Hub validation or training performed.
+scope: Local configuration inventory and public evaluation candidates.
 notes:
 - Existing Halo entries retain their original readiness. All labs_ entries are disabled candidates.
 - lab_configurations preserve lab settings, not Halo arguments. weight is not Halo dataset_ratio.
@@ -59,6 +59,47 @@ entries:
     train_policy: never
     role: guard
   notes: MMLU finance slices + BoolQ guard; never train.
+- id: eval_finqa
+  domain: finance
+  sector: finance
+  task: financial_numerical_reasoning
+  knowledge: financial_statements
+  status: eval_only
+  halo_ready: false
+  submission_ready: false
+  export: true
+  source: https://github.com/czyssrs/FinQA
+  train: null
+  eval:
+  - benchmark: finqa
+    hf_path: bevaya/FinQA
+    revision: 3d6a736bc67e06bc15fbf3618d88204a57c5b25e
+    split: test
+    train_policy: never
+  notes: >-
+    Confirm test parity with the original release before scoring. Give the
+    model the question, table and report text. Keep gold programs and evidence
+    indices in the scorer and check overlap with FinQA-derived training data.
+- id: eval_tat_qa
+  domain: finance
+  sector: finance
+  task: financial_table_text_reasoning
+  knowledge: financial_statements
+  status: eval_only
+  halo_ready: false
+  submission_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/next-tat/TAT-QA
+  train: null
+  eval:
+  - benchmark: tat_qa
+    hf_path: next-tat/TAT-QA
+    revision: c96247f5077eac447f63527fd3dcfdc58bb56d6a
+    split: test
+    data_files: tatqa_dataset_test_gold.json
+    train_policy: never
+  notes: Use the labeled test file explicitly and score answer scale.
 - id: labs_nvidia_nemotron_specializeddomains_finance_v1
   domain: finance
   sector: finance
@@ -108,7 +149,7 @@ entries:
 domains:
   finance:
     sector: finance
-    description: Nemotron finance SFT + MMLU finance probes
+    description: Nemotron finance SFT with arithmetic and finance knowledge benchmarks
     source: finetune_jobs finance-lora; eval_profiles finance
     train_sources:
     - ref: finance_nemotron
@@ -117,6 +158,10 @@ domains:
     - ref: labs_nvidia_nemotron_specializeddomains_finance_v1
       include_in_halo: false
     eval_benchmarks:
+    - ref: eval_finqa
+      role: primary
+    - ref: eval_tat_qa
+      role: secondary
     - ref: eval_finance_mmlu
       role: primary
     halo_ready: false
