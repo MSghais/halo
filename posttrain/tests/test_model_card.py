@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from posttrain.launch import hub_repo_name
+from posttrain.launch import adapter_from_config, hub_repo_name
 from posttrain.scripts.build_model_card import (
     TRAINING_CHART_PATH,
     build,
@@ -120,15 +120,46 @@ class ModelCardTests(unittest.TestCase):
         self.assertEqual(described["rows"], 2)
         self.assertGreater(described["bytes"], 0)
 
-    def test_hub_slug_is_student_and_domain(self):
+    def test_hub_slug_includes_method_and_adapter(self):
         self.assertEqual(
             hub_repo_name({"student_id": "ministral3-8b-instruct", "domain": "insurance", "run_id": "x@y"}),
             "ministral3-8b-instruct-insurance",
         )
         self.assertEqual(
+            hub_repo_name({
+                "student_id": "ministral3-8b-instruct",
+                "domain": "insurance",
+                "method": "sft",
+                "run_id": "x@y",
+            }, config={"use_peft": True}),
+            "ministral3-8b-instruct-insurance-sft-lora",
+        )
+        self.assertEqual(
+            hub_repo_name({
+                "student_id": "ministral3-8b-instruct",
+                "domain": "insurance",
+                "method": "sft",
+                "run_id": "x@y",
+            }, config={"use_peft": True, "load_in_4bit": True}),
+            "ministral3-8b-instruct-insurance-sft-qlora",
+        )
+        self.assertEqual(
+            hub_repo_name({
+                "student_id": "ministral3-8b-instruct",
+                "domain": "insurance",
+                "run_id": "x@y",
+            }, stages=[
+                {"method": "sft", "adapter": "lora"},
+                {"method": "dpo", "adapter": "lora"},
+            ]),
+            "ministral3-8b-instruct-insurance-sft-lora-dpo-lora",
+        )
+        self.assertEqual(
             hub_repo_name({"run_id": "mistral-20261210t220931z-40415ee0@20261210T221342Z"}),
             "halo-mistral-20261210t220931z-40415ee0-20261210t221342z",
         )
+        self.assertEqual(adapter_from_config({"use_peft": False}), "full")
+        self.assertEqual(adapter_from_config({"use_peft": True, "load_in_8bit": True}), "qlora")
 
     def test_card_shows_dataset_size_and_both_scores(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -154,6 +185,8 @@ class ModelCardTests(unittest.TestCase):
         self.assertIn("0.4000", card)
         self.assertIn("0.1000", card)
         self.assertNotIn("Training curves", card)
+        self.assertIn("lora", card)
+        self.assertIn("Supervised fine-tuning (LoRA)", card)
         self.assertEqual(
             default_card_title(
                 {"student_id": "ministral3-8b-instruct", "domain": "insurance"},
@@ -161,6 +194,37 @@ class ModelCardTests(unittest.TestCase):
             ),
             "ministral3-8b-instruct · insurance",
         )
+        self.assertEqual(
+            default_card_title(
+                {
+                    "student_id": "ministral3-8b-instruct",
+                    "domain": "insurance",
+                    "method": "sft",
+                    "adapter": "qlora",
+                },
+                "MSGEncrypted/other",
+            ),
+            "ministral3-8b-instruct · insurance · sft · qlora",
+        )
+
+    def test_qlora_card_tag_and_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_id = "ministral3-8b-instruct__insurance__sft__qlora@20261210T000745Z"
+            _write_run(root, run_id)
+            data = root / "train.jsonl"
+            (root / "training-config.yaml").write_text(
+                "model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16\n"
+                "use_peft: true\n"
+                "load_in_4bit: true\n"
+                "max_steps: 100\n"
+                f"dataset:\n- {data}\n",
+                encoding="utf-8",
+            )
+            card = build(_card_args(root))
+        self.assertIn("qlora", card)
+        self.assertIn("Supervised fine-tuning (QLoRA)", card)
+        self.assertIn("QLoRA adapter", card)
 
     def test_card_embeds_trackio_chart(self):
         series = {

@@ -42,6 +42,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from posttrain.launch import adapter_from_config  # noqa: E402
 from posttrain.layout import HUB_DIR, POSTTRAIN_DIR, REPO_ROOT, load_track, run_config_path  # noqa: E402
 
 TRAINING_CHART_PATH = "halo/training.png"
@@ -243,9 +244,13 @@ def summarize_trackio(series: dict | None) -> dict | None:
     }
 
 
-def default_card_title(meta: dict, repo_id: str) -> str:
+def default_card_title(meta: dict, repo_id: str, *, adapter: str | None = None) -> str:
     student = str(meta.get("student_id") or "").strip()
     domain = str(meta.get("domain") or "").strip()
+    method = str(meta.get("method") or "").strip()
+    adapter_name = (adapter or str(meta.get("adapter") or "").strip()).strip()
+    if student and domain and method and adapter_name:
+        return f"{student} · {domain} · {method} · {adapter_name}"
     if student and domain:
         return f"{student} · {domain}"
     return repo_id.split("/")[-1]
@@ -390,7 +395,8 @@ def build(args: argparse.Namespace) -> str:
         raise SystemExit("cannot tell the base model: no model_name_or_path in config or meta")
     teacher_model = cfg.get("teacher_model")
     method = meta.get("method", "sft")
-    is_adapter = bool(cfg.get("use_peft", False))
+    adapter = str(meta.get("adapter") or "").strip() or adapter_from_config(cfg)
+    is_adapter = adapter in {"lora", "qlora"}
     datasets_raw = cfg.get("dataset") or []
     if isinstance(datasets_raw, str):
         datasets_raw = [datasets_raw]
@@ -463,9 +469,7 @@ def build(args: argparse.Namespace) -> str:
                 ))
 
     license_ = args.license or _base_license(base_model, args.offline) or "other"
-    tags = ["halo", "halo-competition", track.track_id, track.name, method]
-    if is_adapter:
-        tags.append("lora")
+    tags = ["halo", "halo-competition", track.track_id, track.name, method, adapter]
     if teacher_model:
         tags.append("distillation")
     if meta.get("domain"):
@@ -473,7 +477,7 @@ def build(args: argparse.Namespace) -> str:
     tags += args.tag
 
     model_name = args.repo_id.split("/")[-1]
-    title = args.title or default_card_title(meta, args.repo_id)
+    title = args.title or default_card_title(meta, args.repo_id, adapter=adapter)
     trackio = summarize_trackio(getattr(args, "trackio_series", None))
     card_data = ModelCardData(
         model_name=model_name,
@@ -506,6 +510,7 @@ def build(args: argparse.Namespace) -> str:
     compose = (
         f"python scripts/compose_config.py compose --method {method} "
         f"--domain {meta.get('domain')} --student {meta.get('student_id')}"
+        f" --adapter {adapter}"
         + (f" --teacher {meta['teacher_id']}" if meta.get("teacher_id") else "")
     )
     steps = meta.get("max_steps") or cfg.get("max_steps")
@@ -543,6 +548,7 @@ def build(args: argparse.Namespace) -> str:
         }
     weights_bytes = getattr(args, "weights_bytes", None)
     status_label, status_note = STATUSES[args.status]
+    adapter_label = {"lora": "LoRA", "qlora": "QLoRA", "full": "full fine-tune"}.get(adapter, adapter)
     method_label = {
         "sft": "Supervised fine-tuning",
         "teacher-distill": "Teacher distillation",
@@ -550,7 +556,18 @@ def build(args: argparse.Namespace) -> str:
         "preference/dpo": "Direct preference optimization",
         "grpo/offline": "Offline GRPO",
         "offline": "Offline GRPO",
-    }.get(method, method) + (" (LoRA)" if is_adapter else " (full fine-tune)")
+    }.get(method, method) + f" ({adapter_label})"
+    stages = meta.get("stages")
+    if isinstance(stages, list) and len(stages) > 1:
+        stage_bits = []
+        for stage in stages:
+            stage_method = stage.get("method", "?")
+            stage_adapter = stage.get("adapter") or adapter_from_config(stage.get("config") or {})
+            stage_bits.append(
+                f"{stage_method} ("
+                f"{({'lora': 'LoRA', 'qlora': 'QLoRA', 'full': 'full fine-tune'}).get(stage_adapter, stage_adapter)})"
+            )
+        method_label = " → ".join(stage_bits)
 
     env = Environment(
         loader=FileSystemLoader(str(HUB_DIR)), undefined=StrictUndefined,
@@ -568,7 +585,13 @@ def build(args: argparse.Namespace) -> str:
         base_model=base_model,
         teacher_model=teacher_model,
         method_label=method_label,
-        weights_label="LoRA adapter (load on top of the base model)" if is_adapter else "Full weights",
+        weights_label=(
+            "QLoRA adapter (load on top of the 4-bit base)"
+            if adapter == "qlora"
+            else "LoRA adapter (load on top of the base model)"
+            if is_adapter
+            else "Full weights"
+        ),
         weights_size=format_bytes(weights_bytes) if isinstance(weights_bytes, int) and weights_bytes > 0 else "",
         domain=meta.get("domain") or "—",
         student_id=meta.get("student_id") or "—",

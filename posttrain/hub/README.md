@@ -78,6 +78,7 @@ the card table, never in `model-index`.
   a `(limit)` mark and stay out of the metadata.
 - Licence is read from the base model's Hub card unless `--license` is passed.
 - `base_model_relation` is `adapter` when the YAML has `use_peft: true`, else `finetune`.
+  Tags include `lora`, `qlora`, or `full` from that recipe (4-bit / 8-bit load marks `qlora`).
 - Δ vs baseline is unpaired. Significance belongs to the POSTTRAINING freeze, not the card.
 - A benchmark with no lm-eval task (`math_500` today) is skipped by `::evaluate`. Fill its
   `task:` after checking `lm_eval --tasks list`.

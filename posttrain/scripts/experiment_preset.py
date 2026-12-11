@@ -129,11 +129,12 @@ def load_preset(track: str, domain: str, preset: str) -> dict:
     if not isinstance(presets, dict) or preset not in presets:
         raise ValueError(f"unknown preset {preset!r} for {track}/{domain}")
     budget = presets[preset]
-    eval_spec = _validate_eval_spec(config["eval_spec"])
     if isinstance(budget, dict) and "stages" in budget:
         stack = _validate_stack(preset, budget)
+        eval_spec = _validate_eval_spec(config["eval_spec"])
         return {"kind": "stack", "eval_spec": eval_spec, **stack}
     validated = _validate_budget(preset, budget)
+    eval_spec = _validate_eval_spec(config["eval_spec"])
     return {"kind": "budget", "eval_spec": eval_spec, **validated}
 
 

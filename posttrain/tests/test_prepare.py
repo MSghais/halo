@@ -572,7 +572,8 @@ class ComposeDPO(unittest.TestCase):
         self.assertEqual(cfg.get("beta"), 0.1)
         self.assertTrue(cfg.get("use_peft"))
         self.assertEqual(meta["method"], "dpo")
-        self.assertEqual(stem, "ministral3-8b-instruct__math__dpo")
+        self.assertEqual(meta["adapter"], "lora")
+        self.assertEqual(stem, "ministral3-8b-instruct__math__dpo__lora")
 
 
 class ComposeOfflineGRPO(unittest.TestCase):
@@ -679,7 +680,8 @@ class ComposeOfflineGRPO(unittest.TestCase):
         self.assertTrue(cfg.get("use_peft"))
         self.assertFalse(cfg.get("remove_unused_columns", True))
         self.assertEqual(meta["method"], "grpo/offline")
-        self.assertEqual(stem, "ministral3-8b-instruct__math__grpo-offline")
+        self.assertEqual(meta["adapter"], "lora")
+        self.assertEqual(stem, "ministral3-8b-instruct__math__grpo-offline__lora")
 
     def test_resolve_synth_export_rejects_size_one_grpo_group(self) -> None:
         mod = self._load_compose()
@@ -772,7 +774,9 @@ class ComposeTeacherDistill(unittest.TestCase):
         self.assertEqual(cfg["conversation_field"], "messages")
         self.assertEqual(cfg["teacher_model"], "mistralai/Ministral-3-8B-Base-2512")
         self.assertEqual(meta["data"], "synth")
-        self.assertEqual(stem, "ministral3-3b-base__math__teacher-distill__ministral3-8b-base")
+        self.assertEqual(
+            stem, "ministral3-3b-base__math__teacher-distill__ministral3-8b-base__lora"
+        )
 
     def test_catalog_distill_unchanged(self) -> None:
         mod = self._load_compose()
@@ -814,6 +818,97 @@ class ComposeTeacherDistill(unittest.TestCase):
                 data="synth",
             )
         self.assertIn("--data synth", str(ctx.exception))
+
+
+class ComposeAdapter(unittest.TestCase):
+    def _load_compose(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "compose_config_adapter_under_test",
+            POSTTRAIN / "scripts" / "compose_config.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _payload(self, mod, *, method: str = "sft", adapter: str = "lora"):
+        catalog = {
+            "domains": {
+                "math": {
+                    "halo_ready": True,
+                    "halo_dataset": ["open-r1/OpenR1-Math-220k"],
+                    "train_sources": [],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [],
+        }
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "mistral" / "configs"
+        track.name = "mistral"
+        with mock.patch.object(
+            mod,
+            "load_models",
+            return_value={
+                "students": {
+                    "ministral3-8b-instruct": {
+                        "model_name_or_path": "mistralai/Ministral-3-8B-Instruct-2512",
+                        "tokenizer_family": "mistral",
+                    }
+                }
+            },
+        ), mock.patch.object(mod, "domain_eval_benchmarks", return_value=[]):
+            return mod.compose_payload(
+                method=method,
+                domain_id="math",
+                student_id="ministral3-8b-instruct",
+                teacher_id=None,
+                catalog=catalog,
+                track=track,
+                adapter=adapter,
+            )
+
+    def test_lora_keeps_template_learning_rate(self) -> None:
+        mod = self._load_compose()
+        cfg, meta, stem = self._payload(mod, adapter="lora")
+        self.assertTrue(cfg["use_peft"])
+        self.assertNotIn("load_in_4bit", cfg)
+        self.assertEqual(cfg["learning_rate"], 1.0e-4)
+        self.assertEqual(meta["adapter"], "lora")
+        self.assertEqual(stem, "ministral3-8b-instruct__math__sft__lora")
+
+    def test_qlora_adds_bitsandbytes_flags(self) -> None:
+        mod = self._load_compose()
+        cfg, meta, stem = self._payload(mod, adapter="qlora")
+        self.assertTrue(cfg["use_peft"])
+        self.assertTrue(cfg["load_in_4bit"])
+        self.assertTrue(cfg["use_bnb_nested_quant"])
+        self.assertEqual(cfg["learning_rate"], 1.0e-4)
+        self.assertEqual(meta["adapter"], "qlora")
+        self.assertTrue(stem.endswith("__qlora"))
+
+    def test_full_sft_drops_lora_and_lowers_lr(self) -> None:
+        mod = self._load_compose()
+        cfg, meta, stem = self._payload(mod, adapter="full")
+        self.assertFalse(cfg["use_peft"])
+        self.assertNotIn("lora_target_modules", cfg)
+        self.assertNotIn("load_in_4bit", cfg)
+        self.assertEqual(cfg["learning_rate"], 1.0e-5)
+        self.assertEqual(meta["adapter"], "full")
+        self.assertTrue(stem.endswith("__full"))
+
+    def test_full_dpo_keeps_preference_learning_rate(self) -> None:
+        mod = self._load_compose()
+        with mock.patch.object(
+            mod, "resolve_synth_export", return_value="posttrain/datasets/out/synth/math/dpo.jsonl"
+        ):
+            cfg, meta, stem = self._payload(mod, method="dpo", adapter="full")
+        self.assertFalse(cfg["use_peft"])
+        self.assertEqual(cfg["learning_rate"], 5.0e-6)
+        self.assertEqual(meta["adapter"], "full")
+        self.assertTrue(stem.endswith("__dpo__full"))
 
 
 if __name__ == "__main__":

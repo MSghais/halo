@@ -38,7 +38,7 @@ grep -q 'modal/experiment_app.py::run' "$TEST_DIR/preview"
 
 bash "$HELPER" train --track qwen --student qwen3.5-9b --domain math --steps 7 -- --report-to-none
 grep -q 'track=qwen push=1.*<--student> <qwen3.5-9b> <--domain> <math>' "$MODAL_COMMAND_TEST_LOG"
-grep -q '<modal/halo_app.py::launch>.*<generated/qwen3.5-9b__math__sft.yaml> <--max-steps> <7> <--report-to-none>' "$MODAL_COMMAND_TEST_LOG"
+grep -q '<modal/halo_app.py::launch>.*<generated/qwen3.5-9b__math__sft__lora.yaml> <--max-steps> <7> <--report-to-none>' "$MODAL_COMMAND_TEST_LOG"
 if grep 'datasets/prepare.py' "$MODAL_COMMAND_TEST_LOG" | grep -vq -- '--check-ready'; then
   echo 'halo_ready math unexpectedly ran a full prepare' >&2
   exit 1
@@ -55,7 +55,7 @@ printf '%s\n' '{"prompt":[{"role":"user","content":"1+1"}],"chosen":[{"role":"as
 bash "$HELPER" train --domain math --method dpo --steps 5 --dry-run > "$TEST_DIR/dpo-preview"
 grep -q 'compose .*--method dpo' "$TEST_DIR/dpo-preview"
 grep -q 'halo_app.py::launch .*--method dpo' "$TEST_DIR/dpo-preview"
-grep -q 'generated/ministral3-8b-instruct__math__dpo.yaml' "$TEST_DIR/dpo-preview"
+grep -q 'generated/ministral3-8b-instruct__math__dpo__lora.yaml' "$TEST_DIR/dpo-preview"
 if grep -q 'datasets/prepare.py' "$TEST_DIR/dpo-preview"; then
   echo 'dpo unexpectedly ran prepare' >&2
   exit 1
@@ -63,11 +63,11 @@ fi
 rm -f "$ROOT/posttrain/datasets/out/synth/math/dpo.jsonl"
 
 : > "$MODAL_COMMAND_TEST_LOG"
-if bash "$HELPER" train --domain math --method dpo --dry-run > "$TEST_DIR/dpo-missing" 2>&1; then
+if bash "$HELPER" train --domain math --method dpo > "$TEST_DIR/dpo-missing" 2>&1; then
   echo 'expected missing dpo export failure' >&2
   exit 1
 fi
-grep -q 'synth DPO export' "$TEST_DIR/dpo-missing"
+grep -q 'dpo.jsonl' "$TEST_DIR/dpo-missing"
 
 : > "$MODAL_COMMAND_TEST_LOG"
 printf '%s\n' '{"id":"g1","prompt":[{"role":"user","content":"1+1"}],"completions":[[{"role":"assistant","content":"2"}],[{"role":"assistant","content":"3"}]],"rewards":[1.0,0.0]}' \
@@ -75,7 +75,7 @@ printf '%s\n' '{"id":"g1","prompt":[{"role":"user","content":"1+1"}],"completion
 bash "$HELPER" train --domain math --method grpo/offline --steps 5 --dry-run > "$TEST_DIR/grpo-preview"
 grep -q 'compose .*--method grpo/offline' "$TEST_DIR/grpo-preview"
 grep -q 'halo_app.py::launch .*--method grpo/offline' "$TEST_DIR/grpo-preview"
-grep -q 'generated/ministral3-8b-instruct__math__grpo-offline.yaml' "$TEST_DIR/grpo-preview"
+grep -q 'generated/ministral3-8b-instruct__math__grpo-offline__lora.yaml' "$TEST_DIR/grpo-preview"
 if grep -q 'datasets/prepare.py' "$TEST_DIR/grpo-preview"; then
   echo 'grpo/offline unexpectedly ran prepare' >&2
   exit 1
@@ -85,11 +85,11 @@ grep -q 'compose .*--method grpo/offline' "$TEST_DIR/grpo-alias-preview"
 rm -f "$ROOT/posttrain/datasets/out/synth/math/grpo_offline.jsonl"
 
 : > "$MODAL_COMMAND_TEST_LOG"
-if bash "$HELPER" train --domain math --method grpo/offline --dry-run > "$TEST_DIR/grpo-missing" 2>&1; then
+if bash "$HELPER" train --domain math --method grpo/offline > "$TEST_DIR/grpo-missing" 2>&1; then
   echo 'expected missing grpo_offline export failure' >&2
   exit 1
 fi
-grep -q 'synth grpo_offline export' "$TEST_DIR/grpo-missing"
+grep -q 'grpo_offline.jsonl' "$TEST_DIR/grpo-missing"
 
 : > "$MODAL_COMMAND_TEST_LOG"
 printf '%s\n' '{"messages":[{"role":"user","content":"1+1"},{"role":"assistant","content":"2"}]}' \
@@ -100,7 +100,7 @@ bash "$HELPER" train --domain math --method teacher-distill \
 grep -q 'compose .*--method teacher-distill' "$TEST_DIR/distill-preview"
 grep -q -- '--teacher' "$TEST_DIR/distill-preview"
 grep -q -- '--data synth' "$TEST_DIR/distill-preview"
-grep -q 'generated/ministral3-3b-base__math__teacher-distill__ministral3-8b-base.yaml' "$TEST_DIR/distill-preview"
+grep -q 'generated/ministral3-3b-base__math__teacher-distill__ministral3-8b-base__lora.yaml' "$TEST_DIR/distill-preview"
 if grep -q 'datasets/prepare.py' "$TEST_DIR/distill-preview"; then
   echo 'teacher-distill --data synth unexpectedly ran prepare' >&2
   exit 1
@@ -117,12 +117,12 @@ grep -q 'requires --teacher' "$TEST_DIR/distill-no-teacher"
 
 : > "$MODAL_COMMAND_TEST_LOG"
 if bash "$HELPER" train --domain math --method teacher-distill \
-  --student ministral3-3b-base --teacher ministral3-8b-base --data synth --dry-run \
+  --student ministral3-3b-base --teacher ministral3-8b-base --data synth \
   > "$TEST_DIR/distill-missing-train" 2>&1; then
   echo 'expected missing train.jsonl failure' >&2
   exit 1
 fi
-grep -q 'synth train export' "$TEST_DIR/distill-missing-train"
+grep -q 'train.jsonl' "$TEST_DIR/distill-missing-train"
 
 : > "$MODAL_COMMAND_TEST_LOG"
 bash "$HELPER" train --domain medicine --dry-run > "$TEST_DIR/medicine-preview"

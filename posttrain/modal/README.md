@@ -43,22 +43,28 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke
 # Use every available row and the recipe's training budget:
 bash posttrain/modal-commands.sh experiment --domain insurance --preset full
 
+# Two-stage SFT then DPO (needs datasets/out/synth/insurance/dpo.jsonl):
+bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
+
 # Override a preset's limits and steps:
 bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
   --train-limit 1000 --heldout-limit 100 --eval-limit 200 --steps 100
 ```
 
-| Preset | Training row cap | Held-out loss row cap | Task eval cap | Training steps |
-| --- | --- | --- | --- | --- |
-| `smoke` | 16 | all | 5 | 10 |
-| `pilot` | all | all | all | 20 |
-| `full` | all | all | all | recipe budget (`--steps 0`) |
+| Preset | Kind | Training row cap | Held-out loss row cap | Task eval cap | Training steps |
+| --- | --- | --- | --- | --- | --- |
+| `smoke` | budget | 16 | all | 5 | 10 |
+| `pilot` | budget | all | all | all | 20 |
+| `full` | budget | all | all | all | recipe budget (`--steps 0`) |
+| `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
 
-Explicit flags override preset values in either argument order. Presets select the insurance
-eval spec automatically and support `experiment` and `baseline` on Mistral with SFT/catalog data.
-You can edit the YAML to change the budgets. `full` means all available data; it does not
-generate data or establish final submission readiness. The selected eval spec still controls
-the tasks and seeds.
+`--adapter lora|qlora|full` (default `lora`) is written into the composed recipe and the Hub
+repo name (`<student>-<domain>-<method>-<adapter>`). A stack publishes one repo that names
+both stages. Explicit flags override preset values in either argument order. Budget presets
+select the insurance eval spec and require SFT/catalog. Stack presets own methods, data and
+per-stage steps. You can edit the YAML to change the budgets. `full` means all available
+data; it does not generate data or establish final submission readiness. The selected eval
+spec still controls the tasks and seeds.
 
 Row limits cap existing splits. The insurance seed pack currently has 27 source rows, split
 by the SFT recipe into about 26 training rows and one held-out loss row, plus 11 separate task

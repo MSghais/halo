@@ -57,6 +57,65 @@ class PresetConfigTests(unittest.TestCase):
                 ):
                     experiment_preset.resolve_preset("mistral", "insurance", "smoke")
 
+    def test_sft_dpo_stack_shape(self):
+        loaded = experiment_preset.load_preset("mistral", "insurance", "sft-dpo")
+        self.assertEqual(loaded["kind"], "stack")
+        self.assertEqual(loaded["adapter"], "lora")
+        self.assertEqual(loaded["train_limit"], "full")
+        self.assertEqual(
+            [stage["method"] for stage in loaded["stages"]],
+            ["sft", "dpo"],
+        )
+        self.assertEqual(
+            [stage["data"] for stage in loaded["stages"]],
+            ["catalog", "synth"],
+        )
+        with self.assertRaises(ValueError):
+            experiment_preset.resolve_preset("mistral", "insurance", "sft-dpo")
+
+    def test_stack_rejects_online_or_wrong_order(self):
+        original = yaml.safe_load(
+            (ROOT / "posttrain/tracks/mistral/presets/insurance.yaml").read_text()
+        )
+        bad_stacks = [
+            {
+                "adapter": "lora",
+                "train_limit": "full",
+                "heldout_limit": "full",
+                "eval_limit": "full",
+                "stages": [
+                    {"method": "dpo", "data": "synth", "steps": 0},
+                    {"method": "sft", "data": "catalog", "steps": 0},
+                ],
+            },
+            {
+                "adapter": "lora",
+                "train_limit": "full",
+                "heldout_limit": "full",
+                "eval_limit": "full",
+                "stages": [
+                    {"method": "sft", "data": "catalog", "steps": 0},
+                    {"method": "sft", "data": "catalog", "steps": 0},
+                    {"method": "dpo", "data": "synth", "steps": 0},
+                ],
+            },
+        ]
+        for stack in bad_stacks:
+            with self.subTest(stack=stack), tempfile.TemporaryDirectory() as temporary:
+                base = Path(temporary)
+                path = base / "tracks/mistral/presets/insurance.yaml"
+                path.parent.mkdir(parents=True)
+                config = dict(original)
+                config["presets"] = {"bad": stack}
+                # Copy eval spec target into the temp tree so load_preset can resolve it.
+                eval_src = ROOT / "posttrain" / original["eval_spec"]
+                eval_dst = base / original["eval_spec"]
+                eval_dst.parent.mkdir(parents=True)
+                eval_dst.write_text(eval_src.read_text())
+                path.write_text(yaml.safe_dump(config))
+                with patch.object(experiment_preset, "POSTTRAIN_DIR", base), self.assertRaises(ValueError):
+                    experiment_preset.load_preset("mistral", "insurance", "bad")
+
 
 class PresetCommandTests(unittest.TestCase):
     def setUp(self):
@@ -134,11 +193,35 @@ class PresetCommandTests(unittest.TestCase):
             ("models", "--preset", "smoke"),
             ("experiment", "--domain", "insurance", "--preset", "smoke", "--data", "synth"),
             ("experiment", "--domain", "insurance", "--preset", "smoke", "--method", "dpo"),
+            ("experiment", "--domain", "insurance", "--preset", "sft-dpo", "--steps", "5"),
+            ("experiment", "--domain", "insurance", "--preset", "sft-dpo", "--method", "dpo"),
         ):
             with self.subTest(args=args):
                 result = self.run_helper(*args, "--dry-run")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.log.exists(), "invalid selection composed or launched a job")
+
+    def test_stack_dry_run_passes_stages_json(self):
+        result = self.run_helper("experiment", "--domain", "insurance", "--preset", "sft-dpo", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launch = next(line for line in result.stdout.splitlines() if "modal/experiment_app.py::run" in line)
+        self.assertIn("--stages", launch)
+        self.assertIn("sft", launch)
+        self.assertIn("dpo", launch)
+        self.assertIn("__sft__lora.yaml", launch)
+        self.assertIn("__dpo__lora.yaml", launch)
+        self.assertNotIn("--max-steps", launch)
+        self.assertNotIn("--config ", launch)
+        calls = self.log.read_text() if self.log.exists() else ""
+        self.assertNotIn("<modal>", calls)
+
+    def test_adapter_flag_lands_in_composed_stem(self):
+        result = self.run_helper(
+            "compose", "--domain", "insurance", "--adapter", "full", "--dry-run",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        compose = next(line for line in result.stdout.splitlines() if "compose_config.py" in line)
+        self.assertIn("--adapter full", compose)
 
 
 if __name__ == "__main__":
