@@ -96,7 +96,7 @@ entries:
     tool: lm-eval
     train_policy: never
     role: primary
-    n_nominal: 27
+    n_nominal: 456
 
 - id: fr_health_docs_train
   domain: health_docs
@@ -104,7 +104,7 @@ entries:
   task: open_book_citation_sft
   knowledge: french_health_docs
   status: repo_known
-  halo_ready: true
+  halo_ready: false
   export: false
   source_kind: local
   license: CC-BY-4.0
@@ -178,7 +178,7 @@ entries:
     tool: lm-eval
     train_policy: never
     role: primary
-    n_nominal: 27
+    n_nominal: 456
 
 - id: fr_utilities_train
   domain: utilities
@@ -186,7 +186,7 @@ entries:
   task: open_book_citation_sft
   knowledge: french_utilities
   status: repo_known
-  halo_ready: true
+  halo_ready: false
   export: false
   source_kind: local
   license: Apache-2.0
@@ -320,7 +320,7 @@ domains:
       role: primary
     - ref: eval_fr_retention_guard
       role: guard
-    halo_ready: true
+    halo_ready: false
     halo_dataset:
     - posttrain/datasets/out/fr_regulated/health_docs_train.jsonl
 
@@ -352,7 +352,7 @@ domains:
       role: primary
     - ref: eval_fr_retention_guard
       role: guard
-    halo_ready: true
+    halo_ready: false
     halo_dataset:
     - posttrain/datasets/out/fr_regulated/utilities_train.jsonl
 

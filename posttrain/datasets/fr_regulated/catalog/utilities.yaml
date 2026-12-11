@@ -34,7 +34,7 @@ entries:
   task: open_book_citation_sft
   knowledge: french_utilities
   status: repo_known
-  halo_ready: true
+  halo_ready: false
   export: false
   source_kind: local
   language: fr
@@ -130,7 +130,7 @@ domains:
       role: primary
     - ref: eval_fr_retention_guard
       role: guard
-    halo_ready: true
+    halo_ready: false
     halo_dataset:
     - posttrain/datasets/out/fr_regulated/utilities_train.jsonl
     notes: Public French procedure text is thin. Grow this domain with French synthetic rows.

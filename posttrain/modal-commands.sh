@@ -38,7 +38,8 @@ Options:
   --teacher ID       required for teacher-distill (models.yaml teachers)
   --data SOURCE      catalog (default) or synth; synth uses datasets/out/synth/<domain>/train.jsonl
                      for sft / teacher-distill
-  --preset NAME      insurance: smoke, pilot, full (budget) or sft-dpo (stack)
+  --preset NAME      smoke, pilot, full (budget) for insurance, banking, admin, fr_regulated;
+                     sft-dpo (stack) for insurance
   --steps N          training steps (default 10, or preset); 0 uses the recipe budget
   --train-limit N|full    training rows (alias: --n-train; default: recipe dataset)
   --heldout-limit N|full  held-out loss rows (alias: --n-eval; default: recipe split)

@@ -1,0 +1,10 @@
+# Open-book banking (KYC, AML, DORA) citation / refusal / abstention. Scores every built eval row.
+# num_fewshot stays 0: banking_fr has only a test split, so few-shot draws from the eval.
+name: banking-open-book
+domain: banking
+tasks: [banking_fr]
+seeds: [1234]
+limit: 0
+num_fewshot: 0
+apply_chat_template: true
+batch_size: auto

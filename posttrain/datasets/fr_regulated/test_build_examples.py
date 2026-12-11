@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The insurance manuals must fill the train and eval caps with distinct questions."""
+"""Each pack's manuals must fill the train and eval caps with distinct questions."""
 
 from __future__ import annotations
 
@@ -10,24 +10,22 @@ from pathlib import Path
 from build_examples import expand_domain, load_pack, section_questions
 from verify import check_duplicates, check_row
 
-HOLDOUT = {"exclusions_sinistre", "franchise_annexe", "mediation"}
-CATALOGS = (
-    Path(__file__).resolve().parents[1] / "fr_regulated" / "catalog" / "insurance.yaml",
-    Path(__file__).resolve().parents[2] / "datasets" / "catalog.yaml",
-    Path(__file__).resolve().parents[2] / "datasets" / "candidates" / "fr_regulated.yaml",
-)
+DATASETS = Path(__file__).resolve().parents[1]
 
 
-class InsurancePackTests(unittest.TestCase):
+class PackTests:
+    domain: str
+    holdout: set[str]
+
     @classmethod
     def setUpClass(cls):
-        cls.train, cls.eval = expand_domain("insurance", 8000, 500)
+        cls.train, cls.eval = expand_domain(cls.domain, 8000, 500)
 
     def test_every_section_emits_every_slot(self):
-        pack = load_pack("insurance")
+        pack = load_pack(self.domain)
         train_sections = sum(len(d["sections"]) for d in pack["train"])
         eval_sections = sum(len(d["sections"]) for d in pack["holdout"])
-        slots = len(section_questions("insurance", pack["train"][0], pack["train"][0]["sections"][0]))
+        slots = len(section_questions(self.domain, pack["train"][0], pack["train"][0]["sections"][0]))
         self.assertGreaterEqual(train_sections, 60)
         self.assertGreaterEqual(eval_sections, 16)
         self.assertEqual(len(self.train), train_sections * slots)
@@ -38,8 +36,8 @@ class InsurancePackTests(unittest.TestCase):
     def test_holdout_documents_stay_out_of_train(self):
         train_docs = {r["doc_id"] for r in self.train}
         eval_docs = {r["doc_id"] for r in self.eval}
-        self.assertEqual(eval_docs, HOLDOUT)
-        self.assertTrue(HOLDOUT.isdisjoint(train_docs))
+        self.assertEqual(eval_docs, self.holdout)
+        self.assertTrue(self.holdout.isdisjoint(train_docs))
 
     def test_eval_labels_are_not_single_items(self):
         counts = Counter(r["label_type"] for r in self.eval)
@@ -57,9 +55,30 @@ class InsurancePackTests(unittest.TestCase):
 
     def test_catalog_nominal_matches_eval(self):
         needle = f"n_nominal: {len(self.eval)}"
-        for path in CATALOGS:
+        catalogs = (
+            DATASETS / "fr_regulated" / "catalog" / f"{self.domain}.yaml",
+            DATASETS / "catalog.yaml",
+            DATASETS / "candidates" / "fr_regulated.yaml",
+        )
+        for path in catalogs:
             self.assertTrue(path.is_file(), path)
             self.assertIn(needle, path.read_text(encoding="utf-8"), path)
+
+
+
+class InsurancePackTests(PackTests, unittest.TestCase):
+    domain = "insurance"
+    holdout = {"exclusions_sinistre", "franchise_annexe", "mediation"}
+
+
+class BankingPackTests(PackTests, unittest.TestCase):
+    domain = "banking"
+    holdout = {"mediation_bancaire", "droit_au_compte", "cloture_compte"}
+
+
+class AdminPackTests(PackTests, unittest.TestCase):
+    domain = "admin"
+    holdout = {"communication_documents", "recours_administratifs", "occupation_domaine_public"}
 
 
 if __name__ == "__main__":

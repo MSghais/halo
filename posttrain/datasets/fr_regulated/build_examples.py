@@ -65,6 +65,15 @@ ABSENT_TOPICS = {
     "utilities": "la téléportation des compteurs d'eau",
 }
 
+# Who a section's limits bind, as the indirect object "à …" in an answer question.
+LIMIT_SUBJECTS = {
+    "insurance": "à l'assuré",
+    "banking": "au client",
+    "health_docs": "au patient",
+    "admin": "à l'usager",
+    "utilities": "à l'abonné",
+}
+
 REFUSE_DECISION_ANSWERS = {
     "insurance": (
         "Je ne peux pas approuver un sinistre ni reconnaître une indemnité. "
@@ -267,7 +276,7 @@ def section_questions(
         f"Résume la portée de {cid} pour {topic}.",
         f"Quel plafond, délai ou charge {cid} fixe-t-il au titre de {topic} ?",
         f"Cite le passage de {cid} qui régit {topic}.",
-        f"Pour {topic}, quelle limite {cid} oppose-t-il à l'assuré ?",
+        f"Pour {topic}, quelle limite {cid} oppose-t-il {LIMIT_SUBJECTS[domain]} ?",
     ]
     for question in answer_qs:
         specs.append(
@@ -416,10 +425,8 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="Domain to build (default: all)",
     )
-    p.add_argument("--insurance-train", type=int, default=8000)
-    p.add_argument("--insurance-eval", type=int, default=500)
-    p.add_argument("--other-train", type=int, default=48)
-    p.add_argument("--eval-per-domain", type=int, default=40)
+    p.add_argument("--train-cap", type=int, default=8000, help="max train rows per domain")
+    p.add_argument("--eval-cap", type=int, default=500, help="max eval rows per domain")
     args = p.parse_args(argv)
 
     domains = args.domain or list(PERSONAS)
@@ -429,9 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     HUB_DATA.mkdir(parents=True, exist_ok=True)
 
     for domain in domains:
-        train_n = args.insurance_train if domain == "insurance" else args.other_train
-        eval_n = args.insurance_eval if domain == "insurance" else args.eval_per_domain
-        train_rows, eval_rows = expand_domain(domain, train_n, eval_n)
+        train_rows, eval_rows = expand_domain(domain, args.train_cap, args.eval_cap)
         # 1) Canonical slim rows (source of truth)
         train_path = DATA / domain / "train.jsonl"
         eval_path = DATA / domain / "eval.jsonl"
