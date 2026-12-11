@@ -1,6 +1,6 @@
 # Agent map — Halo competition post-training
 
-Shared workshop for the `ft-*` tracks. Shared stages live at the top of `posttrain/`; each track's model registry, Halo YAMLs and freeze notes live under `tracks/<track>/` (`mistral` and `qwen` today). Branch merges: [`docs/2026-12-11-track-branch-workflow.md`](docs/2026-12-11-track-branch-workflow.md).
+Shared workshop for the `ft-*` tracks. Shared stages live at the top of `posttrain/`; each track's model registry, Halo YAMLs and freeze notes live under `tracks/<track>/` (`mistral`, `gemma`, and `qwen` today). Pass `--track gemma` or set `POSTTRAIN_TRACK=gemma` to select Gemma. Branch merges: [`docs/2026-12-11-track-branch-workflow.md`](docs/2026-12-11-track-branch-workflow.md).
 
 Pipeline: `datasets/` → `scripts/compose_config.py` → `tracks/<track>/configs/` → `modal/halo_app.py::launch` (or `halo launch` in a local Halo container) → `modal/release_app.py::evaluate` (`hub/`) → `scripts/build_model_card.py` → `release_app.py::publish`.
 
@@ -73,4 +73,5 @@ HALO_HF_PUSH=0 modal run modal/halo_app.py::parse_config --method sft --config s
 
 - [`tracks/mistral/TRACK.md`](tracks/mistral/TRACK.md) — Mistral Halo / image pins
 - [`tracks/mistral/POSTTRAINING.md`](tracks/mistral/POSTTRAINING.md) — freeze table, estimand, checklist
+- [`tracks/gemma/TRACK.md`](tracks/gemma/TRACK.md) — Gemma 4 E2B Halo / image pins (`ft-gemma`)
 - [`.cursor/plans/`](.cursor/plans/) — active work plans

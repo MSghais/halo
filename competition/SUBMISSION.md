@@ -5,19 +5,20 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: ft-mistral
-- Model: mistralai/Ministral-3-8B-Instruct-2512-BF16
+- Track: ft-gemma
+- Model: google/gemma-4-E2B-it
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
 - Best-use tracks: none yet
 - Team lead: @MSghais
-- Branch of the public fork that holds the final code: work
+- Branch of the public fork that holds the final code: ft-gemma
 
 ## What changed and why
 
-Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Mistral
-files under `posttrain/tracks/mistral/`): catalog-driven Halo SFT configs for Ministral 3, with
-paste-ready mixes for `general` and `math`, plus French regulated-document packs. Training runs through Halo (`halo launch` / `torchrun`), not a separate trainer.
+Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Gemma
+files under `posttrain/tracks/gemma/`): Halo LoRA SFT for Gemma 4 E2B (`google/gemma-4-E2B-it`),
+the smallest full Gemma 4 checkpoint already path-smoked on one H100. Training runs through
+Halo (`halo launch` / `torchrun`), not a separate trainer.
 Measured results are not filled yet.
 
 ## Result
@@ -38,6 +39,7 @@ nothing
 ## Limits
 
 Path checks and domain iteration only so far. No prune/quantize claim. No final_review.
+26B-A4B is a later, larger model for this track, not this branch's student.
 
 ## Acknowledgment
 
