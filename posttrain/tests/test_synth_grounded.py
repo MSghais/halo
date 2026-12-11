@@ -7,6 +7,7 @@ from itertools import product
 from unittest.mock import patch
 
 from posttrain.datasets.fr_regulated.build_examples import make_messages, parse_sections
+from posttrain.synth.check import check_refuse_or_abstain
 from posttrain.synth.config import load_config
 from posttrain.synth.grounded import LABEL_TYPES, generate_grounded, section_seeds
 from posttrain.synth.merge import user_fingerprint
@@ -20,8 +21,12 @@ class ManualSeedTests(unittest.TestCase):
 
     def sample(self, n, *, doc=None, known=None):
         return section_seeds(
-            domain="insurance", doc=doc or self.doc, templates=self.templates,
-            n=n, rng=random.Random(3), known=known,
+            domain="insurance",
+            doc=doc or self.doc,
+            templates=self.templates,
+            n=n,
+            rng=random.Random(3),
+            known=known,
         )
 
     def test_section_label_coverage_and_reproducibility(self):
@@ -47,18 +52,26 @@ class ManualSeedTests(unittest.TestCase):
         other = dict(self.doc, doc_id="copy")
         self.assertNotEqual(rows[0]["id"], self.sample(1, doc=other)[0]["id"])
         known = {
-            user_fingerprint({"messages": make_messages(
-                row["excerpt"], row["persona"], row["question"], "reply"
-            )})
+            user_fingerprint({"messages": make_messages(row["excerpt"], row["persona"], row["question"], "reply")})
             for row in rows
         }
         self.assertEqual(self.sample(10, doc=other, known=known), [])
 
     def test_renamed_holdout_excerpt_rejected_before_teacher(self):
         rows = self.sample(1, doc=dict(self.doc, doc_id="copy"))
-        with patch("posttrain.synth.grounded.load_pack", return_value={"holdout": [self.doc]}):
-            with self.assertRaisesRegex(ValueError, "holdout"):
-                generate_grounded(
-                    domain="insurance", doc_id="copy", cfg=load_config(),
-                    roles=None, writer=None, seeds=rows,
-                )
+        with (
+            patch("posttrain.synth.grounded.load_pack", return_value={"holdout": [self.doc]}),
+            self.assertRaisesRegex(ValueError, "holdout"),
+        ):
+            generate_grounded(
+                domain="insurance",
+                doc_id="copy",
+                cfg=load_config(),
+                roles=None,
+                writer=None,
+                seeds=rows,
+            )
+
+    def test_default_abstention_stem_is_recognized(self):
+        result = check_refuse_or_abstain("L'extrait fourni ne permet pas de répondre.", "abstain")
+        self.assertTrue(result["ok"])

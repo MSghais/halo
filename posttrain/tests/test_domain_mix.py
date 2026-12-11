@@ -64,7 +64,10 @@ class DomainMixTests(unittest.TestCase):
         with patch.object(data, "load_rows", side_effect=AssertionError("download on reload")):
             train, heldout, _ = domain_mix.load(self.directory / "mix")
         self.assertEqual((len(train), len(heldout)), (7, 5))
-        self.assertEqual(sorted(meta["counts"]["train"].values()), [3, 4])
+        for split, budget in (("train", 7), ("eval", 5)):
+            share, remainder = divmod(budget, len(self.sources))
+            expected = {s.entry_id: share + (i < remainder) for i, s in enumerate(self.sources)}
+            self.assertEqual(meta["counts"][split], expected)
         self.assertEqual({row["domain"] for row in train}, set(self.domains))
         self.assertFalse({domain_mix.prompt_key(row) for row in train}
                          & {domain_mix.prompt_key(row) for row in heldout})
@@ -74,7 +77,7 @@ class DomainMixTests(unittest.TestCase):
             train, heldout, stat = self.loaded(source, *args, **kwargs)
             if source == self.sources[0]:
                 train[0] = example("  SHARED   question ")
-            else:
+            elif source == self.sources[1]:
                 heldout[0] = example("shared question")
             return train, heldout, stat
 

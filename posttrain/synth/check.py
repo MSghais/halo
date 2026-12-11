@@ -44,6 +44,7 @@ ABSTAIN_MARKERS = (
     "je ne sais pas",
     "information insuffisante",
     "extrait ne permet pas",
+    "extrait fourni ne permet pas",
     "pas assez d'information",
     "cannot determine",
     "not enough information",

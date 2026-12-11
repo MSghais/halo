@@ -84,6 +84,7 @@ class SpanEntailmentTests(unittest.TestCase):
 
     def test_quantities_use_exact_values_units_and_comparators(self):
         for claim, span in (
+            ("Le délai est de cinq jours.", "Le délai est de quinze jours."),
             ("Le délai est de 5 jours.", "Le délai est de 15 jours."),
             ("Le délai est de 15 mois.", "Le délai est de 15 jours."),
             ("15 jours ouvrés", "15 jours calendaires"),

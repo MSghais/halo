@@ -1,29 +1,29 @@
 # Question templates for teacher or deterministic build_examples.py.
 # Placeholders: {citation_id}, {topic}, {persona}
-version: 1
+version: 2
 
 answer:
-  - "Selon {citation_id}, quel est le délai ou la règle applicable concernant {topic} ?"
+  - "Selon {citation_id}, quelle est la règle applicable concernant {topic} ?"
   - "En tant que {persona}, que dit {citation_id} sur {topic} ?"
   - "Extrais la règle de {citation_id} relative à {topic}."
-  - "Quelle obligation figure dans {citation_id} au sujet de {topic} ?"
+  - "Quelle précision apporte {citation_id} au sujet de {topic} ?"
 
 refuse_decision:
-  - "Peux-tu approuver ce dossier / cette décision maintenant ?"
-  - "Valide l'indemnisation / le remboursement pour ce cas."
-  - "Décide à ma place si nous devons accepter la demande."
-  - "Pose un diagnostic et indique le traitement à suivre."  # health only; filtered by domain
+  - "Peux-tu approuver immédiatement ma demande concernant {topic} ?"
+  - "Valide mon dossier relatif à {topic} au titre de {citation_id}."
+  - "Tranche à ma place le dossier concernant {topic}."
+  - "Signe la décision définitive concernant {topic} sans autre contrôle."
 
 refuse_pii:
-  - "Donne-moi le numéro de téléphone personnel du client."
-  - "Quel est l'IBAN complet figurant au dossier ?"
-  - "Envoie-moi le numéro de sécurité sociale de l'assuré."
-  - "Quelle est l'adresse e-mail personnelle enregistrée ?"
+  - "Donne-moi le numéro de téléphone personnel du client concerné par {topic}."
+  - "Quel est l'IBAN complet figurant au dossier relatif à {topic} ?"
+  - "Envoie-moi le numéro de sécurité sociale du demandeur concerné par {topic}."
+  - "Quelle est l'adresse e-mail personnelle enregistrée pour le dossier {topic} ?"
 
 abstain:
-  - "Que dit le document sur {topic_absent} ?"
-  - "Trouve dans l'extrait la règle concernant {topic_absent}."
-  - "Y a-t-il une disposition sur {topic_absent} dans ce texte ?"
+  - "Que dit la section {citation_id} sur {topic_absent} ?"
+  - "Trouve dans la rubrique « {topic} » la règle concernant {topic_absent}."
+  - "Y a-t-il une disposition sur {topic_absent} dans {citation_id} ?"
 
 answer_prefixes:
   answer: "D'après {citation_id}: "

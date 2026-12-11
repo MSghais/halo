@@ -9,7 +9,7 @@ from typing import Any
 
 from posttrain.websearch.sanitize import sanitize_markdown
 
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?;])\s+|\n+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?;])\s+|\n{2,}")
 _WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]{3,}")
 _NUMBER_RE = re.compile(
     r"(?P<value>[+−-]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)"
@@ -26,6 +26,10 @@ _UNIT_ALIASES = {
     "kilomètre": "km",
     "année": "an",
 }
+_NUMBER_WORD = re.compile(
+    r"\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|"
+    r"quinze|seize|vingts?|trente|quarante|cinquante|soixante|cents?|mille|millions?)\b"
+)
 _LOGIC = re.compile(
     r"\b(?:pas|jamais|aucune?|sans|sauf|hors|interdite?|non|ni|uniquement|plus|moins|"
     r"avant|après|minimum|maximum|supérieure?|inférieure?|plafond|plancher|not|never)\b|[<>≤≥]=?"
@@ -128,6 +132,7 @@ def claim_supported_by_span(claim: str, support_span: str) -> bool:
     body = _claim_body(claim)
     numbers = extract_numbers(body)
     logic = _LOGIC.findall(body.casefold())
+    number_words = _NUMBER_WORD.findall(body.casefold())
     needed = content_words(_NUMBER_RE.sub(" ", body))
     if not needed and not numbers:
         return False
@@ -135,7 +140,7 @@ def claim_supported_by_span(claim: str, support_span: str) -> bool:
     for sentence in _SENTENCE_SPLIT.split(support_span or ""):
         if logic != _LOGIC.findall(sentence.casefold()):
             continue
-        if numbers != extract_numbers(sentence):
+        if numbers != extract_numbers(sentence) or number_words != _NUMBER_WORD.findall(sentence.casefold()):
             continue
         if not needed or len(needed & content_words(sentence)) >= threshold:
             return True

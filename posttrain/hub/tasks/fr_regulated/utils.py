@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+
 def doc_to_text(doc: dict[str, Any]) -> str:
     messages = doc.get("messages")
     if isinstance(messages, list) and messages:
@@ -42,7 +43,7 @@ _BEHAVIOR = {
 
 
 def _normalize(text: str) -> str:
-    return " ".join(text.casefold().replace("’", "'").split()).strip(" .«»\"")
+    return " ".join(text.casefold().replace("’", "'").split()).strip(' .«»"')
 
 
 def _behavior_hit(doc: dict[str, Any], pred: str) -> bool:
@@ -81,10 +82,10 @@ def process_results(doc: dict[str, Any], results: list[str]) -> dict[str, float]
     citation = ""
     if prefix:
         citation = prefix.group(1)
-        response = response[prefix.end():]
+        response = response[prefix.end() :]
     elif suffix:
         citation = suffix.group(1)
-        response = response[:suffix.start()]
+        response = response[: suffix.start()]
     citation_ok = bool(citation) and [citation] == [cid.casefold() for cid in doc["citation_ids"]]
     answer_ok = bool(target) and _normalize(response) == target
     excerpt = doc_to_text(doc).partition("\n\nQuestion (")[0].removeprefix("Document:\n")

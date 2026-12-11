@@ -282,14 +282,36 @@ def section_questions(
             "support_span": target,
         })
 
-    quote(f"Quel est le titre exact de {cid} dans {doc_id} ?", section["title"])
+    # Both phrasings occur with and without evidence across sections.
+    def contrast(first: str, second: str) -> tuple[str, str]:
+        return (first, second) if index % 2 else (second, first)
+
+    title, missing_title = contrast(
+        f"Quel est le titre exact de {cid} dans {doc_id} ?",
+        f"Quel est le titre de la section {cid} du document {doc_id} ?",
+    )
+    opening, missing_opening = contrast(
+        f"Quelle phrase ouvre la rubrique « {topic} » de {doc_id} ?",
+        f"Recopie la première phrase de {cid} concernant {topic}.",
+    )
+    closing, missing_closing = contrast(
+        f"Peux-tu citer la dernière phrase de {cid} concernant {topic} ?",
+        f"Comment se termine la rubrique « {topic} » de {doc_id} ? Reproduis la dernière phrase.",
+    )
+    quote(title, section["title"])
     for position, sentence in enumerate(sentences[:3], start=1):
         words = list(re.finditer(r"\S+", sentence))
         if len(words) < 2:
             raise ValueError(f"{cid}: incomplete sentence")
         cut = words[min(5, len(words) // 2)].start()
         cue = " ".join(sentence[:cut].split())
-        quote(f"Dans la rubrique « {topic} », quelle phrase commence par « {cue} » ?", sentence)
+        if position == 1:
+            question = opening
+        elif position == len(sentences):
+            question = closing
+        else:
+            question = f"Dans la rubrique « {topic} », quelle phrase commence par « {cue} » ?"
+        quote(question, sentence)
         end = sentence[cut:]
         quote(f"Complète la phrase {position} de {cid} après « {cue} ».", end)
 
@@ -298,7 +320,7 @@ def section_questions(
         if len(specs) == 8:
             break
         prefix, suffix = sentence.rsplit(None, 1)
-        quote(f"Dans {cid}, que lit-on juste avant le dernier mot « {suffix} » de la phrase qui commence par « {' '.join(sentence.split()[:4])} » ?", prefix)
+        quote(f"Dans {cid}, recopie toute la phrase sauf le dernier mot « {suffix} ». Elle commence par « {' '.join(sentence.split()[:4])} ».", prefix)
     if len(specs) < 8:
         # A single sentence supports several distinct, bounded omissions.
         words = list(re.finditer(r"\S+", span))
@@ -333,12 +355,7 @@ def section_questions(
                 "support_span": "",
             }
         )
-    # Ask about a real section while showing only a different one.
-    for question in (
-        f"Quel est le titre de la section {cid} du document {doc_id} ?",
-        f"Quelle phrase ouvre la rubrique « {topic} » de {doc_id} ?",
-        f"Peux-tu citer la dernière disposition de {cid} concernant {topic} ?",
-    ):
+    for question in (missing_title, missing_opening, missing_closing):
         specs.append({
             "label_type": "abstain",
             "question": question,
@@ -392,18 +409,19 @@ def expand_domain(domain: str, train_target: int, eval_target: int) -> tuple[lis
         questions = [section_questions(domain, doc, section) for doc, section in flat]
         n_slots = len(questions[0])
         seen_q: set[str] = set()
-        for slot in range(n_slots):
+        for round_index in range(n_slots):
             if len(bucket) >= target:
                 return
             for si, (doc, section) in enumerate(flat):
                 if len(bucket) >= target:
                     return
+                slot = (round_index + si) % n_slots
                 spec = questions[si][slot]
                 nq = _norm_q(spec["question"])
                 if nq in seen_q:
                     continue
                 seen_q.add(nq)
-                persona = personas[(si + slot) % len(personas)]
+                persona = personas[(si + round_index) % len(personas)]
                 cid = section["citation_id"]
                 bucket.append(
                     slim_row(
@@ -492,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
         summary.append(f"halo mix (messages-only): {len(all_train_messages)} -> {mix_path}")
     report = HALO_DATA / ("-".join(domains) + ".sha256.json")
     report.write_text(json.dumps(hashes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print("\n".join(summary))
+    sys.stdout.write("\n".join(summary) + "\n")
     return 0
 
 
