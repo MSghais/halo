@@ -2,7 +2,9 @@
 
 import importlib.util
 import io
+import json
 import sys
+import tempfile
 import types
 import unittest
 from contextlib import redirect_stdout
@@ -169,6 +171,79 @@ class ExperimentRunnerTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "no held-out loss"):
             self._assert_train_logging(load_track("mistral"), {}, True, False, train_result={"run_id": "r"})
+
+    def test_stack_evaluates_and_publishes_the_same_standalone_export(self):
+        revision = "a" * 40
+        base = "org/student"
+        first_export = "/runs/first/merged/output-" + revision
+        final_export = "/runs/final/merged/output"
+        stages = [
+            {"method": method, "config": f"{method}.yaml", "max_steps": 2,
+             "config_text": f"model_name_or_path: {base}\nuse_peft: true\n"}
+            for method in ("sft", "dpo")
+        ]
+        spec = {
+            "seeds": [13], "tasks": ["insurance_fr"], "limit": 0,
+            "num_fewshot": 0, "batch_size": "auto", "apply_chat_template": True,
+        }
+        calls = {}
+        results = {
+            "train-0": {"run_id": "first"},
+            "merge-0": first_export,
+            "train": {"run_id": "final", "student_id": "student", "domain": "insurance"},
+            "merge-final": final_export,
+        }
+
+        def capture(root, state, key, function, **kwargs):
+            calls[key] = kwargs
+            subject = "baseline" if key.startswith("baseline-") else "run"
+            result = results.get(key, {"subject": subject, "seed": kwargs.get("seed")})
+            state["results"][key] = result
+            return result
+
+        def card(args, *, out):
+            meta = json.loads((out.parent / "meta.json").read_text())
+            self.assertEqual((meta["base_model"], meta["base_revision"]), (base, revision))
+            self.assertEqual(meta["artifact_kind"], "merged")
+            self.assertEqual(meta["stages"], [
+                {"method": "sft", "adapter": "lora"}, {"method": "dpo", "adapter": "lora"},
+            ])
+            out.write_text("card")
+            return out, None
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(
+            self.runner, "POSTTRAIN_DIR", Path(temporary)
+        ), patch.object(self.runner, "_save", side_effect=self.runner._write_artifacts), patch.object(
+            self.runner, "_call", side_effect=capture
+        ), patch.object(self.runner.resolve_model_revision, "remote", return_value=revision, create=True), patch.object(
+            self.runner.halo_app.remote_parse_config, "remote", return_value="PASS\n"
+        ), patch.object(
+            self.runner.halo_app, "_push_settings", return_value={"push": True, "repo": "", "public": False}
+        ), patch.object(
+            self.runner.release_app.remote_card_context, "remote",
+            return_value={"repo_id": "org/student-insurance-sft-lora-dpo-lora", "weights_bytes": 1024}
+        ) as context, patch.object(
+            self.runner.release_app.remote_publish, "remote", return_value={"repo_id": "org/stack", "commit": "1"}
+        ) as publish, patch.object(
+            self.runner, "compare_evaluations", side_effect=lambda before, after: {"schema": "halo-comparison/v1"}
+        ) as compare, patch("posttrain.scripts.build_model_card.write_card_artifacts", side_effect=card), redirect_stdout(io.StringIO()):
+            self.runner._run_stack(
+                stages=stages, request={"methods": ["sft", "dpo"]}, spec=spec, stage="all", resume="",
+                retry_failed=False, report_to_none=True, trackio=False, trackio_run="stable",
+                rerun_baseline=False, train_limit="", heldout_limit="",
+            )
+
+        self.assertEqual(calls["merge-0"]["base_revision"], revision)
+        second = self.runner.YAML(typ="safe").load(calls["train"]["config_text"])
+        self.assertEqual(second["model_name_or_path"], first_export)
+        self.assertNotIn("model_revision", second)
+        self.assertEqual(calls["baseline-13"]["model_revision"], revision)
+        self.assertEqual(calls["intermediate-13"]["checkpoint_path"], first_export)
+        self.assertEqual(calls["trained-13"]["checkpoint_path"], final_export)
+        self.assertEqual(calls["trained-13"]["tokenizer_revision"], revision)
+        self.assertEqual(context.call_args.kwargs["checkpoint_path"], final_export)
+        self.assertEqual(publish.call_args.kwargs["checkpoint_path"], final_export)
+        self.assertEqual(compare.call_count, 3)
 
     def _assert_train_logging(self, track, extra, expect_trackio, expect_none, train_result=None):
         revision = Mock()

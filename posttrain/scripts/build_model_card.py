@@ -390,13 +390,14 @@ def build(args: argparse.Namespace) -> str:
     if not cfg:
         print(f"warn: config {cfg_path} not found; hyperparameters omitted", file=sys.stderr)
 
-    base_model = cfg.get("model_name_or_path") or meta.get("model_name_or_path")
+    base_model = meta.get("base_model") or cfg.get("model_name_or_path") or meta.get("model_name_or_path")
     if not base_model:
         raise SystemExit("cannot tell the base model: no model_name_or_path in config or meta")
     teacher_model = cfg.get("teacher_model")
     method = meta.get("method", "sft")
     adapter = str(meta.get("adapter") or "").strip() or adapter_from_config(cfg)
-    is_adapter = adapter in {"lora", "qlora"}
+    artifact_kind = meta.get("artifact_kind")
+    is_adapter = artifact_kind is None and adapter in {"lora", "qlora"}
     datasets_raw = cfg.get("dataset") or []
     if isinstance(datasets_raw, str):
         datasets_raw = [datasets_raw]
@@ -583,11 +584,14 @@ def build(args: argparse.Namespace) -> str:
         status_label=status_label.capitalize(),
         status_note=status_note,
         base_model=base_model,
+        base_revision=meta.get("base_revision") or cfg.get("model_revision"),
         teacher_model=teacher_model,
         method_label=method_label,
         weights_label=(
-            "QLoRA adapter (load on top of the 4-bit base)"
-            if adapter == "qlora"
+            "Merged BF16 weights"
+            if artifact_kind == "merged"
+            else "QLoRA adapter (load on top of the 4-bit base)"
+            if is_adapter and adapter == "qlora"
             else "LoRA adapter (load on top of the base model)"
             if is_adapter
             else "Full weights"
@@ -619,6 +623,7 @@ def build(args: argparse.Namespace) -> str:
         trackio=trackio,
         extra_limitations=args.limitation,
         repro=repro,
+        has_experiment_provenance=artifact_kind is not None,
         git_commit=_git_commit(),
     )
     if args.status == "submission" and (limited or not eval_results):

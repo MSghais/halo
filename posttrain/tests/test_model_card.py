@@ -111,6 +111,28 @@ def _write_run(root: Path, run_id: str) -> None:
 
 
 class ModelCardTests(unittest.TestCase):
+    def test_stack_card_uses_original_base_and_standalone_weights(self):
+        run_id = "final"
+        revision = "b" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run(root, run_id)
+            meta_file = root / "meta.json"
+            meta = json.loads(meta_file.read_text())
+            meta.update({
+                "base_model": "org/base", "base_revision": revision, "method": "dpo",
+                "adapter": "lora", "artifact_kind": "merged",
+                "stages": [{"method": "sft", "adapter": "lora"}, {"method": "dpo", "adapter": "lora"}],
+            })
+            meta_file.write_text(json.dumps(meta))
+            (root / "training-config.yaml").write_text("model_name_or_path: /runs/sft/merged\nuse_peft: true\n")
+            card = build(_card_args(root))
+        self.assertIn(f"https://huggingface.co/org/base/tree/{revision}", card)
+        self.assertIn("sft (LoRA) → dpo (LoRA)", card)
+        self.assertIn("Merged BF16 weights", card)
+        self.assertIn("base_model_relation: finetune", card)
+        self.assertNotIn("AutoPeftModel", card)
+
     def test_local_dataset_records_rows_and_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "train.jsonl"

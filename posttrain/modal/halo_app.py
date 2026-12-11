@@ -81,6 +81,7 @@ from posttrain.layout import (  # noqa: E402
     run_config_path,
 )
 from posttrain.limits import parse_row_limit  # noqa: E402
+from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint  # noqa: E402
 
 TRACK = load_track()
 
@@ -183,13 +184,6 @@ def _repo_name(meta: dict, *, config: dict | None = None, stages: list[dict] | N
     return hub_repo_name(meta, config=config, stages=stages)
 
 
-def _find_model_dir(output: Path) -> Path:
-    """Final save in output/, else the newest checkpoint-N/."""
-    from posttrain.merge_checkpoint import find_model_dir
-
-    return find_model_dir(output)
-
-
 def _read_heldout_loss(output: Path) -> dict | None:
     """Held-out loss from the newest ``trainer_state.json`` under output/; None when the run saved none."""
     states = sorted(
@@ -219,7 +213,7 @@ def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
     """Upload the model, config and run meta. Evaluation and the full card: release_app.py."""
     from huggingface_hub import HfApi
 
-    model_dir = _find_model_dir(run_dir / "output")
+    model_dir = find_model_dir(run_dir / "output")
     api = HfApi()
     repo_id = settings["repo"]
     if not repo_id:
@@ -261,14 +255,14 @@ def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
     volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
     secrets=[_hf_secret],
 )
-def remote_merge_checkpoint(run_id: str) -> str:
+def remote_merge_checkpoint(run_id: str, base_revision: str | None = None) -> str:
     """Merge a run's adapter into bf16 (or return a full checkpoint) for the next stage."""
-    from posttrain.merge_checkpoint import merge_or_copy_checkpoint
-
     if not re.fullmatch(r"[a-zA-Z0-9._@-]+", run_id):
         raise ValueError(f"invalid run_id: {run_id!r}")
+    if base_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", base_revision):
+        raise ValueError("base_revision must be a pinned Hub commit")
     runs_vol.reload()
-    merged = merge_or_copy_checkpoint(Path(RUNS_PATH) / run_id)
+    merged = merge_or_copy_checkpoint(Path(RUNS_PATH) / run_id, base_revision=base_revision)
     runs_vol.commit()
     return str(merged)
 
@@ -509,6 +503,7 @@ def remote_launch(
     heldout_limit: str = "",
 ) -> dict:
     config_rel = _require_config(config)
+    runs_vol.reload()
     if train_limit or heldout_limit:
         for override in _parse_overrides(overrides):
             if override.lstrip("-").split("=", 1)[0] in {"dataset", "test_size", "dataset_ratio", "seed"}:

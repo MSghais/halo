@@ -59,8 +59,10 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
 | `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
 
 `--adapter lora|qlora|full` (default `lora`) is written into the composed recipe and the Hub
-repo name (`<student>-<domain>-<method>-<adapter>`). A stack publishes one repo that names
-both stages. Explicit flags override preset values in either argument order. Budget presets
+repo name (`<student>-<domain>-<method>-<adapter>`). A stack scores the pinned base, the
+first-stage checkpoint and the final standalone export on the same eval. It publishes that
+final export in one repo whose name and card record both stages. Explicit flags override
+preset values in either argument order. Budget presets
 select the insurance eval spec and require SFT/catalog. Stack presets own methods, data and
 per-stage steps. You can edit the YAML to change the budgets. `full` means all available
 data; it does not generate data or establish final submission readiness. The selected eval

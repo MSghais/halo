@@ -21,7 +21,7 @@ from ruamel.yaml import YAML
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.experiments import compare_evaluations, load_eval_spec  # noqa: E402
-from posttrain.launch import adapter_from_config, hub_repo_name  # noqa: E402
+from posttrain.launch import TRACKIO_RUN_MODES, adapter_from_config, hub_repo_name  # noqa: E402
 from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative, load_track  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
 from posttrain.modal import halo_app, release_app  # noqa: E402
@@ -80,7 +80,7 @@ def _write_artifacts(root: Path, state: dict) -> None:
     (root / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     for key, result in state["results"].items():
         subject, separator, seed = key.partition("-")
-        if subject in {"baseline", "trained"} and separator:
+        if subject in {"baseline", "intermediate", "trained"} and separator:
             folder = root / subject
             folder.mkdir(exist_ok=True)
             (folder / f"seed-{seed}.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -122,25 +122,26 @@ def _call(root: Path, state: dict, key: str, function, **kwargs) -> dict | str:
     return result
 
 
+def _baseline_identity(state: dict) -> tuple[str, str]:
+    if "baseline_model" in state and "baseline_revision" in state:
+        return state["baseline_model"], state["baseline_revision"]
+    first_config = (state.get("training_configs") or [state["training_config"]])[0]
+    training = YAML(typ="safe").load(first_config)
+    return training["model_name_or_path"], training["model_revision"]
+
+
 def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -> list[dict]:
     spec = state["eval_spec"]
-    if subject == "baseline":
-        model = state["baseline_model"]
-        revision = state["baseline_revision"]
-        base_model, tokenizer = model, model
-        tokenizer_revision = revision
-    else:
-        training = YAML(typ="safe").load(state["training_config"])
-        model = training["model_name_or_path"]
-        revision = training.get("model_revision") or ""
-        base_model, tokenizer = model, model
-        tokenizer_revision = revision or None
+    model, revision = _baseline_identity(state)
+    saved = state["results"]
+    checkpoint_path = saved.get("merge-0" if subject == "intermediate" else "merge-final")
+    training_key = "train-0" if subject == "intermediate" else "train"
     results = []
     for seed in spec["seeds"]:
         key = f"{subject}-{seed}"
         kwargs = {
             "model": model if subject == "baseline" else "",
-            "run_id": state["results"]["train"]["run_id"] if subject == "trained" else "",
+            "run_id": "" if subject == "baseline" else saved[training_key]["run_id"],
             "tasks": ",".join(spec["tasks"]),
             "seed": seed,
             "label": f"{state['experiment_id']}-{key}",
@@ -148,13 +149,15 @@ def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -
             "num_fewshot": spec["num_fewshot"],
             "batch_size": spec["batch_size"],
             "apply_chat_template": spec["apply_chat_template"],
-            "base_model": base_model,
-            "model_revision": revision or "main",
-            "tokenizer": tokenizer,
-            "tokenizer_revision": tokenizer_revision or revision or "main",
+            "base_model": model,
+            "model_revision": revision,
+            "tokenizer": model,
+            "tokenizer_revision": revision,
         }
         if subject == "baseline":
             kwargs["reuse_baseline"] = reuse_baseline
+        elif checkpoint_path:
+            kwargs["checkpoint_path"] = checkpoint_path
         results.append(_call(root, state, key, release_app.evaluator_for(spec["tasks"]), **kwargs))
     return results
 
@@ -189,10 +192,24 @@ def _publish_experiment_card(root: Path, state: dict) -> None:
         train["method"] = stages[-1]["method"]
         train["adapter"] = stages[-1]["adapter"]
     final_cfg = YAML(typ="safe").load(state["training_config"])
+    checkpoint_path = state["results"].get("merge-final", "")
+    checkpoint_args = {"checkpoint_path": checkpoint_path} if checkpoint_path else {}
+    experiment_args = {}
+    if checkpoint_path:
+        train["base_model"], train["base_revision"] = _baseline_identity(state)
+        train["artifact_kind"] = "full" if train["adapter"] == "full" else "merged"
+        experiment_args["experiment"] = {
+            "experiment_id": state["experiment_id"],
+            "base_model": train["base_model"],
+            "base_revision": train["base_revision"],
+            "artifact_kind": train["artifact_kind"],
+            "stages": stages,
+            "eval_spec": state["eval_spec"],
+        }
     (root / "meta.json").write_text(json.dumps(train, indent=2) + "\n")
     settings = halo_app._push_settings()
     repo_name = settings["repo"] or hub_repo_name(train, config=final_cfg, stages=stages)
-    context = release_app.remote_card_context.remote(train["run_id"], repo_name)
+    context = release_app.remote_card_context.remote(train["run_id"], repo_name, **checkpoint_args)
     domain = train.get("domain") or ""
     card_path, chart_path = write_card_artifacts(argparse.Namespace(
         run_dir=str(root),
@@ -226,6 +243,8 @@ def _publish_experiment_card(root: Path, state: dict) -> None:
         comparison=(root / "comparison.json").read_text(encoding="utf-8"),
         training_png=training_png,
         commit_message=f"Halo experiment {state['experiment_id']}",
+        **checkpoint_args,
+        **experiment_args,
     )
     state["hf_publish"] = published
     _save(root, state)
@@ -401,6 +420,7 @@ def _run_stack(
             "merge-0",
             halo_app.remote_merge_checkpoint,
             run_id=state["results"]["train-0"]["run_id"],
+            base_revision=_baseline_identity(state)[1],
         )
         if "train" not in state["results"]:
             second = YAML(typ="safe").load(state["training_configs"][1])
@@ -436,18 +456,31 @@ def _run_stack(
     if stage in {"all", "evaluate"}:
         if "train" not in state["results"]:
             raise ValueError("complete training before checkpoint evaluation")
+        _call(
+            root,
+            state,
+            "merge-final",
+            halo_app.remote_merge_checkpoint,
+            run_id=state["results"]["train"]["run_id"],
+        )
+        _score(root, state, "intermediate")
         _score(root, state, "trained")
 
     if stage in {"all", "compare"}:
         if any(
             f"{subject}-{seed}" not in state["results"]
-            for subject in ("baseline", "trained")
+            for subject in ("baseline", "intermediate", "trained")
             for seed in spec["seeds"]
         ):
-            raise ValueError("complete all baseline and trained evaluations before comparing")
+            raise ValueError("complete all baseline, intermediate and trained evaluations before comparing")
         before = [state["results"][f"baseline-{seed}"] for seed in spec["seeds"]]
+        intermediate = [state["results"][f"intermediate-{seed}"] for seed in spec["seeds"]]
         after = [state["results"][f"trained-{seed}"] for seed in spec["seeds"]]
         comparison = compare_evaluations(before, after)
+        comparison["base_to_intermediate"] = compare_evaluations(before, intermediate)
+        comparison["intermediate_to_final"] = compare_evaluations(
+            [{**result, "subject": "baseline"} for result in intermediate], after
+        )
         heldout = state["results"]["train"].get("heldout_loss")
         if heldout is None and YAML(typ="safe").load(state["training_config"]).get(
             "eval_strategy", "no"
@@ -463,14 +496,14 @@ def _run_stack(
         state["comparison"] = comparison
         _save(root, state)
         sys.stdout.write(json.dumps(comparison, indent=2) + "\n")
-        if comparison.get("schema") == "halo-comparison/v1":
+        if comparison.get("schema") == "halo-comparison/v1" and not state.get("hf_publish", {}).get("commit"):
             _publish_experiment_card(root, state)
 
 
 @app.local_entrypoint()
 def run(
-    eval_spec: str,
     config: str = "",
+    eval_spec: str = "",
     max_steps: int = 10,
     method: str = "sft",
     stages: str = "",
@@ -492,8 +525,6 @@ def run(
     The baseline of a pinned base model is read from the runs volume when an earlier run
     evaluated it with the same settings and evaluator; ``--rerun-baseline`` evaluates it again.
     """
-    from posttrain.launch import TRACKIO_RUN_MODES
-
     if stage not in {"all", "baseline", "train", "evaluate", "compare"}:
         raise ValueError("stage must be all, baseline, train, evaluate or compare")
     if trackio_run not in TRACKIO_RUN_MODES:
@@ -505,6 +536,8 @@ def run(
         raise ValueError("retry_failed requires --resume")
     if bool(stages) == bool(config):
         raise ValueError("pass exactly one of --config or --stages")
+    if not eval_spec:
+        raise ValueError("pass --eval-spec for the experiment")
     trackio = trackio and not report_to_none
     report_to_none = not trackio
     spec_path = Path(eval_spec)
