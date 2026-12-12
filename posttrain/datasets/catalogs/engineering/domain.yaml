@@ -1,0 +1,24 @@
+sector: science
+description: Engineering evals (SuperGPQA engineering, MMLU-Pro); train source is
+  thin
+source: datasets/candidates/engineering.yaml
+train_sources:
+- ref: eng_webinstruct
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: phys_webinstruct
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_engineering
+  role: primary
+- ref: eval_physics
+  role: guard
+- ref: eval_hle_diamond_engineering
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: 'Engineering-native train data is 310 rows. Plan: physics replay + teacher-distilled
+  engineering prompts (not SuperGPQA questions).
+
+  '

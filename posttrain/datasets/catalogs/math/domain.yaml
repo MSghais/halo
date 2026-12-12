@@ -1,0 +1,40 @@
+sector: education
+description: 'Math post-train mix — OpenR1 (Halo-ready) + MetaMath + Hendrycks algebra/geometry
+  train (convert before Halo). Evals GSM8K test + MATH-500.
+
+  '
+source: labs/configs/datasets_presets.yaml math-lora-multi; math_datasets.yaml
+train_sources:
+- ref: math_openr1
+  mix_weight_intent: 2
+  include_in_halo: true
+- ref: math_metamath
+  mix_weight_intent: 3
+  include_in_halo: false
+- ref: math_hendrycks_algebra
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: math_hendrycks_geometry
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: math_gsm8k_train
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: math_gsm8k_test
+  role: primary
+- ref: eval_math_500
+  role: secondary
+- ref: eval_aime25
+  role: stretch
+- ref: eval_mmlu_pro_math
+  role: stretch
+- ref: eval_hle_diamond_math
+  role: stretch
+halo_ready: true
+halo_dataset:
+- open-r1/OpenR1-Math-220k
+notes: 'Only OpenR1 is in halo_dataset until others are messages-converted. Never
+  train on gsm8k test / MATH-500 / hendrycks test.
+
+  '

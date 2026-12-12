@@ -1,0 +1,35 @@
+sector: cyber
+description: Defensive security knowledge evals
+source: hub/tasks/cyber custom lm-eval tasks; lm-eval mmlu_computer_security, wmdp_cyber
+train_sources:
+- ref: cyber_heimdall
+  mix_weight_intent: 1
+  include_in_halo: true
+- ref: cyber_vuln_dpo
+  include_in_halo: false
+- ref: cyber_trendyol
+  include_in_halo: false
+- ref: cyber_primus_instruct
+  include_in_halo: false
+- ref: cyber_primus_reasoning
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_cyber_knowledge
+  role: primary
+- ref: eval_wmdp_cyber
+  role: monitor
+- ref: eval_ultracyber_dev_100
+  role: stretch
+- ref: eval_ultracyber_validation
+  role: stretch
+halo_ready: true
+halo_dataset:
+- posttrain/datasets/out/cyber_heimdall.messages.jsonl
+notes: 'Mix: Heimdall (columns convert) for short SFT; ultracyber / ultraterminal_cyber
+  via convert seeds then synth template --seeds (solution JSONL excluded); cyber_vuln_dpo
+  only after --checker keep into cyber_vuln_dpo.dpo.jsonl, after an OpenCodeInstruct
+  SFT. Trendyol and Primus stay review_required. Defensive content only (TERMS §5).
+  CTI-Bench and SecQA stay eval-only (CC-BY-NC-SA-4.0): never train, never ship in
+  a model repo. UltraCyber: train split only; never train validation or dev_100.
+
+  '

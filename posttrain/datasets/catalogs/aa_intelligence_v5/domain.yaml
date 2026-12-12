@@ -1,0 +1,33 @@
+sector: reasoning
+description: 'Public parts of the Artificial Analysis Intelligence Index v5.0.2 (Nov
+  2026): HLE-Diamond and AA-Omniscience public v1.1 (LLM-judged lm-eval tasks), and
+  Terminal-Bench 4.1, Terminal-Bench-Science 0.1, AA-Briefcase-Lite and AutomationBench
+  through modal/agent_eval_app.py. CritPt and GDP.pdf are cataloged, not runnable.
+
+  '
+source: artificialanalysis.ai/methodology/intelligence-benchmarking
+train_sources: []
+eval_benchmarks:
+- ref: eval_hle_diamond
+  role: primary
+- ref: eval_aa_omniscience
+  role: primary
+- ref: eval_terminal_bench
+  role: stretch
+- ref: eval_terminal_bench_science
+  role: stretch
+- ref: eval_aa_briefcase_lite
+  role: stretch
+- ref: eval_automationbench
+  role: stretch
+- ref: eval_critpt
+  role: stretch
+- ref: eval_gdp_pdf
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: 'Eval-only. The lm-eval part needs the Modal secret `llm-judge`; the agentic
+  part runs in agent_eval_app.py. About half of AA''s v5 weight (Briefcase, FrontierCode,
+  AutomationBench''s split, CritPt answers) is private.
+
+  '

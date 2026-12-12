@@ -1,0 +1,84 @@
+entries:
+- id: fr_admin_train
+  domain: admin
+  sector: public_admin
+  task: open_book_citation_sft
+  knowledge: french_admin
+  status: repo_known
+  halo_ready: true
+  export: false
+  license: etalab-2.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/
+  train:
+    local_path: datasets/fr_regulated/data/admin/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/fr_regulated/admin_train.jsonl
+  eval: null
+  notes: Clairval admin pack. Expand with filtered AgentPublic/legi.
+- id: eval_admin_fr
+  domain: admin
+  sector: public_admin
+  task: open_book_citation_eval
+  knowledge: french_admin
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: etalab-2.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/ holdout docs
+  train: null
+  eval:
+  - benchmark: admin_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 456
+  notes: Document-level holdout. Never train.
+- id: eval_mmlu_pro_law
+  domain: admin
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: law
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 mmlu_pro_law (TIGER-Lab/MMLU-Pro)
+  train: null
+  eval:
+  - benchmark: mmlu_pro_law
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 1101
+  notes: 'MMLU-Pro law category (v3 constituent): 10-option generative, 5-shot CoT.
+
+    '
+- id: eval_aa_omniscience_law
+  domain: admin
+  sector: general
+  task: intelligence_index_eval
+  knowledge: law
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  source: hub/tasks/aa_intelligence aa_omniscience_law
+  train: null
+  eval:
+  - benchmark: aa_omniscience_law
+    tool: lm-eval
+    hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 45
+  notes: 'Omniscience questions with domain == Law: too few for a per-domain score,
+    a direction signal.
+
+    '

@@ -1,0 +1,19 @@
+sector: public_admin
+description: French public-administration open-book citation
+source: datasets/fr_regulated/
+train_sources:
+- ref: fr_admin_train
+  mix_weight_intent: 1
+  include_in_halo: true
+eval_benchmarks:
+- ref: eval_admin_fr
+  role: primary
+- ref: eval_fr_retention_guard
+  role: guard
+- ref: eval_mmlu_pro_law
+  role: stretch
+- ref: eval_aa_omniscience_law
+  role: stretch
+halo_ready: true
+halo_dataset:
+- posttrain/datasets/out/fr_regulated/admin_train.jsonl

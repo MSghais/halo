@@ -1,0 +1,217 @@
+entries:
+- id: eval_mmlu_pro_health
+  domain: medicine
+  sector: healthcare
+  task: medicine_knowledge_eval
+  knowledge: medicine
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 mmlu_pro_health (TIGER-Lab/MMLU-Pro)
+  train: null
+  eval:
+  - benchmark: mmlu_pro_health
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 818
+  notes: 'MMLU-Pro health category (v3 constituent): 10-option generative, 5-shot
+    CoT. Secondary eval for the medicine domain. Runs in lm-eval today.
+
+    '
+- id: med_medmcqa
+  domain: medicine
+  sector: healthcare
+  task: medical_exam_sft
+  knowledge: medicine
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 91c6572c454088bf71b679ad90aa8dffcd0d5868
+  train:
+    hf_path: openlifescienceai/medmcqa
+    split: train
+    format: multiple_choice
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: '182822 train rows (question, opa–opd, cop). cop is a 0-based index. Convert
+    to messages with the four options in the user turn. Hold out validation (4183,
+    the labeled eval) and test (6150, cop -1, unlabeled). Never train on either.
+
+    '
+- id: med_medqa
+  domain: medicine
+  sector: healthcare
+  task: medical_exam_sft
+  knowledge: medicine
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  revision: 0fb93dd23a7339b6dcd27e241cb9b5eca62d4d18
+  train:
+    hf_path: GBaker/MedQA-USMLE-4-options
+    split: train
+    format: multiple_choice
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: '10178 USMLE train rows. options is a stringified dict; answer_idx is the
+    letter. Convert to messages with the choices in the user turn. The test split
+    (1273) is eval_medqa. Never train on it.
+
+    '
+- id: med_frenchmedmcqa
+  domain: medicine
+  sector: healthcare
+  task: medical_exam_sft
+  knowledge: french_medicine
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 252ac8faf462453974672d9e6569ffa99c358be5
+  train:
+    hf_path: DrBenchmark/FrenchMedMCQA
+    split: train
+    format: multiple_choice
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: 'Parquet copy of qanastek/frenchmedmcqa (Apache-2.0, 2171 train). The qanastek
+    repo still ships a dataset script and does not load; this copy has no license
+    tag of its own. Some rows have several correct answers. Hold out validation (312)
+    and test (622).
+
+    '
+- id: eval_medqa
+  domain: medicine
+  sector: healthcare
+  task: medical_exam_eval
+  knowledge: medicine
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  revision: 0fb93dd23a7339b6dcd27e241cb9b5eca62d4d18
+  source: GBaker/MedQA-USMLE-4-options test
+  train: null
+  eval:
+  - benchmark: medqa_usmle
+    tool: lm-eval
+    hf_path: GBaker/MedQA-USMLE-4-options
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 1273
+  notes: 'Primary medicine eval. Log-likelihood over A-D on the 1273-row test split
+    (hub/tasks/medicine/medqa_usmle.yaml). Never train on this split.
+
+    '
+- id: eval_medmcqa
+  domain: medicine
+  sector: healthcare
+  task: medical_exam_eval
+  knowledge: medicine
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 91c6572c454088bf71b679ad90aa8dffcd0d5868
+  source: openlifescienceai/medmcqa validation
+  train: null
+  eval:
+  - benchmark: medmcqa
+    tool: lm-eval
+    hf_path: openlifescienceai/medmcqa
+    split: validation
+    train_policy: never
+    role: secondary
+    n_nominal: 4183
+  notes: 'Secondary medicine eval. Score validation (cop 0-3). The public test split
+    has cop -1 and medmcqa_docs drops it.
+
+    '
+- id: eval_frenchmedmcqa
+  domain: medicine
+  sector: healthcare
+  task: medical_exam_eval
+  knowledge: french_medicine
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 252ac8faf462453974672d9e6569ffa99c358be5
+  source: DrBenchmark/FrenchMedMCQA test
+  train: null
+  eval:
+  - benchmark: frenchmedmcqa
+    tool: lm-eval
+    hf_path: DrBenchmark/FrenchMedMCQA
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 622
+  notes: 'French pharmacy-exam secondary. 321 test items have one answer and 301 have
+    several. The score is a top-k set match, k = the number of correct letters.
+
+    '
+- id: eval_mmlu_medicine
+  domain: medicine
+  sector: healthcare
+  task: medical_exam_eval
+  knowledge: medicine
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 mmlu clinical subjects (cais/mmlu)
+  train: null
+  eval:
+  - benchmark: mmlu_professional_medicine
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: professional_medicine
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 272
+  - benchmark: mmlu_clinical_knowledge
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: clinical_knowledge
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 265
+  - benchmark: mmlu_college_medicine
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: college_medicine
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 173
+  - benchmark: mmlu_medical_genetics
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: medical_genetics
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 100
+  - benchmark: mmlu_anatomy
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: anatomy
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 135
+  notes: 'Built-in lm-eval multiple-choice guards. Published MMLU test sizes. Never
+    train.
+
+    '

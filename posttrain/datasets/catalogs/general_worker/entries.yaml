@@ -1,0 +1,27 @@
+entries:
+- id: eval_coworker_bench
+  domain: general_worker
+  sector: general_worker
+  task: coworker_living_world_eval
+  knowledge: agentic_workplace
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: unknown
+  source: https://huggingface.co/datasets/mercor/coworker-bench
+  train: null
+  eval:
+  - benchmark: coworker_bench
+    tool: harbor
+    hf_path: mercor/coworker-bench
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 100
+  notes: '100 Harbor living-world tasks (60 occupations). Mail, chat and calendar
+    over MCP; coworkers and the judge default to Fireworks deepseek-v4p1-flash. Never
+    train on task names, scenario text or seed worlds. Score as CoworkerBench v1.0.0
+    only with that judge route. Writeup result: the judges'' submitted command stays
+    lm-eval.
+
+    '

@@ -1,0 +1,23 @@
+sector: science
+description: Physics SFT candidates (WebInstruct-verified, MegaScience) + SuperGPQA/GRE/MMLU
+  evals
+source: datasets/candidates/physics.yaml
+train_sources:
+- ref: phys_webinstruct
+  mix_weight_intent: 2
+  include_in_halo: false
+- ref: phys_megascience
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_physics
+  role: primary
+- ref: eval_science_general
+  role: guard
+- ref: eval_hle_diamond_physics
+  role: stretch
+- ref: eval_critpt
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: Filter by category/subject and convert to messages before Halo.

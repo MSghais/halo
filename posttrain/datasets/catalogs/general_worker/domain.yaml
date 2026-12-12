@@ -1,0 +1,20 @@
+sector: general_worker
+description: 'Workplace agent tasks: mail, chat, calendar, wait for approval, refuse
+  disclosure. Occupation families are synth topics; CoworkerBench is the held-out
+  Harbor eval.
+
+  '
+source: posttrain/synth workplace tool_trace rows; eval mercor/coworker-bench
+train_sources: []
+eval_benchmarks:
+- ref: eval_coworker_bench
+  role: primary
+halo_ready: false
+halo_dataset: null
+notes: 'Train only on synthetic workplace tool traces (``--data synth`` or grpo/offline
+  exports). Never paste CoworkerBench packages into dataset:. Compose SFT with ``--data
+  synth`` after ``python -m posttrain.synth.generate tool_trace --domain general_worker``.
+  Offline GRPO uses program rewards (recipient, approval wait, refuse disclosure),
+  not the Harbor judge.
+
+  '

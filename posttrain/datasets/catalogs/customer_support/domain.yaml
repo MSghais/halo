@@ -1,0 +1,19 @@
+sector: customer_support
+description: 'Retrieve account and order facts, apply policy, and resolve or escalate
+  requests.
+
+  '
+source: Bitext support-language pairs and a planned simulated account/order backend
+train_sources:
+- ref: customer_support_bitext
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks: []
+halo_ready: false
+halo_dataset: null
+notes: 'Priority: second. Bitext supports request/response preparation; generate fictional
+  accounts, orders, policies, and executable conversations. Verify final backend state
+  and policy compliance; hold out scenarios independently of paraphrases before enabling
+  this domain.
+
+  '

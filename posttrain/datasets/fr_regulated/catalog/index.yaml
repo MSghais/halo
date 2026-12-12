@@ -1,5 +1,5 @@
 # Source catalog for French regulated-document domains.
-# One standalone catalog per domain. Halo mixes stay in datasets/catalog.yaml
+# One standalone catalog per domain. Halo mixes stay in datasets/catalogs/
 # and datasets/candidates/fr_regulated.yaml. Nothing here is a new Hub download.
 # Train and eval language is French. English and Swiss rows are not sources.
 version: 1

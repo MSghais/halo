@@ -1,0 +1,26 @@
+sector: insurance
+description: French insurance open-book citation (Aurora Mutuelle seed)
+source: datasets/fr_regulated/
+train_sources:
+- ref: fr_insurance_train
+  mix_weight_intent: 3
+  include_in_halo: true
+- ref: hub_seed_code_assurances
+  include_in_halo: false
+- ref: insurance_eu_compliance
+  include_in_halo: false
+- ref: finance_nemotron
+  include_in_halo: false
+- ref: finance_nemotron_document_grounded
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_insurance_fr
+  role: primary
+- ref: eval_fr_retention_guard
+  role: guard
+- ref: eval_aa_omniscience_finance
+  role: stretch
+halo_ready: true
+halo_dataset:
+- posttrain/datasets/out/fr_regulated/insurance_train.jsonl
+notes: Seed volume; scale via teacher + code-assurances after verify.py.

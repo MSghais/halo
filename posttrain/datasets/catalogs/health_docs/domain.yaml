@@ -1,0 +1,23 @@
+sector: healthcare
+description: French health document terminology (no diagnosis)
+source: datasets/fr_regulated/
+train_sources:
+- ref: fr_health_docs_train
+  mix_weight_intent: 1
+  include_in_halo: true
+eval_benchmarks:
+- ref: eval_health_docs_fr
+  role: primary
+- ref: eval_fr_retention_guard
+  role: guard
+- ref: eval_aa_omniscience_health
+  role: stretch
+- ref: eval_hle_diamond_biology_medicine
+  role: stretch
+halo_ready: false
+halo_dataset:
+- posttrain/datasets/out/fr_regulated/health_docs_train.jsonl
+notes: 'Open-book citation on held-out documents. Clinical exams live on the medicine
+  domain.
+
+  '

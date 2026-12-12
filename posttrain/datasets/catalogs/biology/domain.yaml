@@ -1,0 +1,24 @@
+sector: science
+description: Biology SFT candidates (WebInstruct-verified, MegaScience) + SuperGPQA/MMLU-Pro/PubMedQA
+source: datasets/candidates/biology.yaml
+train_sources:
+- ref: bio_webinstruct
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: bio_megascience
+  mix_weight_intent: 2
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_biology
+  role: primary
+- ref: eval_wmdp_bio
+  role: monitor
+- ref: eval_science_general
+  role: guard
+- ref: eval_hle_diamond_biology_medicine
+  role: stretch
+- ref: eval_aa_omniscience_health
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: Biology knowledge only; WMDP-bio is reported as a hazard monitor, never a target.

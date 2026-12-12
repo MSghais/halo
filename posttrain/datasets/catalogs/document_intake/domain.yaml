@@ -1,0 +1,16 @@
+sector: public_admin
+description: 'Classify documents, extract facts, check requirements, and request missing
+  items.
+
+  '
+source: datasets/fr_regulated/ builders and fictional document packs
+train_sources: []
+eval_benchmarks: []
+halo_ready: false
+halo_dataset: null
+notes: 'Priority: first. Extend the French packs with fictional cases and explicit
+  checklists. Existing open-book QA rows are not intake trajectories. Build and verify
+  the source packs, then generate tool interactions and document-isolated holdouts
+  for missing items, contradictions, and citations.
+
+  '

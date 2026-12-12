@@ -73,7 +73,7 @@ posttrain/                  # lives inside halo-private (Halo competition fork)
 │       ├── models.yaml     # student / teacher registry (8B Instruct first)
 │       ├── configs/        # Halo YAMLs + templates/ + generated/ (gitignored)
 │       └── TRACK.md  POSTTRAINING.md
-├── datasets/               # catalog.yaml, candidates/, validate/convert, fixtures, out/ (gitignored)
+├── datasets/               # catalogs/, candidates/, validate/convert, fixtures, out/ (gitignored)
 ├── scripts/                # compose_config, launch_halo, local_sft, build_model_card
 ├── modal/                  # halo_app.py (train), release_app.py (eval/publish)
 ├── hub/                    # benchmarks.yaml, card template, tasks/<domain>/

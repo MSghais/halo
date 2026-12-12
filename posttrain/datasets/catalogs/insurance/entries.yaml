@@ -1,0 +1,106 @@
+entries:
+- id: hub_seed_code_assurances
+  domain: insurance
+  sector: insurance
+  task: statutory_seed
+  knowledge: french_insurance
+  status: repo_known
+  halo_ready: false
+  submission_ready: false
+  export: true
+  source_kind: huggingface
+  source: https://huggingface.co/datasets/louisbrulenaudet/code-assurances
+  language: fr
+  license: apache-2.0
+  train:
+    hf_path: louisbrulenaudet/code-assurances
+    revision: fb2b00061ba6f57658d0ae1ef40b848f6960cca4
+    split: train
+    format: articles
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Preserve article IDs, version and effective-date metadata and source attribution.
+  - Split article families and versions before generating training and evaluation
+    questions.
+  - Convert source passages to verified cited messages before enabling in Halo.
+  notes: 'French statutory passages for synthetic open-book QA, not ready-made QA
+    or policy wording. Keep fictional policy terms distinct from statutory rules.
+
+    '
+- id: insurance_eu_compliance
+  domain: insurance
+  sector: insurance
+  task: compliance_classification
+  knowledge: insurance_compliance
+  status: repo_known
+  halo_ready: false
+  submission_ready: false
+  export: true
+  source_kind: huggingface
+  source: https://huggingface.co/datasets/toolathon123/eu-insurance-compliance
+  language:
+  - en
+  - fr
+  - de
+  license: cc-by-4.0
+  train:
+    hf_path: toolathon123/eu-insurance-compliance
+    revision: 4583e66974839084c00f5f15fcf27f6df42fb8de
+    split: train
+    format: columns
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Inspect synthetic label quality and decode country and compliance ClassLabel values.
+  - Select French records explicitly for the French-only experiment.
+  - Hold out document and template families before conversion and evaluation.
+  - Add a classification converter and task evaluation before enabling in Halo.
+  notes: 'Multilingual synthetic insurance compliance classification. Keep as a separate
+    experimental arm; these labels do not establish citation QA correctness.
+
+    '
+- id: fr_insurance_train
+  domain: insurance
+  sector: insurance
+  task: open_book_citation_sft
+  knowledge: french_insurance
+  status: repo_known
+  halo_ready: true
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/
+  train:
+    local_path: datasets/fr_regulated/data/insurance/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/fr_regulated/insurance_train.jsonl
+  eval: null
+  notes: 'Aurora Mutuelle fictional pack. Expand later with louisbrulenaudet/code-assurances
+    (Apache-2.0). Exclude zelros/pj-* and Sujet-Financial-RAG-FR.
+
+    '
+- id: eval_insurance_fr
+  domain: insurance
+  sector: insurance
+  task: open_book_citation_eval
+  knowledge: french_insurance
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/ holdout docs
+  train: null
+  eval:
+  - benchmark: insurance_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 456
+  notes: Document-level holdout. Never train.

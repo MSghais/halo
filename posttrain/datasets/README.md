@@ -1,6 +1,6 @@
 # Datasets catalog (exportable)
 
-`catalog.yaml` is the only catalog compose, convert, and validate read. `candidates/` is an
+`catalogs/` is the only catalog compose, convert, and validate read. `candidates/` is an
 inventory and is never pasted into Halo.
 
 Self-contained train / eval map for Halo Competition recipes. **v1** lists Hub datasets
@@ -8,9 +8,11 @@ this tree already uses — no new Hub ids, no JEPA/H0 wiring.
 
 | File | Role |
 | --- | --- |
-| [`catalog.yaml`](catalog.yaml) | Active `entries[]` + `domains{}` (multi train/eval mixes) |
+| [`catalogs/`](catalogs/) | Active registry: index + one folder per domain mix |
+| [`catalogs/catalog.yaml`](catalogs/catalog.yaml) | Index (`version`, `standalone`, `includes`) |
+| [`catalogs/<domain>/`](catalogs/) | `entries.yaml` + `domain.yaml` for that mix |
 | [`candidates/`](candidates/) | Inventory YAMLs (`halo_ready: false`); never paste into Halo |
-| [`catalog_lib.py`](catalog_lib.py) | Shared load / `resolve_domain_halo_dataset` helpers |
+| [`catalog_lib.py`](catalog_lib.py) | Merge load / `resolve_domain_halo_dataset` helpers |
 | [`list_catalog.py`](list_catalog.py) | List / filter entries and domain mixes (needs PyYAML) |
 | [`validate.py`](validate.py) | CPU Halo data checks (columns, mix survival, length, contamination) |
 | [`convert.py`](convert.py) | alpaca / MetaMath / GSM8K-train → messages JSONL under `out/` |
@@ -67,10 +69,11 @@ split is named `train` (EnigmaEval). Local paths are tree-relative and are not b
 `export: true` identifies a Hub source, not a licence or redistribution approval.
 
 To promote a candidate, select its configuration, port the data transformation, pin and validate
-its source and held-out split, then register it in `catalog.yaml`. CPT/SSL, multimodal, preference
-and RL sources require their corresponding Halo method/data path; they are not automatically
-chat-SFT compatible. Candidate YAMLs preserve lab-style mix and preset provenance in
-`lab_configurations` and `source:` fields; after promotion, treat Halo fields as authoritative.
+its source and held-out split, then register it in `catalogs/<domain>/entries.yaml` and update
+that domain's `domain.yaml` mix. CPT/SSL, multimodal, preference and RL sources require their
+corresponding Halo method/data path; they are not automatically chat-SFT compatible. Candidate
+YAMLs preserve lab-style mix and preset provenance in `lab_configurations` and `source:` fields;
+after promotion, treat Halo fields as authoritative.
 
 ## Multiple datasets per domain
 
@@ -184,7 +187,7 @@ uv run --group local python datasets/convert.py --entry cyber_vuln_dpo -n 50 \
 Domains with `halo_ready: false` (for example `medicine`) cannot be composed until their
 train sources are messages on the Hub. `prepare.py` converts each source, drops eval
 overlap, publishes one public dataset per source, and writes `out/ready/<domain>.yaml`
-for compose. It does not edit `catalog.yaml`.
+for compose. It does not edit `catalogs/`.
 
 ```bash
 # full train splits (medicine ≈ 196k rows) — use --limit for a smoke

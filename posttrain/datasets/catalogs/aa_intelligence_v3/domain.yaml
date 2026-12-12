@@ -1,0 +1,31 @@
+sector: reasoning
+description: 'Artificial Analysis Intelligence Index v3 eval set (Sep-Dec 2025): MMLU-Pro,
+  GPQA Diamond, AIME 2025 and HLE (LLM-judged) through lm-eval; IFBench, LiveCodeBench,
+  SciCode, AA-LCR and tau2-Bench cataloged, not wired.
+
+  '
+source: artificialanalysis.ai/methodology/intelligence-benchmarking (version history)
+train_sources: []
+eval_benchmarks:
+- ref: eval_aa_v3_core
+  role: primary
+- ref: eval_aime25
+  role: primary
+- ref: eval_hle
+  role: secondary
+- ref: eval_ifbench
+  role: stretch
+- ref: eval_livecodebench
+  role: stretch
+- ref: eval_scicode
+  role: stretch
+- ref: eval_aa_lcr
+  role: stretch
+- ref: eval_tau2_telecom
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: 'Eval-only. HLE needs the Modal secret `llm-judge`. Report as "AA v3 eval set",
+  never as an AA Intelligence Index score.
+
+  '

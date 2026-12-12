@@ -1,0 +1,26 @@
+sector: privacy
+description: 'Inspect files, identify sensitive spans, redact, and verify the exported
+  documents.
+
+  '
+source: Gretel PII, Nemotron-PII, and planned synthetic document bundles
+train_sources:
+- ref: privacy_gretel_pii
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: privacy_nemotron_pii
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_privacy_gretel
+  role: primary
+- ref: eval_privacy_nemotron
+  role: secondary
+halo_ready: false
+halo_dataset: null
+notes: 'Priority: first. Pinned PII sources support entity-extraction preparation;
+  generate fictional document bundles with known sensitive spans and cross-document
+  identities. Add tool trajectories and held-out checks for missed PII, unnecessary
+  redaction, and identity consistency before enabling this domain.
+
+  '

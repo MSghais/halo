@@ -1,0 +1,223 @@
+entries:
+- id: sci_mot_science
+  domain: science
+  sector: science
+  task: sft_reasoning_traces
+  knowledge: general_science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: unresolved
+  revision: e55fa28006c0
+  train:
+    hf_path: open-r1/Mixture-of-Thoughts
+    subset: science
+    split: train
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: '172514 rows, 0.67 GB, messages format. Two blockers: the card has no licence
+    tag, and traces run ~2-3k tokens (> max_length 2048), so filter on num_tokens
+    into a local JSONL. Mixed science, no subject column, so it feeds the umbrella
+    only.
+
+    '
+- id: sci_openscience
+  domain: science
+  sector: science
+  task: sft_reasoning_traces
+  knowledge: general_science
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  revision: 7bd0437e4756
+  train:
+    hf_path: nvidia/OpenScience
+    subset: OS-Q3-235B-4
+    split: train
+    format: input_output
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'MCQ science with reasoning (input/output columns). Convert to messages.
+    Configs: OS-Q2.5-32B-4 (75720), OS-Q2.5-32B-10, OS-Q2.5-72B-10, OS-Q3-235B-4 (315579).
+
+    '
+- id: sci_webinstruct_chemistry
+  domain: science
+  sector: science
+  task: sft_short_answer
+  knowledge: chemistry
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Chemistry
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Chemistry lives in the science umbrella (no separate chemistry domain yet).
+- id: eval_science_general
+  domain: science
+  sector: science
+  task: science_knowledge_eval
+  knowledge: general_science
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_science) + lm-eval 0.4.13 sciq, openbookqa,
+    gpqa
+  train: null
+  eval:
+  - benchmark: supergpqa_science
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: discipline
+      equals: Science
+      exclude_field: Mathematics
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 7216
+    license: odc-by
+  - benchmark: gpqa_diamond_cot_zeroshot
+    tool: lm-eval
+    hf_path: Idavidrein/gpqa
+    subset: gpqa_diamond
+    split: train
+    train_policy: never
+    role: secondary
+    n_nominal: 198
+  - benchmark: sciq
+    tool: lm-eval
+    hf_path: allenai/sciq
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 1000
+  - benchmark: openbookqa
+    tool: lm-eval
+    hf_path: allenai/openbookqa
+    subset: main
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 500
+  notes: 'sciq/openbookqa are near ceiling for 3B+ models: guards, not claims. GPQA
+    is gated (accept terms on the Modal HF token''s account) and shared with the reasoning
+    domain.
+
+    '
+- id: eval_terminal_bench_science
+  domain: science
+  sector: science
+  task: agentic_science_workflow
+  knowledge: general_science
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: v0.1.0
+  source: https://huggingface.co/datasets/harborframework/terminal-bench-science
+  train: null
+  eval:
+  - benchmark: terminal_bench_science
+    tool: harbor
+    hf_path: harborframework/terminal-bench-science
+    split: test
+    train_policy: never
+    role: stretch
+    n_nominal: 70
+    per_field:
+      life: 19
+      physical: 17
+      mathematical: 17
+      engineering: 9
+      earth: 8
+  notes: 'Agentic terminal tasks (Docker per task): measures an agent + tools, not
+    a bare small model, and is not wired into release_app.py. Tasks ship tests/ and
+    solution/ (answer keys): never train or distill on them. The card calls the upstream
+    publication private during its preview round while the Hub API serves it publicly:
+    check with the upstream project before citing scores. Per-field slices could back
+    physics (17), engineering (9) and biology (life, 19) as a stretch eval.
+
+    '
+- id: eval_mmlu_pro_chemistry
+  domain: science
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: chemistry
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 mmlu_pro_chemistry (TIGER-Lab/MMLU-Pro)
+  train: null
+  eval:
+  - benchmark: mmlu_pro_chemistry
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 1132
+  notes: 'MMLU-Pro chemistry category (v3 constituent): 10-option generative, 5-shot
+    CoT.
+
+    '
+- id: eval_hle_diamond_chemistry
+  domain: science
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: chemistry
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: MIT
+  source: hub/tasks/aa_intelligence hle_diamond_chemistry
+  train: null
+  eval:
+  - benchmark: hle_diamond_chemistry
+    tool: lm-eval
+    hf_path: cais/hle-diamond
+    split: test
+    train_policy: never
+    role: primary
+  notes: 'HLE-Diamond questions with category == Chemistry.
+
+    '
+- id: eval_aa_omniscience_science
+  domain: science
+  sector: general
+  task: intelligence_index_eval
+  knowledge: science
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  source: hub/tasks/aa_intelligence aa_omniscience_science
+  train: null
+  eval:
+  - benchmark: aa_omniscience_science
+    tool: lm-eval
+    hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 60
+  notes: 'Omniscience questions with domain == Science Engineering and Mathematics:
+    too few for a per-domain score, a direction signal.
+
+    '

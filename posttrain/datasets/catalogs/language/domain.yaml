@@ -1,0 +1,14 @@
+sector: europe
+description: French eval suite + Scholar train
+source: eval_profiles french_smoke
+train_sources:
+- ref: language_scholar_fr
+  mix_weight_intent: 1
+  include_in_halo: true
+eval_benchmarks:
+- ref: french_bench_eval
+  role: primary
+halo_ready: true
+halo_dataset:
+- kurakurai/scholar@scholar_all
+notes: French Scholar train + FrenchBench eval.

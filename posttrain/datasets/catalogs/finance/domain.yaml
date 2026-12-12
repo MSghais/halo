@@ -1,0 +1,25 @@
+sector: finance
+description: Nemotron finance SFT + MMLU finance probes
+source: finetune_jobs finance-lora; eval_profiles finance
+train_sources:
+- ref: finance_nemotron
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: finance_nemotron_document_grounded
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_finance_mmlu
+  role: primary
+- ref: eval_mmlu_pro_finance
+  role: stretch
+- ref: eval_aa_omniscience_finance
+  role: stretch
+- ref: eval_aa_briefcase_lite
+  role: stretch
+- ref: eval_gdp_pdf
+  role: stretch
+- ref: eval_aa_lcr
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: Prepare messages before Halo.

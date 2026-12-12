@@ -1,0 +1,40 @@
+sector: software
+description: Python instruct train + HumanEval/MBPP eval
+source: finetune_jobs coding-lora; eval_profiles code
+train_sources:
+- ref: code_opencodeinstruct
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: code_opencodeinstruct_clean
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_humaneval
+  role: primary
+- ref: eval_mbpp
+  role: secondary
+- ref: eval_code_plus
+  role: secondary
+- ref: eval_cruxeval
+  role: secondary
+- ref: eval_mmlu_pro_cs
+  role: guard
+- ref: eval_livecodebench
+  role: stretch
+- ref: eval_scicode
+  role: stretch
+- ref: eval_terminal_bench
+  role: stretch
+- ref: eval_hle_diamond_computer_science
+  role: stretch
+- ref: eval_aa_omniscience_software
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: 'Mix: one of code_opencodeinstruct (score_slice convert) or code_opencodeinstruct_clean
+  — not both, never the raw 5M. Harbor (ultraterminal_hard / coding) is seeds then
+  synth template --seeds; the solution JSONL is excluded. Code evals execute model
+  code inside the Modal eval container. HumanEval (n=164) is small for a primary;
+  CRUXEval (n=800) is the candidate replacement once the owner freezes the task. Score
+  with HumanEval and MBPP. Skip usage=quarantine_only and pool=dev_panel_100.
+
+  '

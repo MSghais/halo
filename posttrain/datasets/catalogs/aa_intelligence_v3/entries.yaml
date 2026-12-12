@@ -1,0 +1,31 @@
+entries:
+- id: eval_aa_v3_core
+  domain: aa_intelligence_v3
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: reasoning
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 mmlu_pro, gpqa_diamond_cot_zeroshot
+  train: null
+  eval:
+  - benchmark: mmlu_pro
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 12032
+  - benchmark: gpqa_diamond_cot_zeroshot
+    tool: lm-eval
+    hf_path: Idavidrein/gpqa
+    subset: gpqa_diamond
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 198
+  notes: 'The v3 constituents already run by the reasoning domain. mmlu_pro is hours
+    on one H100. GPQA is gated (accept terms on the Modal HF token''s account).
+
+    '

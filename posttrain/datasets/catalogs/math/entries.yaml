@@ -1,0 +1,198 @@
+entries:
+- id: math_gsm8k_train
+  domain: math
+  sector: education
+  task: word_problems
+  knowledge: grade_school_math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/benchmark_datasets.yaml (openai/gsm8k)
+  train:
+    hf_path: openai/gsm8k
+    subset: main
+    split: train
+    format: prompt
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: Train split only. Never merge with math_gsm8k_test.
+- id: math_gsm8k_test
+  domain: math
+  sector: education
+  task: word_problems_eval
+  knowledge: grade_school_math
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/benchmark_datasets.yaml (openai/gsm8k)
+  train: null
+  eval:
+  - benchmark: gsm8k
+    tool: lm-eval
+    profile_hint: math
+    hf_path: openai/gsm8k
+    subset: main
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 1319
+  notes: 'Eval-only. Brainstorm flags ~GSM8K noise floor as crowded / high-variance
+    for a 10-day ~1 GB entry — size n before freezing as primary.
+
+    '
+- id: math_openr1
+  domain: math
+  sector: education
+  task: math_reasoning_traces
+  knowledge: competition_math_traces
+  status: repo_known
+  halo_ready: true
+  export: true
+  source: labs/configs/math_datasets.yaml (openr1_math_220k)
+  train:
+    hf_path: open-r1/OpenR1-Math-220k
+    subset: default
+    split: train
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset: open-r1/OpenR1-Math-220k
+  eval: null
+  notes: Prefer default subset (~94k). Halo-messages ready.
+- id: math_metamath
+  domain: math
+  sector: education
+  task: math_nl_cot
+  knowledge: grade_school_math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/datasets_presets.yaml (math-lora-multi)
+  train:
+    hf_path: meta-math/MetaMathQA
+    split: train
+    format: prompt
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Prompt/response (query/response). Convert before Halo. Weight 3 in math-lora-multi.
+- id: math_hendrycks_algebra
+  domain: math
+  sector: education
+  task: competition_math
+  knowledge: competition_math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/math_datasets.yaml (hendrycks_math); datasets_presets math-lora-multi
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: algebra
+    split: train
+    format: prompt
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: Train split only. Never use hendrycks test in SFT.
+- id: math_hendrycks_geometry
+  domain: math
+  sector: education
+  task: competition_math
+  knowledge: competition_math
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/datasets_presets.yaml (math-lora-multi)
+  train:
+    hf_path: EleutherAI/hendrycks_math
+    subset: geometry
+    split: train
+    format: prompt
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: Train split only.
+- id: eval_math_500
+  domain: math
+  sector: education
+  task: competition_math_eval
+  knowledge: competition_math
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: labs/configs/math_datasets.yaml (math_500); packages/evals benchmark_datasets.yaml
+  train: null
+  eval:
+  - benchmark: math_500
+    tool: slm-benchmark
+    hf_path: HuggingFaceH4/MATH-500
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 500
+  notes: Eval-only MATH subset.
+- id: eval_mmlu_pro_math
+  domain: math
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: math
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 mmlu_pro_math (TIGER-Lab/MMLU-Pro)
+  train: null
+  eval:
+  - benchmark: mmlu_pro_math
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 1351
+  notes: 'MMLU-Pro math category (v3 constituent): 10-option generative, 5-shot CoT.
+
+    '
+- id: eval_aime25
+  domain: math
+  sector: education
+  task: intelligence_index_eval
+  knowledge: math
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 aime25 (math-ai/aime25)
+  train: null
+  eval:
+  - benchmark: aime25
+    tool: lm-eval
+    hf_path: math-ai/aime25
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 30
+  notes: '30 problems, up to 32k generated tokens each: noisy and slow, read it over
+    seeds.
+
+    '
+- id: eval_hle_diamond_math
+  domain: math
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: math
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: MIT
+  source: hub/tasks/aa_intelligence hle_diamond_math
+  train: null
+  eval:
+  - benchmark: hle_diamond_math
+    tool: lm-eval
+    hf_path: cais/hle-diamond
+    split: test
+    train_policy: never
+    role: primary
+  notes: 'HLE-Diamond questions with category == Math.
+
+    '

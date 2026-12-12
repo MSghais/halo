@@ -57,7 +57,7 @@ class PackTests:
         needle = f"n_nominal: {len(self.eval)}"
         catalogs = (
             DATASETS / "fr_regulated" / "catalog" / f"{self.domain}.yaml",
-            DATASETS / "catalog.yaml",
+            DATASETS / "catalogs" / self.domain / "entries.yaml",
             DATASETS / "candidates" / "fr_regulated.yaml",
         )
         for path in catalogs:

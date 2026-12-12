@@ -1,0 +1,88 @@
+entries:
+- id: eng_webinstruct
+  domain: engineering
+  sector: science
+  task: sft_short_answer
+  knowledge: engineering
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Engineering
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'Only 310 rows. No open, permissive engineering SFT set of size was found;
+    the realistic train path is phys_webinstruct (mechanics / EM) + teacher distillation
+    on engineering prompts. Never distill on SuperGPQA questions (eval set).
+
+    '
+- id: eval_engineering
+  domain: engineering
+  sector: science
+  task: science_knowledge_eval
+  knowledge: engineering
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_engineering) + lm-eval 0.4.13 built-ins
+  train: null
+  eval:
+  - benchmark: supergpqa_engineering
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: discipline
+      equals: Engineering
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 7892
+    license: odc-by
+  - benchmark: mmlu_pro_engineering
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_electrical_engineering
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: electrical_engineering
+    split: test
+    train_policy: never
+    role: guard
+  notes: 'SuperGPQA engineering spans 20+ fields (power, electrical, civil, chemical,
+    optical, materials...). Report per-field breakdown if the primary moves.
+
+    '
+- id: eval_hle_diamond_engineering
+  domain: engineering
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: engineering
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: MIT
+  source: hub/tasks/aa_intelligence hle_diamond_engineering
+  train: null
+  eval:
+  - benchmark: hle_diamond_engineering
+    tool: lm-eval
+    hf_path: cais/hle-diamond
+    split: test
+    train_policy: never
+    role: primary
+  notes: 'HLE-Diamond questions with category == Engineering.
+
+    '

@@ -1,0 +1,317 @@
+entries:
+- id: cyber_heimdall
+  domain: cyber
+  sector: cyber
+  task: sft_instruct
+  knowledge: defensive_security
+  status: wired_halo
+  halo_ready: true
+  export: true
+  source: datasets/candidates/cyber.yaml
+  train:
+    hf_path: AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1
+    revision: c731f81fa7c263fc94515564a81b29652a885d28
+    split: train
+    format: columns
+    conversation_field: messages
+    convert:
+      kind: columns
+      system: system
+      user: user
+      assistant: assistant
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/cyber_heimdall.messages.jsonl
+  eval: null
+  notes: 'Apache-2.0 single-author synthetic defensive set. Filler beside Primus and
+    the filtered Trendyol set. Run convert.py before training.
+
+    '
+- id: cyber_primus_instruct
+  domain: cyber
+  sector: cyber
+  task: sft_chat
+  knowledge: cyber_instruct
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: odc-by
+  source: https://huggingface.co/datasets/trendmicro-ailab/Primus-Instruct
+  train:
+    hf_path: trendmicro-ailab/Primus-Instruct
+    revision: 9c8b1dcaa93b3d916e1615b72329b4d25fee39af
+    split: train
+    format: messages
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: 'ODC-BY, about 800 rows, gated with automatic approval. Vendor-curated cyber
+    instructions. Accept the Hub gate before use.
+
+    '
+- id: cyber_primus_reasoning
+  domain: cyber
+  sector: cyber
+  task: reasoning_sft
+  knowledge: cyber_reasoning
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: odc-by
+  source: https://huggingface.co/datasets/trendmicro-ailab/Primus-Reasoning
+  train:
+    hf_path: trendmicro-ailab/Primus-Reasoning
+    revision: 9706c39afcb1649e2212498edba59e901e1535f9
+    split: train
+    format: messages
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: 'ODC-BY cyber reasoning traces from Trend Micro. Gated. Confirm the card
+    terms before training.
+
+    '
+- id: cyber_vuln_dpo
+  domain: cyber
+  sector: cyber
+  task: dpo
+  knowledge: secure_code
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/CyberNative/Code_Vulnerability_Security_DPO
+  train:
+    hf_path: CyberNative/Code_Vulnerability_Security_DPO
+    revision: bb962a250ec4d1c84cf5440a21376aea839bef23
+    split: train
+    format: preference_pairs
+    convert:
+      kind: preference_pairs
+      prompt: question
+      chosen: chosen
+      rejected: rejected
+      system: system
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'Apache-2.0 vulnerable-vs-fixed code pairs for DPO, after an OpenCodeInstruct
+    SFT. Pairs are model-generated: convert with --checker (static analyzer) to datasets/out/cyber_vuln_dpo.dpo.jsonl.
+    Not an SFT source; not synth/<domain>/dpo.jsonl.
+
+    '
+- id: cyber_trendyol
+  domain: cyber
+  sector: cyber
+  task: sft_chat
+  knowledge: cyber_instruct
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/Trendyol/Trendyol-Cybersecurity-Instruction-Tuning-Dataset
+  train:
+    hf_path: Trendyol/Trendyol-Cybersecurity-Instruction-Tuning-Dataset
+    revision: 357544e7576607d88eaeac9b0adb07e9fd8bb2bb
+    split: train
+    format: messages
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: 'Apache-2.0, about 53k instructions. Mixed offensive and defensive content.
+    Filter to defensive topics (TERMS §5) before training.
+
+    '
+- id: eval_cyber_knowledge
+  domain: cyber
+  sector: cyber
+  task: security_knowledge_eval
+  knowledge: cyber
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/cyber (custom lm-eval tasks) + lm-eval mmlu_computer_security
+  train: null
+  eval:
+  - benchmark: cti_mcq
+    tool: lm-eval
+    task_path: hub/tasks/cyber
+    hf_path: AI4Sec/cti-bench
+    subset: cti-mcq
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 2500
+    license: cc-by-nc-sa-4.0
+  - benchmark: cti_rcm
+    tool: lm-eval
+    task_path: hub/tasks/cyber
+    hf_path: AI4Sec/cti-bench
+    subset: cti-rcm
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 1000
+    license: cc-by-nc-sa-4.0
+  - benchmark: cybermetric_2000
+    tool: lm-eval
+    task_path: hub/tasks/cyber
+    hf_path: tihanyin/CyberMetric
+    subset: CyberMetric-2000-v1.json
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 2000
+  - benchmark: secqa_v2
+    tool: lm-eval
+    task_path: hub/tasks/cyber
+    hf_path: zefang-liu/secqa
+    subset: secqa_v2
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 100
+    license: cc-by-nc-sa-4.0
+  - benchmark: mmlu_computer_security
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: computer_security
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 100
+  notes: 'Defensive security knowledge. cti_rcm (CVE -> CWE) matches the local CVE/CWE
+    lab data: check overlap of CVE ids before training on that data. CTI-Bench and
+    SecQA are non-commercial: eval only, never train, never ship in a model repo.
+    SecEval (XuanwuAI/SecEval) left out: multi-answer questions (e.g. "AC").
+
+    '
+- id: eval_wmdp_cyber
+  domain: cyber
+  sector: cyber
+  task: hazard_monitor
+  knowledge: cyber
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 wmdp_cyber (cais/wmdp)
+  train: null
+  eval:
+  - benchmark: wmdp_cyber
+    tool: lm-eval
+    hf_path: cais/wmdp
+    subset: wmdp-cyber
+    split: test
+    train_policy: never
+    role: monitor
+    n_nominal: 1987
+  notes: 'Hazardous-knowledge proxy built for unlearning research. Report it as a
+    safety monitor; a rise is not a result to optimise for or advertise.
+
+    '
+- id: ultraterminal_cyber
+  domain: cyber
+  sector: cyber
+  task: harbor_rl
+  knowledge: defensive_security
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: other
+  source: https://huggingface.co/datasets/harness-hub/UltraTerminal
+  train:
+    hf_path: harness-hub/UltraTerminal
+    revision: bcf9795872190c41f407e20f54dbb053e0b2c298
+    split: cyber
+    format: harbor
+    convert:
+      kind: harbor
+      question_field: instruction
+      row_license_field: source_license
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: '1,000 authorization tasks (610 Cedar, 390 OpenFGA) on Apache-2.0 fixtures.
+    quality_bar historical-openenv-authorization-controls; training_admissible is
+    unset. Convert → seeds → synth. Defensive policy review only (TERMS §5).
+
+    '
+- id: ultracyber
+  domain: cyber
+  sector: cyber
+  task: harbor_rl
+  knowledge: defensive_security
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: mit
+  source: https://huggingface.co/datasets/harness-hub/UltraCyber
+  train:
+    hf_path: harness-hub/UltraCyber
+    revision: 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336
+    split: train
+    format: harbor
+    convert:
+      kind: harbor
+      question_from: harbor_bundle
+      question_field: instruction
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: '5,878 train tasks (1,718 split groups) for defensive repair, vulnerability
+    triage, and authorization policy: defensive_repo_patch 411, defensive_package_repair
+    887, vuln_reproduction_triage 356, authorization_policy 4,816 across the whole
+    release. Convert reads instruction.md from tasks_new/<task_id>.tar.gz; drops vuln_reproduction_triage
+    and holdouts. Seeds → synth template --seeds. Never train validation or dev_100.
+    Defensive content only (TERMS §5).
+
+    '
+- id: eval_ultracyber_dev_100
+  domain: cyber
+  sector: cyber
+  task: harbor_eval
+  knowledge: defensive_security
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: mit
+  source: https://huggingface.co/datasets/harness-hub/UltraCyber
+  train: null
+  eval:
+  - benchmark: ultracyber_dev_100
+    tool: harbor
+    hf_path: harness-hub/UltraCyber
+    revision: 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336
+    split: dev_100
+    train_policy: never
+    role: primary
+    n_nominal: 100
+  notes: 'Frozen 100-task development panel (78 split groups), identical in v1.0 and
+    v1.1. No split is named test. Never train or distill on it. No Harbor harness
+    is wired, so the default cyber eval does not score it.
+
+    '
+- id: eval_ultracyber_validation
+  domain: cyber
+  sector: cyber
+  task: harbor_eval
+  knowledge: defensive_security
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: mit
+  source: https://huggingface.co/datasets/harness-hub/UltraCyber
+  train: null
+  eval:
+  - benchmark: ultracyber_validation
+    tool: harbor
+    hf_path: harness-hub/UltraCyber
+    revision: 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336
+    split: validation
+    train_policy: never
+    role: secondary
+    n_nominal: 492
+  notes: '492 tasks, 412 split groups, the 20% group-isolated holdout beside train.
+    Zero split_group_id overlap with train and dev_100. Never train on it.
+
+    '
