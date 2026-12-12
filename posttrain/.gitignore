@@ -34,3 +34,5 @@ __pycache__/
 # small_train tables (re-generate with modal_app.py::report)
 small_train/results/
 small_train/runs/
+/trackio-halo/
+/trackio-modal

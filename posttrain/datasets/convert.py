@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert alpaca / MetaMath / GSM8K-train style Hub rows into Halo messages JSONL.
+"""Convert Hub rows into Halo messages / seeds / preference JSONL.
 
 Output lands under gitignored datasets/out/. Do NOT flip catalog halo_ready until
 validate.py PASSes on the converted file.
@@ -15,16 +15,29 @@ Agent traces (train.format: claude_code_events) — one Hub session file per row
     uv run --group local python datasets/convert.py --entry agent_mimo_cc_traces -n 0
     uv run --group local python datasets/convert.py --entry agent_security_audits -n 300 \
         --max-tool-result-chars 1500 --max-total-chars 24000
+
+Harbor inventories (format: harbor) — instruction-only seeds by default:
+    uv run --group local python datasets/convert.py --entry ultracyber -n 200
+    uv run --group local python datasets/convert.py --entry ultraterminal_hard -n 200 --with-solution
+
+Preference pairs (format: preference_pairs) — requires a checker command:
+    uv run --group local python datasets/convert.py --entry cyber_vuln_dpo -n 50 \\
+        --checker 'python checkers/keep_all.py'
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import importlib.util
 import json
+import shlex
+import subprocess
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 try:
     import yaml
@@ -38,9 +51,13 @@ if str(DATASETS_DIR) not in sys.path:
 
 import agent_traces  # noqa: E402
 import contamination  # noqa: E402
+import harbor as harbor_mod  # noqa: E402
+import prepare as prepare_mod  # noqa: E402
 
 CATALOG_PATH = DATASETS_DIR / "catalog.yaml"
 OUT_DIR = DATASETS_DIR / "out"
+REVIEW_REQUIRED = "review_required"
+DEFAULT_SCORE_SLICE_CAP = 50_000
 
 
 def load_catalog() -> dict:
@@ -190,14 +207,24 @@ def converter_from_spec(spec: dict) -> Callable[[dict], dict[str, Any]]:
     return convert
 
 
+SPECIAL_CONVERT_KINDS = frozenset({"harbor", "preference_pairs", "score_slice"})
+
+
 def detect_converter(entry: dict) -> Callable[[dict], dict[str, Any]]:
     eid = entry.get("id")
-    spec = (entry.get("train") or {}).get("convert")
+    train = entry.get("train") or {}
+    spec = train.get("convert") or {}
+    kind = str(spec.get("kind") or "").strip()
+    fmt = str(train.get("format") or "").strip()
+    if kind in SPECIAL_CONVERT_KINDS or fmt in {"harbor", "preference_pairs"}:
+        raise ValueError(
+            f"entry {eid!r} uses specialized convert kind {kind or fmt!r}; "
+            "call convert_entry / convert_harbor / convert_preference_pairs / convert_score_slice"
+        )
     if spec:
         return converter_from_spec(spec)
     if eid in CONVERTERS:
         return CONVERTERS[eid]
-    fmt = (entry.get("train") or {}).get("format")
     if fmt == "alpaca":
         return alpaca_to_messages
     if eid and "gsm8k" in eid:
@@ -333,6 +360,352 @@ def convert_agent_traces(
     return out_path
 
 
+def _convert_spec(entry: dict) -> dict:
+    return dict((entry.get("train") or {}).get("convert") or {})
+
+
+def _seed_id(question: str, *, prefix: str) -> str:
+    return f"{prefix}-" + hashlib.sha256(question.encode()).hexdigest()[:10]
+
+
+def _as_messages(user: str, assistant: str, *, system: str | None = None) -> dict[str, Any]:
+    messages: list[dict[str, str]] = []
+    if system and system.strip():
+        messages.append({"role": "system", "content": system.strip()})
+    messages.append({"role": "user", "content": user})
+    messages.append({"role": "assistant", "content": assistant})
+    return {"messages": messages}
+
+
+def _parse_score(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def convert_harbor(
+    entry: dict,
+    *,
+    n: int | None,
+    out_dir: Path,
+    with_solution: bool = False,
+    stream_rows_fn: Callable[..., list[dict]] | None = None,
+    instruction_reader: Callable[[str], str | None] | None = None,
+    solution_reader: Callable[[str], str | None] | None = None,
+) -> Path:
+    """Write instruction-only seeds; optionally a separate solution messages JSONL."""
+    entry_id = entry["id"]
+    train = entry.get("train") or {}
+    spec = _convert_spec(entry)
+    prepare_mod.require_publishable_license(entry_id, entry.get("license"))
+    hf_path = train["hf_path"]
+    revision = train.get("revision") or entry.get("revision")
+    split = train.get("split") or "train"
+    question_from = str(spec.get("question_from") or "").strip() or None
+    row_license_field = str(spec.get("row_license_field") or "").strip() or None
+    question_field = str(spec.get("question_field") or "instruction")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    seeds_path = out_dir / f"{entry_id}.seeds.jsonl"
+    solution_path = out_dir / f"{entry_id}.solution.messages.jsonl"
+
+    stream = stream_rows_fn or stream_rows
+    # Cap streaming only when n is set; holdouts are dropped after the stream.
+    rows = stream(hf_path, split=split, subset=train.get("subset"), n=None, revision=revision)
+    if instruction_reader is None and question_from == harbor_mod.HARBOR_BUNDLE:
+        instruction_reader = harbor_mod.build_harbor_bundle_reader(
+            hf_path, revision, log=lambda msg: print(msg, file=sys.stderr)
+        )
+    if with_solution and solution_reader is None:
+        solution_reader = harbor_mod.build_harbor_bundle_reader(
+            hf_path, revision, log=lambda msg: print(msg, file=sys.stderr), read_solution=True
+        )
+
+    counts = {
+        "written": 0,
+        "excluded": 0,
+        "skipped_empty": 0,
+        "skipped_license": 0,
+        "skipped_no_archive": 0,
+        "skipped_solution": 0,
+        "solution_written": 0,
+    }
+    prefix = entry_id.split("_", 1)[0][:4]
+    sol_cm = solution_path.open("w", encoding="utf-8") if with_solution else contextlib.nullcontext()
+    with seeds_path.open("w", encoding="utf-8") as f_seeds, sol_cm as f_sol:
+        for row in rows:
+            if harbor_mod.row_excluded_from_train(row):
+                counts["excluded"] += 1
+                continue
+            task_id = str(row.get("task_id") or "").strip()
+            if question_from == harbor_mod.HARBOR_BUNDLE:
+                question = (instruction_reader(task_id) or "").strip() if instruction_reader else ""
+                if not question:
+                    counts["skipped_no_archive"] += 1
+                    continue
+            else:
+                question = str(row.get(question_field) or "").strip()
+                if not question:
+                    counts["skipped_empty"] += 1
+                    continue
+            license_label = entry.get("license")
+            if row_license_field:
+                row_license = str(row.get(row_license_field) or "").strip()
+                if row_license:
+                    license_label = row_license
+            try:
+                license_label = prepare_mod.require_publishable_license(entry_id, license_label)
+            except ValueError:
+                counts["skipped_license"] += 1
+                continue
+            seed = {
+                "id": _seed_id(question, prefix=prefix),
+                "question": question,
+                "gold": "",
+                "task_id": task_id or None,
+                "pool": row.get("pool"),
+                "license": license_label,
+                "revision": revision,
+                "source": {
+                    "hub": hf_path,
+                    "split": split,
+                    "revision": revision,
+                    "task_id": task_id or None,
+                    "license": license_label,
+                },
+            }
+            f_seeds.write(json.dumps(seed, ensure_ascii=False) + "\n")
+            counts["written"] += 1
+            if with_solution and f_sol is not None and solution_reader is not None and task_id:
+                solution = (solution_reader(task_id) or "").strip()
+                if not solution:
+                    counts["skipped_solution"] += 1
+                else:
+                    f_sol.write(
+                        json.dumps(_as_messages(question, solution), ensure_ascii=False) + "\n"
+                    )
+                    counts["solution_written"] += 1
+            if n is not None and counts["written"] >= n:
+                break
+
+    meta = {
+        "entry_id": entry_id,
+        "hf_path": hf_path,
+        "split": split,
+        "revision": revision,
+        "n_requested": n,
+        "counts": counts,
+        "output": str(seeds_path),
+        "solution_output": str(solution_path) if with_solution else None,
+        "halo_ready_note": (
+            "Seeds are instruction-only. Run synth template --seeds on this file for judged "
+            "assistant turns. The solution JSONL is not a Halo mix; do not set halo_dataset."
+        ),
+    }
+    meta_path = out_dir / f"{entry_id}.seeds.meta.json"
+    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(meta, indent=2, sort_keys=True))
+    return seeds_path
+
+
+def _run_checker(checker: str, payload: Mapping[str, Any]) -> bool:
+    argv = shlex.split(checker)
+    if not argv:
+        raise ValueError("--checker must be a non-empty command")
+    proc = subprocess.run(
+        argv,
+        input=json.dumps(payload, ensure_ascii=False),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def convert_preference_pairs(
+    entry: dict,
+    *,
+    n: int | None,
+    out_dir: Path,
+    checker: str | None,
+    stream_rows_fn: Callable[..., list[dict]] | None = None,
+) -> Path:
+    """Write Halo DPO rows after a checker keeps the pair. Separate from synth DPO exports."""
+    entry_id = entry["id"]
+    train = entry.get("train") or {}
+    spec = _convert_spec(entry)
+    if not checker:
+        raise ValueError(
+            f"{entry_id}: preference convert requires --checker <command> "
+            "(reads one pair JSON on stdin; exit 0 to keep)"
+        )
+    prepare_mod.require_publishable_license(entry_id, entry.get("license"))
+    prompt_col = str(spec.get("prompt") or "question")
+    chosen_col = str(spec.get("chosen") or "chosen")
+    rejected_col = str(spec.get("rejected") or "rejected")
+    system_col = str(spec.get("system") or "").strip() or None
+    hf_path = train["hf_path"]
+    revision = train.get("revision") or entry.get("revision")
+    split = train.get("split") or "train"
+    stream = stream_rows_fn or stream_rows
+    rows = stream(hf_path, split=split, subset=train.get("subset"), n=n, revision=revision)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{entry_id}.dpo.jsonl"
+    counts = {"written": 0, "skipped_empty": 0, "skipped_identical": 0, "checker_rejected": 0}
+    with out_path.open("w", encoding="utf-8") as fh:
+        for i, row in enumerate(rows):
+            prompt = str(row.get(prompt_col) or "").strip()
+            chosen = str(row.get(chosen_col) or "").strip()
+            rejected = str(row.get(rejected_col) or "").strip()
+            system = str(row.get(system_col) or "").strip() if system_col else ""
+            if not prompt or not chosen or not rejected:
+                counts["skipped_empty"] += 1
+                continue
+            if chosen == rejected:
+                counts["skipped_identical"] += 1
+                continue
+            payload = {
+                "id": str(row.get("id") or f"{entry_id}-{i}"),
+                "prompt": prompt,
+                "chosen": chosen,
+                "rejected": rejected,
+                "system": system,
+                "lang": row.get("lang"),
+                "vulnerability": row.get("vulnerability"),
+            }
+            if not _run_checker(checker, payload):
+                counts["checker_rejected"] += 1
+                continue
+            prompt_msgs: list[dict[str, str]] = []
+            if system:
+                prompt_msgs.append({"role": "system", "content": system})
+            prompt_msgs.append({"role": "user", "content": prompt})
+            dpo_row = {
+                "id": payload["id"],
+                "prompt": prompt_msgs,
+                "chosen": [{"role": "assistant", "content": chosen}],
+                "rejected": [{"role": "assistant", "content": rejected}],
+            }
+            fh.write(json.dumps(dpo_row, ensure_ascii=False) + "\n")
+            counts["written"] += 1
+    meta = {
+        "entry_id": entry_id,
+        "hf_path": hf_path,
+        "split": split,
+        "revision": revision,
+        "columns": {
+            "prompt": prompt_col,
+            "chosen": chosen_col,
+            "rejected": rejected_col,
+            "system": system_col,
+        },
+        "n_requested": n,
+        "counts": counts,
+        "output": str(out_path),
+        "halo_ready_note": (
+            "DPO JSONL is separate from datasets/out/synth/<domain>/dpo.jsonl. "
+            "Do not set halo_dataset until a reviewed checker keep is wired."
+        ),
+    }
+    meta_path = out_dir / f"{entry_id}.dpo.meta.json"
+    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(meta, indent=2, sort_keys=True))
+    return out_path
+
+
+def convert_score_slice(
+    entry: dict,
+    *,
+    n: int | None,
+    out_dir: Path,
+    stream_rows_fn: Callable[..., list[dict]] | None = None,
+) -> Path:
+    """Keep a high-score slice of an input/output Hub set as messages. Refuses a full dump."""
+    entry_id = entry["id"]
+    train = entry.get("train") or {}
+    spec = _convert_spec(entry)
+    prepare_mod.require_publishable_license(entry_id, entry.get("license"))
+    if n is None:
+        raise ValueError(
+            f"{entry_id}: refuse full dump; pass -n <cap> (at most {DEFAULT_SCORE_SLICE_CAP})"
+        )
+    if n > DEFAULT_SCORE_SLICE_CAP:
+        raise ValueError(
+            f"{entry_id}: -n {n} exceeds score-slice cap {DEFAULT_SCORE_SLICE_CAP}"
+        )
+    user_col = str(spec.get("user") or "input")
+    assistant_col = str(spec.get("assistant") or "output")
+    score_field = str(spec.get("score_field") or "average_test_score")
+    min_score = float(spec.get("min_score") if spec.get("min_score") is not None else 1.0)
+    status_field = str(spec.get("status_field") or "").strip() or None
+    status_ok = str(spec.get("status_ok") or "").strip() or None
+    hf_path = train["hf_path"]
+    revision = train.get("revision") or entry.get("revision")
+    split = train.get("split") or "train"
+    stream = stream_rows_fn or stream_rows
+    # Stream more than n so score filtering can still fill the cap.
+    scan = max(n * 20, n)
+    rows = stream(hf_path, split=split, subset=train.get("subset"), n=scan, revision=revision)
+    if rows:
+        missing = {score_field, user_col, assistant_col} - set(rows[0].keys())
+        if missing:
+            raise ValueError(
+                f"{entry_id}: pinned rows lack columns {sorted(missing)}; "
+                f"have {sorted(rows[0].keys())}"
+            )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{entry_id}.messages.jsonl"
+    counts = {"written": 0, "scanned": 0, "skipped_score": 0, "skipped_empty": 0, "skipped_status": 0}
+    with out_path.open("w", encoding="utf-8") as fh:
+        for row in rows:
+            counts["scanned"] += 1
+            user = str(row.get(user_col) or "").strip()
+            assistant = str(row.get(assistant_col) or "").strip()
+            if not user or not assistant:
+                counts["skipped_empty"] += 1
+                continue
+            if status_field and status_ok is not None:
+                if str(row.get(status_field) or "").strip() != status_ok:
+                    counts["skipped_status"] += 1
+                    continue
+            score = _parse_score(row.get(score_field))
+            if score is None or score < min_score:
+                counts["skipped_score"] += 1
+                continue
+            fh.write(json.dumps(_as_messages(user, assistant), ensure_ascii=False) + "\n")
+            counts["written"] += 1
+            if counts["written"] >= n:
+                break
+    meta = {
+        "entry_id": entry_id,
+        "hf_path": hf_path,
+        "split": split,
+        "revision": revision,
+        "score_field": score_field,
+        "min_score": min_score,
+        "status_field": status_field,
+        "status_ok": status_ok,
+        "columns": {"user": user_col, "assistant": assistant_col},
+        "n_requested": n,
+        "counts": counts,
+        "output": str(out_path),
+        "halo_ready_note": (
+            "High-score slice only. Validate before flipping halo_ready; never train the raw 5M."
+        ),
+    }
+    meta_path = out_dir / f"{entry_id}.messages.meta.json"
+    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(meta, indent=2, sort_keys=True))
+    return out_path
+
+
 def convert_entry(
     entry_id: str,
     *,
@@ -340,12 +713,22 @@ def convert_entry(
     out_dir: Path,
     opts: "agent_traces.RenderOptions | None" = None,
     heldout_frac: float = 0.05,
+    with_solution: bool = False,
+    checker: str | None = None,
+    stream_rows_fn: Callable[..., list[dict]] | None = None,
+    instruction_reader: Callable[[str], str | None] | None = None,
+    solution_reader: Callable[[str], str | None] | None = None,
 ) -> Path:
     catalog = load_catalog()
     entry = entry_by_id(catalog, entry_id)
     train = entry.get("train") or {}
     if not train.get("hf_path"):
         raise ValueError(f"{entry_id} has no train.hf_path")
+    policy = str(train.get("train_policy") or "")
+    if policy == REVIEW_REQUIRED:
+        raise ValueError(
+            f"{entry_id}: train_policy is {REVIEW_REQUIRED!r}; refuse convert until reviewed"
+        )
     if train.get("format") == agent_traces.FORMAT:
         return convert_agent_traces(
             entry,
@@ -354,13 +737,38 @@ def convert_entry(
             opts=opts or agent_traces.RenderOptions(),
             heldout_frac=heldout_frac,
         )
+    spec = _convert_spec(entry)
+    kind = str(spec.get("kind") or "").strip()
+    fmt = str(train.get("format") or "").strip()
+    if kind == "harbor" or fmt == "harbor":
+        return convert_harbor(
+            entry,
+            n=n,
+            out_dir=out_dir,
+            with_solution=with_solution,
+            stream_rows_fn=stream_rows_fn,
+            instruction_reader=instruction_reader,
+            solution_reader=solution_reader,
+        )
+    if kind == "preference_pairs" or fmt == "preference_pairs":
+        return convert_preference_pairs(
+            entry,
+            n=n,
+            out_dir=out_dir,
+            checker=checker,
+            stream_rows_fn=stream_rows_fn,
+        )
+    if kind == "score_slice":
+        return convert_score_slice(
+            entry, n=n, out_dir=out_dir, stream_rows_fn=stream_rows_fn
+        )
     if entry.get("halo_ready"):
         print(
             f"note: {entry_id} is already halo_ready; conversion is still useful for local mixes",
             file=sys.stderr,
         )
     converter = detect_converter(entry)
-    rows = stream_rows(
+    rows = (stream_rows_fn or stream_rows)(
         train["hf_path"],
         split=train.get("split") or "train",
         subset=train.get("subset"),
@@ -369,7 +777,7 @@ def convert_entry(
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{entry_id}.messages.jsonl"
-    exclude = (train.get("convert") or {}).get("exclude_overlap") or []
+    exclude = spec.get("exclude_overlap") or []
     index = benchmark_index(exclude)
     written = 0
     skipped = 0
@@ -426,6 +834,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--entry", required=True, help="catalog entry id to convert")
     p.add_argument("-n", type=int, default=200, help="max rows (default 200; 0 = all streamed)")
     p.add_argument("--out-dir", type=Path, default=OUT_DIR)
+    p.add_argument(
+        "--with-solution",
+        action="store_true",
+        help="Harbor only: also write <entry>.solution.messages.jsonl (not a Halo mix)",
+    )
+    p.add_argument(
+        "--checker",
+        default=None,
+        help="preference_pairs only: shell command; stdin JSON pair, exit 0 to keep",
+    )
     agent = p.add_argument_group("agent traces (train.format: claude_code_events)")
     agent.add_argument("--drop-thinking", action="store_true", help="omit <think> blocks")
     agent.add_argument(
@@ -448,7 +866,15 @@ def main(argv: list[str] | None = None) -> int:
         max_total_chars=args.max_total_chars,
     )
     try:
-        convert_entry(args.entry, n=n, out_dir=args.out_dir, opts=opts, heldout_frac=args.heldout_frac)
+        convert_entry(
+            args.entry,
+            n=n,
+            out_dir=args.out_dir,
+            opts=opts,
+            heldout_frac=args.heldout_frac,
+            with_solution=args.with_solution,
+            checker=args.checker,
+        )
     except KeyError as exc:
         print(f"unknown entry: {exc}", file=sys.stderr)
         return 2

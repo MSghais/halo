@@ -17,7 +17,7 @@ from posttrain.synth.code import generate_code
 from posttrain.synth.config import SynthConfig, apply_cli_overrides, load_config
 from posttrain.synth.cve import CVE_TASKS, build_cve_seeds
 from posttrain.synth.decontam import build_eval_corpus
-from posttrain.synth.export import write_exports, write_jsonl
+from posttrain.synth.export import read_jsonl, write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
 from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.log import log
@@ -130,6 +130,12 @@ def build_parser() -> argparse.ArgumentParser:
     tp.add_argument(
         "--source-license", default=None, help="source licence label recorded in provenance"
     )
+    tp.add_argument(
+        "--seeds",
+        type=Path,
+        default=None,
+        help="JSONL of instruction-only seeds (e.g. datasets/out/<entry>.seeds.jsonl); skips Hub stream",
+    )
 
     gp = sub.add_parser("grounded", help="grounded open-book (insurance manuals)")
     _add_shared_flags(gp)
@@ -215,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         score_student=getattr(args, "score_student", None),
     )
     template_source = None
+    template_seeds: list[dict[str, Any]] | None = None
     corpus = None
     token_budget = None
     if args.mode == "template":
@@ -226,7 +233,28 @@ def main(argv: list[str] | None = None) -> int:
             token_budget = TrainingTokenBudget(
                 AutoTokenizer.from_pretrained(args.student_tokenizer), args.student_tokenizer, args.max_training_tokens
             )
-        if args.dataset is None:
+        seeds_path = getattr(args, "seeds", None)
+        if seeds_path is not None:
+            if args.dataset is not None:
+                raise ValueError("--seeds cannot be combined with --dataset")
+            path = Path(seeds_path)
+            if not path.is_file():
+                raise ValueError(f"--seeds file not found: {path}")
+            loaded = list(read_jsonl(path))
+            if not loaded:
+                raise ValueError(f"--seeds file is empty: {path}")
+            limit = int(cfg.limits.n)
+            offset = int(cfg.limits.offset or 0)
+            template_seeds = loaded[offset : offset + limit]
+            if not template_seeds:
+                raise ValueError(
+                    f"--seeds has {len(loaded)} rows but offset={offset} n={limit} leaves none"
+                )
+            log(
+                f"template seeds: using {len(template_seeds)} of {len(loaded)} "
+                f"from {path} (offset={offset})"
+            )
+        elif args.dataset is None:
             template_source = resolve_template_source(args.domain)
         else:
             split_name = args.split.casefold().replace("-", "_").split("_")
@@ -318,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
                 roles=roles,
                 writer=writer,
                 source=template_source,
+                seeds=template_seeds,
                 known_paths=known_paths or None,
                 corpus=corpus,
                 token_budget=token_budget,

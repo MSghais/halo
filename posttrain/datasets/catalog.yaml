@@ -319,13 +319,19 @@ entries:
       revision: bb962a250ec4d1c84cf5440a21376aea839bef23
       split: train
       format: preference_pairs
+      convert:
+        kind: preference_pairs
+        prompt: question
+        chosen: chosen
+        rejected: rejected
+        system: system
       train_policy: ok
       halo_dataset: null
     eval: null
     notes: >
       Apache-2.0 vulnerable-vs-fixed code pairs for DPO, after an OpenCodeInstruct
-      SFT. Pairs are model-generated: run a static analyzer and keep pairs it agrees
-      with before training. Not an SFT source.
+      SFT. Pairs are model-generated: convert with --checker (static analyzer) to
+      datasets/out/cyber_vuln_dpo.dpo.jsonl. Not an SFT source; not synth/<domain>/dpo.jsonl.
 
   - id: cyber_trendyol
     domain: cyber
@@ -406,14 +412,20 @@ entries:
       hf_path: nvidia/OpenCodeInstruct
       revision: 8f3ba5bafe4d6e8db46082cf7ae6741bc370604d
       split: train
-      format: messages
+      format: columns
+      convert:
+        kind: score_slice
+        user: input
+        assistant: output
+        score_field: average_test_score
+        min_score: 1.0
       train_policy: ok
       halo_dataset: null
     eval: null
     notes: >
-      CC-BY-4.0. 5M code instructions with per-sample test-pass and judge scores.
-      Train a high-score slice after checking the score column names on load.
-      Do not prepare the full set. Replaces iamtarun/python_code_instructions_18k_alpaca
+      CC-BY-4.0. 5M code instructions with average_test_score and tests_execution_status.
+      Convert a high-score slice only (`convert.py --entry code_opencodeinstruct -n N`);
+      refuse a full dump. Replaces iamtarun/python_code_instructions_18k_alpaca
       (no Hub license tag).
 
   - id: code_opencodeinstruct_clean
@@ -2521,13 +2533,18 @@ entries:
       revision: bcf9795872190c41f407e20f54dbb053e0b2c298
       split: coding
       format: harbor
+      convert:
+        kind: harbor
+        question_field: instruction
+        row_license_field: source_license
       train_policy: ok
       halo_dataset: null
     eval: null
     notes: >
       885 tasks: 871 coding_baseline (usage=quarantine_only, training_admissible=false,
-      quality_bar historical-coding-validation) and 14 coding_additions. Do not train
-      the quarantine rows. Source licences: MIT, BSD-3-Clause, Apache-2.0, BSD-2-Clause.
+      quality_bar historical-coding-validation) and 14 coding_additions. Convert drops
+      quarantine. Seeds → synth template --seeds; --with-solution is not a Halo mix.
+      Source licences: MIT, BSD-3-Clause, Apache-2.0, BSD-2-Clause.
 
   - id: ultraterminal_cyber
     domain: cyber
@@ -2544,13 +2561,17 @@ entries:
       revision: bcf9795872190c41f407e20f54dbb053e0b2c298
       split: cyber
       format: harbor
+      convert:
+        kind: harbor
+        question_field: instruction
+        row_license_field: source_license
       train_policy: ok
       halo_dataset: null
     eval: null
     notes: >
       1,000 authorization tasks (610 Cedar, 390 OpenFGA) on Apache-2.0 fixtures.
       quality_bar historical-openenv-authorization-controls; training_admissible is
-      unset. Defensive policy review only (TERMS §5).
+      unset. Convert → seeds → synth. Defensive policy review only (TERMS §5).
 
   - id: ultraterminal_knowledge_work
     domain: knowledge_work
@@ -2567,6 +2588,10 @@ entries:
       revision: bcf9795872190c41f407e20f54dbb053e0b2c298
       split: knowledge_work
       format: harbor
+      convert:
+        kind: harbor
+        question_field: instruction
+        row_license_field: source_license
       train_policy: ok
       halo_dataset: null
     eval: null
@@ -2574,7 +2599,7 @@ entries:
       712 tasks: 502 knowledge_work with nine_point_qualified=true, and 210
       business_automation at the three-test bar (nine-point review still open).
       Licences are mostly CC-BY-4.0, MIT, and CC-BY-SA-4.0, plus public-domain filings.
-      No domains.knowledge_work mix yet.
+      Convert skips non-commercial rows. No domains.knowledge_work mix yet.
 
   - id: ultraterminal_hard
     domain: code
@@ -2591,6 +2616,10 @@ entries:
       revision: bcf9795872190c41f407e20f54dbb053e0b2c298
       split: hard
       format: harbor
+      convert:
+        kind: harbor
+        question_field: instruction
+        row_license_field: source_license
       train_policy: ok
       halo_dataset: null
     eval: null
@@ -2598,8 +2627,8 @@ entries:
       2,326 terminal tasks across the seven Terminal-Bench 4.1 domains. 2,226
       train and validation rows passed the six-control Gate-2 bar. 100
       dev_panel_100 rows are usage=held_out_eval and training_admissible=false,
-      with solution/ omitted: filter pool != dev_panel_100 before any training,
-      and drop usage=quarantine_only. Licences: Apache-2.0, ODC-By-1.0, MIT.
+      with solution/ omitted: convert drops pool=dev_panel_100 and quarantine.
+      Seeds → synth template --seeds. Licences: Apache-2.0, ODC-By-1.0, MIT.
 
   # --- UltraCyber: defensive Harbor RL inventory (harness-hub/UltraCyber). ---
   # MIT. Pin 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336 (v1.2-multifile-clean + weekend_v5).
@@ -2620,6 +2649,10 @@ entries:
       revision: 8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336
       split: train
       format: harbor
+      convert:
+        kind: harbor
+        question_from: harbor_bundle
+        question_field: instruction
       train_policy: train_split_only
       halo_dataset: null
     eval: null
@@ -2627,11 +2660,10 @@ entries:
       5,878 train tasks (1,718 split groups) for defensive repair, vulnerability
       triage, and authorization policy: defensive_repo_patch 411,
       defensive_package_repair 887, vuln_reproduction_triage 356,
-      authorization_policy 4,816 across the whole release. Train this split only.
-      Never train validation or dev_100 (eval_ultracyber_validation,
-      eval_ultracyber_dev_100). weekend_v5 (1,591, config default) is a later
-      train cohort with no overlap on those holdouts; it is not this entry.
-      Defensive content only (TERMS §5).
+      authorization_policy 4,816 across the whole release. Convert reads
+      instruction.md from tasks_new/<task_id>.tar.gz; drops vuln_reproduction_triage
+      and holdouts. Seeds → synth template --seeds. Never train validation or
+      dev_100. Defensive content only (TERMS §5).
 
   - id: eval_ultracyber_dev_100
     domain: cyber
@@ -3022,13 +3054,13 @@ domains:
     halo_ready: false
     halo_dataset: null
     notes: >
-      SFT is a high-score slice of code_opencodeinstruct, or code_opencodeinstruct_clean
-      when the full set does not fit. Train one of them, not both, and not the raw 5M.
-      Code evals execute model code inside the Modal eval container. HumanEval (n=164)
-      is small for a primary; CRUXEval (n=800) is the candidate replacement once the
-      owner freezes the task. Score with HumanEval and MBPP.
-      ultraterminal_coding and ultraterminal_hard are the Harbor RL inventories.
-      They stay out of train_sources. Skip usage=quarantine_only and pool=dev_panel_100.
+      Mix: one of code_opencodeinstruct (score_slice convert) or
+      code_opencodeinstruct_clean — not both, never the raw 5M. Harbor
+      (ultraterminal_hard / coding) is seeds then synth template --seeds; the
+      solution JSONL is excluded. Code evals execute model code inside the Modal
+      eval container. HumanEval (n=164) is small for a primary; CRUXEval (n=800)
+      is the candidate replacement once the owner freezes the task. Score with
+      HumanEval and MBPP. Skip usage=quarantine_only and pool=dev_panel_100.
 
   cyber:
     sector: cyber
@@ -3059,13 +3091,13 @@ domains:
     halo_dataset:
       - posttrain/datasets/out/cyber_heimdall.messages.jsonl
     notes: >
-      Halo file today is Heimdall, single-author synthetic filler. Secure-coding
-      stack is an OpenCodeInstruct slice, then cyber_vuln_dpo after a static analyzer.
-      Trendyol stays out until filtered to defensive topics. Primus is gated ODC-BY.
-      Defensive content only (TERMS §5). CTI-Bench and SecQA stay eval-only
-      (CC-BY-NC-SA-4.0): never train, never ship in a model repo.
-      ultraterminal_cyber and ultracyber are Harbor RL inventories, not in train_sources.
-      UltraCyber: train split only. Never train validation or dev_100.
+      Mix: Heimdall (columns convert) for short SFT; ultracyber / ultraterminal_cyber
+      via convert seeds then synth template --seeds (solution JSONL excluded);
+      cyber_vuln_dpo only after --checker keep into cyber_vuln_dpo.dpo.jsonl, after
+      an OpenCodeInstruct SFT. Trendyol and Primus stay review_required. Defensive
+      content only (TERMS §5). CTI-Bench and SecQA stay eval-only (CC-BY-NC-SA-4.0):
+      never train, never ship in a model repo. UltraCyber: train split only; never
+      train validation or dev_100.
 
   reasoning:
     sector: reasoning

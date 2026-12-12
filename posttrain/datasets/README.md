@@ -169,6 +169,14 @@ no final assistant turn or more than `max_total_chars` is dropped. `exclude_over
 
 ```bash
 uv run --group local python datasets/convert.py --entry cyber_heimdall -n 0
+# Harbor inventories → instruction-only seeds (then synth template --seeds):
+uv run --group local python datasets/convert.py --entry ultracyber -n 200
+uv run --group local python datasets/convert.py --entry ultraterminal_hard -n 200 --with-solution
+# OpenCodeInstruct high-score slice (never -n 0):
+uv run --group local python datasets/convert.py --entry code_opencodeinstruct -n 2000
+# CyberNative DPO after a checker keeps the pair:
+uv run --group local python datasets/convert.py --entry cyber_vuln_dpo -n 50 \
+  --checker 'python path/to/checker.py'
 ```
 
 ## Prepare a domain for Halo (convert + Hub publish)
