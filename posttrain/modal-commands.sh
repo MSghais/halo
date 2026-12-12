@@ -340,10 +340,11 @@ if [[ "$data" == synth && ( "$method" == dpo || "$method" == grpo/offline ) ]]; 
   fail "--data synth is only for sft / teacher-distill; $method already uses its synth export"
 fi
 export POSTTRAIN_TRACK="$track"
+export POSTTRAIN_STUDENT="$student"
 export HALO_HF_PUSH="$hf_push"
 compose=(uv run python scripts/compose_config.py --track "$track")
 if (( dry )); then
-  printf 'cd %q\nexport POSTTRAIN_TRACK=%q HALO_HF_PUSH=%q\n' "$HERE" "$track" "$hf_push"
+  printf 'cd %q\nexport POSTTRAIN_TRACK=%q HALO_HF_PUSH=%q POSTTRAIN_STUDENT=%q\n' "$HERE" "$track" "$hf_push" "$student"
 fi
 case "$command" in
   models|domains)

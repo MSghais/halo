@@ -84,7 +84,7 @@ from posttrain.layout import (  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
 from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint  # noqa: E402
 
-TRACK = load_track()
+TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"))
 
 APP_NAME = "halo-competition"
 HF_CACHE_PATH = "/root/.cache/huggingface"
@@ -106,6 +106,7 @@ image = (
             "TRANSFORMERS_CACHE": f"{HF_CACHE_PATH}/transformers",
             "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
             TRACK_ENV: TRACK.name,
+            "POSTTRAIN_STUDENT": os.environ.get("POSTTRAIN_STUDENT", ""),
         }
     )
     .add_local_dir(
@@ -480,6 +481,7 @@ def remote_parse_config(
 
 @app.function(
     gpu=TRACK.gpu,
+    memory=TRACK.memory,
     timeout=6 * 60 * 60,
     volumes={
         HF_CACHE_PATH: hf_cache_vol,

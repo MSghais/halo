@@ -329,7 +329,23 @@ def compose_payload(
         raise ValueError("--teacher is only valid with --method teacher-distill")
 
     stem = stem_for(student_id, domain_id, method, teacher_id, adapter)
-    cfg = load_template(method, track)
+    if recipe := student.get("sft_lora_recipe"):
+        if (method, adapter) != ("sft", "lora"):
+            raise ValueError(f"{student_id} supports only --method sft --adapter lora")
+        cfg = yaml.safe_load((REPO_ROOT / recipe).read_text(encoding="utf-8"))
+        if cfg["model_name_or_path"] != student["model_name_or_path"]:
+            raise ValueError(f"{recipe} does not match {student_id}")
+        # Keep the workshop schedule and one conversation per row for small samples.
+        cfg.update(
+            packing=False,
+            max_length=2048,
+            gradient_accumulation_steps=4,
+            warmup_steps=2,
+            eval_strategy="epoch",
+        )
+        cfg.pop("eval_steps", None)
+    else:
+        cfg = load_template(method, track)
     apply_adapter(cfg, method=method, adapter=adapter)
     cfg["model_name_or_path"] = student["model_name_or_path"]
     cfg["dataset"] = rewrite_dataset_paths(halo_dataset, track)
