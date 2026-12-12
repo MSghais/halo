@@ -250,7 +250,7 @@ class SeedTests(unittest.TestCase):
         self.assertTrue(all(s["source"]["license"] == "us-gov-public-domain" for s in seeds))
         only = build_cve_seeds(records, n=5, tasks=["kev_status"])
         self.assertEqual({s["topic"] for s in only}, {"kev_status"})
-        with self.assertRaisesRegex(ValueError, "unknown CVE task"):
+        with self.assertRaisesRegex(ValueError, "unknown task kinds"):
             build_cve_seeds(records, n=1, tasks=["exploit"])
 
 

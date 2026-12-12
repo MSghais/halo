@@ -1,4 +1,4 @@
-"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace|cve ...``."""
+"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace|cve|catalog ...``."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -13,8 +14,10 @@ from typing import Any
 from huggingface_hub import HfApi
 
 from posttrain.datasets.prepare import require_publishable_license
+from posttrain.synth.attack import ATTACK_TASKS, build_attack_seeds
 from posttrain.synth.code import generate_code
 from posttrain.synth.config import SynthConfig, apply_cli_overrides, load_config
+from posttrain.synth.controls import CONTROL_TASKS, build_control_seeds
 from posttrain.synth.cve import CVE_TASKS, build_cve_seeds
 from posttrain.synth.decontam import build_eval_corpus
 from posttrain.synth.export import read_jsonl, write_exports, write_jsonl
@@ -23,13 +26,11 @@ from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.log import log
 from posttrain.synth.meta import domain_spec, resolve_template_source
 from posttrain.synth.publish import (
-    HUB_SIDECAR,
-    HUB_TRAIN,
     default_hub_downloader,
-    default_repo_id,
     publish_domain,
     pull_hub_jsonl,
     repo_exists,
+    resolve_hub_layout,
 )
 from posttrain.synth.sandbox import verify_sandbox
 from posttrain.synth.teachers import open_roles
@@ -37,7 +38,14 @@ from posttrain.synth.template import generate_template, snapshot_known_paths
 from posttrain.synth.webseeds import coverage_counts, require_grounded_web
 from posttrain.synth.workplace import generate_workplace
 from posttrain.synth.writer import OUT_ROOT, RunWriter
+from posttrain.websearch.catalogs import ATTACK_ENTERPRISE, NIST_SP800_53, PinnedCatalog, load_catalog
 from posttrain.websearch.nvd import open_nvd_client
+
+# Taxonomy ``catalog`` value -> the pinned file, its seed builder and its task kinds.
+CATALOG_SOURCES: dict[str, tuple[PinnedCatalog, Callable[..., list[dict[str, Any]]], Sequence[str]]] = {
+    "attack": (ATTACK_ENTERPRISE, build_attack_seeds, ATTACK_TASKS),
+    "controls": (NIST_SP800_53, build_control_seeds, CONTROL_TASKS),
+}
 
 
 def _add_shared_flags(p: argparse.ArgumentParser) -> None:
@@ -170,6 +178,15 @@ def build_parser() -> argparse.ArgumentParser:
     vp.add_argument("--tasks", default=",".join(CVE_TASKS), help=f"comma list from {','.join(CVE_TASKS)}")
     vp.add_argument("--max-records", type=int, default=2000, help="cap on non-KEV records fetched")
     vp.add_argument("--offline", action="store_true", help="read NVD pages from the cache only")
+
+    kp = sub.add_parser(
+        "catalog",
+        help="seeds from a pinned security catalog (MITRE ATT&CK, NIST SP 800-53); the catalog gives each gold",
+    )
+    _add_shared_flags(kp)
+    kp.add_argument("--domain", required=True, help="a taxonomy domain with a catalog key, e.g. cyber_attack")
+    kp.add_argument("--tasks", default=None, help="comma list of the catalog's task kinds (default: all)")
+    kp.add_argument("--offline", action="store_true", help="read the catalog from the cache only")
     return p
 
 
@@ -184,6 +201,19 @@ def fetch_cve_seeds(args: argparse.Namespace, cfg: SynthConfig) -> tuple[list[di
     log(f"cve: {len(kev)} KEV + {len(others)} records → {len(seeds)} seeds; nvd usage={client.usage}")
     note = f"NVD CVE API 2.0, published {args.start.isoformat()}..{end.isoformat()} ({client.license})"
     return seeds, note
+
+
+def fetch_catalog_seeds(args: argparse.Namespace, cfg: SynthConfig) -> tuple[list[dict[str, Any]], str]:
+    """Seeds from the pinned catalog the domain's taxonomy names, and a provenance note."""
+    name = domain_spec(args.domain).get("catalog")
+    if name not in CATALOG_SOURCES:
+        raise ValueError(f"domain {args.domain!r} names no catalog; taxonomy catalog must be one of {sorted(CATALOG_SOURCES)}")
+    pinned, build, known = CATALOG_SOURCES[name]
+    tasks = [t.strip() for t in args.tasks.split(",") if t.strip()] if args.tasks else list(known)
+    fetched = load_catalog(pinned, offline=args.offline)
+    seeds = build(fetched.data, n=cfg.limits.n, seed=cfg.limits.seed, tasks=tasks, source=fetched.source())
+    log(f"catalog {pinned.name}: {len(seeds)} seeds (sha256 {fetched.sha256[:12]})")
+    return seeds, f"{pinned.name} ({pinned.page_url}, {fetched.license})"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -274,11 +304,15 @@ def main(argv: list[str] | None = None) -> int:
                 "category": args.category,
                 "source_license": args.source_license,
             }
-    if args.mode in ("template", "cve") and cfg.publish.enabled:
+    if args.mode in ("template", "cve", "catalog") and cfg.publish.enabled:
         if not cfg.limits.judge:
             raise ValueError("template publication requires a reasoning judge; use --no-publish for unchecked experiments")
         corpus = build_eval_corpus(args.domain)
-    cve_seeds, cve_note = fetch_cve_seeds(args, cfg) if args.mode == "cve" else (None, "")
+    injected_seeds, injected_note = None, ""
+    if args.mode == "cve":
+        injected_seeds, injected_note = fetch_cve_seeds(args, cfg)
+    elif args.mode == "catalog":
+        injected_seeds, injected_note = fetch_catalog_seeds(args, cfg)
     if args.mode == "code":
         verify_sandbox(cfg.sandbox)
     # Workplace bank needs no teacher API; skip role clients.
@@ -295,18 +329,19 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.mode == "grounded" and (web_coverage or web_query):
         require_grounded_web(domain)
-    if args.mode in ("template", "cve") and cfg.publish.enabled and cfg.publish.append:
+    if args.mode in ("template", "cve", "catalog") and cfg.publish.enabled and cfg.publish.append:
         # Pull Hub fingerprints so a fresh local dir still skips published seeds.
         try:
             token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
             api = HfApi(token=token)
-            repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
+            layout = resolve_hub_layout(domain, repo=cfg.publish.repo, api=api)
+            repo_id = layout.repo_id
             if repo_exists(api, repo_id):
                 download = default_hub_downloader(token)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 for hub_path, local_name in (
-                    (HUB_SIDECAR, ".hub_sidecar.jsonl"),
-                    (HUB_TRAIN, ".hub_train.jsonl"),
+                    (layout.sidecar, ".hub_sidecar.jsonl"),
+                    (layout.train, ".hub_train.jsonl"),
                 ):
                     rows = pull_hub_jsonl(repo_id, hub_path, download=download)
                     if not rows:
@@ -325,11 +360,12 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
                 api = HfApi(token=token)
-                repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
+                layout = resolve_hub_layout(domain, repo=cfg.publish.repo, api=api)
+                repo_id = layout.repo_id
                 if repo_exists(api, repo_id):
                     download = default_hub_downloader(token)
                     out_dir.mkdir(parents=True, exist_ok=True)
-                    rows = pull_hub_jsonl(repo_id, HUB_SIDECAR, download=download)
+                    rows = pull_hub_jsonl(repo_id, layout.sidecar, download=download)
                     if rows:
                         dest = out_dir / ".hub_sidecar.jsonl"
                         write_jsonl(dest, rows)
@@ -351,17 +387,17 @@ def main(argv: list[str] | None = None) -> int:
                 corpus=corpus,
                 token_budget=token_budget,
             )
-        elif args.mode == "cve":
+        elif args.mode in ("cve", "catalog"):
             summary = generate_template(
                 domain=domain,
                 cfg=cfg,
                 roles=roles,
                 writer=writer,
-                seeds=cve_seeds,
+                seeds=injected_seeds,
                 known_paths=known_paths or None,
                 corpus=corpus,
             )
-            summary["source_note"] = cve_note
+            summary["source_note"] = injected_note
         elif args.mode == "code":
             summary = generate_code(
                 domain=domain, cfg=cfg, roles=roles, writer=writer, known_paths=known_paths

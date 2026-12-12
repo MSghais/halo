@@ -12,4 +12,6 @@ allow:
   europa.eu: eu-reuse-cc-by-4.0
   legifrance.gouv.fr: etalab-open-licence-2.0
   legislation.gov.uk: ogl-v3.0
+  # Royalty-free with attribution: copies must carry MITRE's notice (publish adds it to LICENSE).
+  attack.mitre.org: mitre-attack-terms-of-use
   wikipedia.org: cc-by-sa-4.0

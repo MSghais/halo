@@ -3,14 +3,13 @@ deadline status, CWE choice and patch priority. Defensive triage only; the recor
 
 from __future__ import annotations
 
-import hashlib
 import math
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import timedelta
 from typing import Any
 
-from posttrain.synth.check import label_gold
+from posttrain.synth.label_seeds import clip, final_line, label_seed, lettered_options, take_in_turn
 from posttrain.websearch.nvd import CveRecord
 
 CVE_TASKS = ("cvss_score", "kev_status", "cwe_choice", "patch_priority")
@@ -32,7 +31,6 @@ _DESCRIPTION_CHARS = 1200
 _PRIORITY_DESCRIPTION_CHARS = 280
 _PRIORITY_GROUP = 3
 _KEV_OFFSET_DAYS = 21
-_FORMAT = "End with exactly one line: Final: {shape}"
 
 
 def parse_cvss31_vector(vector: str) -> dict[str, str]:
@@ -91,10 +89,6 @@ def cvss31_severity(score: float) -> str:
     return "CRITICAL"
 
 
-def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - 1].rsplit(" ", 1)[0] + "…"
-
-
 def _source(records: Sequence[CveRecord]) -> dict[str, Any]:
     return {
         "hub": "nvd-cve-api-2.0",
@@ -107,17 +101,7 @@ def _source(records: Sequence[CveRecord]) -> dict[str, Any]:
 
 
 def _seed(task: str, question: str, gold: str, *, records: Sequence[CveRecord], difficulty: str, answer_type: str) -> dict[str, Any]:
-    digest = hashlib.sha256(question.encode()).hexdigest()[:10]
-    return {
-        "id": f"cve-{task}-{digest}",
-        "question": question,
-        "gold": label_gold(gold),
-        "topic": task,
-        "task_type": "worked_solution",
-        "difficulty": difficulty,
-        "answer_type": answer_type,
-        "source": _source(records),
-    }
+    return label_seed("cve", task, question, gold, source=_source(records), difficulty=difficulty, answer_type=answer_type)
 
 
 def _consistent(record: CveRecord) -> bool:
@@ -136,11 +120,11 @@ def cvss_score_seed(record: CveRecord, rng: random.Random) -> dict[str, Any] | N
         return None
     question = (
         f"You are triaging a vulnerability for a security team.\n\n"
-        f"{record.cve_id} (published {record.published.isoformat()}):\n{_clip(record.description, _DESCRIPTION_CHARS)}\n\n"
+        f"{record.cve_id} (published {record.published.isoformat()}):\n{clip(record.description, _DESCRIPTION_CHARS)}\n\n"
         f"CVSS v3.1 vector: {record.cvss_vector}\n\n"
         "Compute the CVSS v3.1 base score from this vector with the specification's formulas, "
         "then give its qualitative severity rating (NONE, LOW, MEDIUM, HIGH or CRITICAL).\n"
-        + _FORMAT.format(shape="<SEVERITY> <score>, for example Final: MEDIUM 5.3")
+        + final_line("<SEVERITY> <score>, for example Final: MEDIUM 5.3")
     )
     difficulty = "hard" if parse_cvss31_vector(record.cvss_vector)["S"] == "C" else "medium"
     gold = f"{record.cvss_severity} {record.cvss_score:.1f}"
@@ -162,7 +146,7 @@ def kev_status_seed(record: CveRecord, rng: random.Random) -> dict[str, Any] | N
         f"catalog on {kev.date_added.isoformat()}, with a remediation due date of {kev.action_due.isoformat()}.{action}\n\n"
         f"As of {as_of.isoformat()}, a federal agency running the affected product has not applied the "
         "required action. Is the agency past the KEV remediation due date?\n"
-        + _FORMAT.format(shape="OVERDUE or Final: NOT OVERDUE")
+        + final_line("OVERDUE or Final: NOT OVERDUE")
     )
     gold = "OVERDUE" if as_of > kev.action_due else "NOT OVERDUE"
     return _seed("kev_status", question, gold, records=[record], difficulty="easy", answer_type="short_text")
@@ -176,16 +160,12 @@ def cwe_choice_seed(record: CveRecord, rng: random.Random, *, cwe_pool: Sequence
     distractors = sorted({c for c in cwe_pool if c != truth and c not in _BROAD_CWES})
     if len(distractors) < 3:
         return None
-    options = [truth, *rng.sample(distractors, 3)]
-    rng.shuffle(options)
-    letters = "ABCD"
-    listing = "\n".join(f"{letters[i]}. {cwe}" for i, cwe in enumerate(options))
+    listing, gold = lettered_options(truth, rng.sample(distractors, 3), rng)
     question = (
         "Which CWE best describes the weakness in this vulnerability?\n\n"
-        f"{record.cve_id}: {_clip(record.description, _DESCRIPTION_CHARS)}\n\n{listing}\n"
-        + _FORMAT.format(shape="<letter>")
+        f"{record.cve_id}: {clip(record.description, _DESCRIPTION_CHARS)}\n\n{listing}\n"
+        + final_line("<letter>")
     )
-    gold = letters[options.index(truth)]
     return _seed("cwe_choice", question, gold, records=[record], difficulty="medium", answer_type="mcq")
 
 
@@ -196,7 +176,7 @@ def _priority_line(record: CveRecord) -> str:
         if kev else "not in CISA KEV"
     )
     return (
-        f"- {record.cve_id}: {_clip(record.description, _PRIORITY_DESCRIPTION_CHARS)}\n"
+        f"- {record.cve_id}: {clip(record.description, _PRIORITY_DESCRIPTION_CHARS)}\n"
         f"  CVSS v3.1 vector: {record.cvss_vector}; {status}."
     )
 
@@ -229,7 +209,7 @@ def patch_priority_seed(group: Sequence[CveRecord], rng: random.Random) -> dict[
         "among them, the earliest KEV due date goes first.\n"
         "2. The rest are ordered by CVSS v3.1 base score, highest first; compute each score from its vector.\n\n"
         "Candidates:\n" + "\n".join(_priority_line(r) for r in shown) + "\n\n"
-        "Which vulnerability is patched first?\n" + _FORMAT.format(shape="<CVE id>")
+        "Which vulnerability is patched first?\n" + final_line("<CVE id>")
     )
     difficulty = "medium" if any(r.kev for r in group) else "hard"
     return _seed("patch_priority", question, first.cve_id, records=shown, difficulty=difficulty, answer_type="short_text")
@@ -244,22 +224,19 @@ def build_cve_seeds(
 ) -> list[dict[str, Any]]:
     """Up to ``n`` seeds, task kinds taken in turn, each record used at most once per kind.
     Raises ValueError on an unknown task kind."""
-    unknown = sorted(set(tasks) - set(CVE_TASKS))
-    if unknown:
-        raise ValueError(f"unknown CVE task kinds {unknown}; choose from {list(CVE_TASKS)}")
     rng = random.Random(seed)
     ordered = sorted({r.cve_id: r for r in records}.values(), key=lambda r: r.cve_id)
     cwe_pool = sorted({c for r in ordered for c in r.cwes})
     kev = [r for r in ordered if r.kev is not None]
     plain = [r for r in ordered if r.kev is None]
 
-    def singles(build: Callable[[CveRecord, random.Random], dict[str, Any] | None], pool: Sequence[CveRecord]):
+    def singles(build: Callable[[CveRecord, random.Random], dict[str, Any] | None], pool: Sequence[CveRecord]) -> Iterator[dict[str, Any] | None]:
         queue = list(pool)
         rng.shuffle(queue)
         for record in queue:
             yield build(record, rng)
 
-    def groups():
+    def groups() -> Iterator[dict[str, Any] | None]:
         # Two KEV entries (due-date order) or none (score order); one KEV entry decides itself.
         while True:
             use_kev = len(kev) >= 2 and rng.random() < 0.5
@@ -277,27 +254,4 @@ def build_cve_seeds(
         "cwe_choice": singles(lambda r, g: cwe_choice_seed(r, g, cwe_pool=cwe_pool), ordered),
         "patch_priority": groups(),
     }
-    active = [t for t in CVE_TASKS if t in tasks]
-    seeds: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    attempts = dict.fromkeys(active, 0)
-    budget = max(4 * n, 50)
-    while len(seeds) < n and active:
-        for task in list(active):
-            built = None
-            while built is None and attempts[task] < budget:
-                attempts[task] += 1
-                try:
-                    built = next(streams[task])
-                except StopIteration:
-                    break
-            if built is None:
-                active.remove(task)
-                continue
-            if built["id"] in seen:
-                continue
-            seen.add(built["id"])
-            seeds.append(built)
-            if len(seeds) >= n:
-                break
-    return seeds
+    return take_in_turn(streams, n=n, tasks=tasks, known_tasks=CVE_TASKS)

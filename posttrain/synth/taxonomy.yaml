@@ -259,6 +259,8 @@ domains:
   cyber_cve:
     language: en
     mode: template
+    hub_family: cyber
+    hub_subset: cve
     default_topic: cvss_score
     default_task_type: worked_solution
     default_answer_type: short_text
@@ -269,6 +271,42 @@ domains:
       - kev_status
       - cwe_choice
       - patch_priority
+    caps:
+      per_topic: 400
+      per_difficulty: 800
+
+  cyber_attack:
+    language: en
+    mode: template
+    hub_family: cyber
+    hub_subset: attack
+    # Seeds from the pinned MITRE ATT&CK Enterprise bundle (`synth catalog`); the catalog gives the gold.
+    catalog: attack
+    default_topic: tactic_choice
+    default_task_type: worked_solution
+    default_answer_type: mcq
+    topics:
+      - tactic_choice
+      - technique_choice
+      - mitigation_choice
+    caps:
+      per_topic: 400
+      per_difficulty: 800
+
+  cyber_controls:
+    language: en
+    mode: template
+    hub_family: cyber
+    hub_subset: controls
+    # Seeds from the pinned NIST SP 800-53 Rev. 5 OSCAL catalog (`synth catalog`).
+    catalog: controls
+    default_topic: family_choice
+    default_task_type: worked_solution
+    default_answer_type: mcq
+    topics:
+      - family_choice
+      - control_choice
+      - enhancement_parent
     caps:
       per_topic: 400
       per_difficulty: 800
