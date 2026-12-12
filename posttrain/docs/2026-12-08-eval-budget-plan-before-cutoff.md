@@ -19,7 +19,7 @@ The judges do not score the Artificial Analysis benchmarks. Running the whole AA
 
 | Tier | What | When | Cost per model |
 | --- | --- | --- | --- |
-| **0. Required** | The track domain's `primary` eval from [catalog.yaml](../datasets/catalog.yaml) (plain lm-eval, exact match) | base once, every checkpoint | ~$2–5 |
+| **0. Required** | The track domain's `primary` eval from [catalogs/](../datasets/catalogs/) (plain lm-eval, exact match) | base once, every checkpoint | ~$2–5 |
 | **1. Regression guard** | GPQA Diamond (198), IFEval, `mmlu_pro --limit 20` (~280 items over 14 categories), AA-Omniscience (300; judge ~$0.2) | base once, every checkpoint | ~$5–10 |
 | **2. Showcase** | HLE-Diamond (full, or `--limit 200`) and AA-Omniscience | base and final model only | ~$10–25 for both |
 | **Skipped** | Terminal-Bench 4.1 and -Science, AutomationBench, AA-Briefcase-Lite, HLE text-only, full MMLU-Pro | — | saves ~$100+ per model |

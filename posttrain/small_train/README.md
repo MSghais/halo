@@ -229,7 +229,7 @@ uv run modal run small_train/modal_app.py::report --tag dec02-a
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--domain` / `--sources` | — | catalog domain mix, or comma-separated entry ids (`catalog.yaml` or `datasets/candidates/*.yaml`) |
+| `--domain` / `--sources` | — | catalog domain mix, or comma-separated entry ids (`catalogs/` or `datasets/candidates/*.yaml`) |
 | `--student` / `--students` | `qwen2.5-0.5b` | key in `students.yaml` |
 | `--n-train` / `--n-eval` | 2000 / 200 | rows in total, split equally across sources |
 | `--max-steps` | 0 (= `--epochs` 1) | cap steps; effective batch = `--batch-size` × `--grad-accum` (4×4) |

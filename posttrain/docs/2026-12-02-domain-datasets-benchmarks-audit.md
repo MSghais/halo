@@ -6,7 +6,7 @@
 
 ## How this was checked
 
-- All 50 distinct `hf_path` values in `datasets/catalog.yaml` and `datasets/candidates/*.yaml` were looked up in the Hub API.
+- All 50 distinct `hf_path` values in `datasets/catalogs/` and `datasets/candidates/*.yaml` were looked up in the Hub API.
 - New candidates came from web search, Hub search and prior knowledge, then went through the Hub and dataset-viewer APIs. The search was not exhaustive.
 - Token lengths use the `Ministral-3-3B-Base-2512` tokenizer with `configs/templates/ministral3-ultrachat.jinja`, on up to 200 rows per source (four blocks of 50). These are samples, not full-corpus figures.
 - Task names were read from the `lm-eval` 0.4.9.2 and 0.4.13 wheels. No task was executed.

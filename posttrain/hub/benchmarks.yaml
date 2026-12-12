@@ -1,6 +1,6 @@
 # Catalog benchmark id -> lm-eval task + headline metric for model cards.
 #
-# Keys are the `benchmark:` ids in datasets/catalog.yaml / candidates/*.yaml.
+# Keys are the `benchmark:` ids in datasets/catalogs/ / candidates/*.yaml.
 # Every catalog.yaml eval_benchmarks[].ref must resolve (via its entry.eval[].benchmark)
 # to a row here — either with a task: or with task: null and a reason.
 # `task` defaults to the key. `metric` is the lm-eval result key ("<metric>,<filter>");

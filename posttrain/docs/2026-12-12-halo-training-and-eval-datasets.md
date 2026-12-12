@@ -100,7 +100,7 @@ The [method selector](../../human-docs/choosing-a-method.md) lists launch names.
 
 ## From raw sources to a Halo run
 
-1. Pick sources in the [active catalog](../datasets/catalog.yaml). Entries in `candidates/` are inventory. Exclude every `train_policy: never` source from training, including candidate generation and distillation.
+1. Pick sources in the [active catalog](../datasets/catalogs/). Entries in `candidates/` are inventory. Exclude every `train_policy: never` source from training, including candidate generation and distillation.
 2. Split by the source of the information, such as document, problem family or conversation. Remove exact and near duplicates across splits before creating demonstrations, preference pairs or rollouts.
 3. Convert rows into the target schema. The [workshop data tools](../datasets/README.md) include converters for instruction and math sources. Inspect roles, empty answers, column types, token lengths and examples after rendering. Keep the final evaluation references out of prompts.
 4. Point the YAML at local JSONL or Parquet, a Hub dataset such as `org/name:config@train`, or S3. For large SFT corpora, [offline preparation](../../agent-docs/data/dataset-preparation.md) can tokenize, pack and shard once. Raw rows are simpler during development.

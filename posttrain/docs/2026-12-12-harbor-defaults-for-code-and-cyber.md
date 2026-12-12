@@ -11,7 +11,7 @@ examples when someone selects a domain. Neither script does this today.
 
 ## Where preparation breaks today
 
-Neither source appears in its domain's `train_sources` in `datasets/catalog.yaml`.
+Neither source appears in its domain's `train_sources` in `datasets/catalogs/`.
 Modal skips preparation for `cyber` because the domain declares `halo_ready: true`.
 For `code`, preparation runs, but adding a catalog reference alone would leave a
 format mismatch. The Harbor converter returns a report with output paths.

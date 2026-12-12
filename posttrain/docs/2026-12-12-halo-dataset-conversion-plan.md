@@ -6,7 +6,7 @@ This is a design and audit of checkout `fb13080d` on 2026-12-12. Proposed featur
 
 ## What we have today
 
-I counted [catalog](../datasets/catalog.yaml) entries by whether they have a training section. The 27 domains are mixes and can share sources.
+I counted [catalog](../datasets/catalogs/) entries by whether they have a training section. The 27 domains are mixes and can share sources.
 
 | Source status | Count | Interpretation |
 |---|---:|---|
@@ -100,7 +100,7 @@ The current exporter skips singletons and the composer rejects them. Rebuild sta
 
 1. **Report readiness without writing files.** Extend [catalog resolution](../datasets/catalog_lib.py) and [validation](../datasets/validate.py) to report domain, method, selected source, file or Hub reference, allowed split, row counts, evaluation mapping and blocking reason. Distinguish an unverified Hub reference from a locally validated export. Flag unused entries, empty files, missing evaluation tasks and stale preparation records. Keep existing `halo_ready` behavior for chat recipes.
 2. **Share method checks.** Run the same row checks after conversion and before composition. Stream JSONL, report bounded examples by ID and count every exclusion. Test malformed messages, empty files, nonfinite rewards, ties, wrong splits, duplicate IDs and stale source revisions. Preserve the existing singleton rejection.
-3. **Add simple mappings.** Extend [catalog conversion specs](../datasets/catalog.yaml) for Hendrycks, WebInstruct and OpenScience. Reuse the existing column adapter where possible. Add fixtures for missing values, multiline solutions and nested labels. Make preparation records distinct by source, split, revision, method and conversion settings. Keep local checks independent of publication.
+3. **Add simple mappings.** Extend [catalog conversion specs](../datasets/catalogs/) for Hendrycks, WebInstruct and OpenScience. Reuse the existing column adapter where possible. Add fixtures for missing values, multiline solutions and nested labels. Make preparation records distinct by source, split, revision, method and conversion settings. Keep local checks independent of publication.
 4. **Route real feedback.** Let the composer select a validated prepared file or the existing synthetic export explicitly. Reject ambiguous inputs. Test a valid preference pair through DPO and a scored group through offline GRPO. Add SMPO and reward modeling using the same pair validator. Add KTO, self-distillation and online methods only with matching configs, fixtures and launch checks.
 5. **Verify the whole path.** Rebuild from clean inputs, check exact and near overlap against frozen evaluation data, render with the target tokenizer and inspect loss masks. Run small Halo image checks before full training. Keep `dataset_ratio` as a keep fraction. Never copy `mix_weight_intent` into it.
 

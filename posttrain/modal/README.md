@@ -150,7 +150,7 @@ of an experiment started on the previous code is refused.
 
 The evaluation YAML declares `name`, `domain`, `seeds`, `limit`, `num_fewshot`,
 `apply_chat_template` and `batch_size`, plus either `tasks` or `roles`. `domain` is a
-`datasets/catalog.yaml` domain. Without `tasks`, the tasks are the lm-eval names of the
+`datasets/catalogs/` domain. Without `tasks`, the tasks are the lm-eval names of the
 domain's `eval_benchmarks` whose role is in `roles` (default: every role), mapped through
 `hub/benchmarks.yaml`; a benchmark with no lm-eval task (MATH-500 today) is printed as
 skipped. Explicit `tasks` must hold every primary task of the domain, and a domain whose

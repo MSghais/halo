@@ -14,7 +14,7 @@ This snapshot covers the local `work` tree, including pending French builder, ca
 
 ## Workshop map
 
-[Catalog](../datasets/catalog.yaml) → conversion or preparation → [config composition](../scripts/compose_config.py) → [Halo on Modal](../modal/halo_app.py) or local Halo → [evaluation and release](../modal/release_app.py). Track directories exist for Mistral, Qwen and Gemma. The manifest selects Mistral. Modal uses the image's Halo. Small-model helper runs are exploratory. Use explicit track and student IDs and preserve the generated recipe for the submission.
+[Catalog](../datasets/catalogs/) → conversion or preparation → [config composition](../scripts/compose_config.py) → [Halo on Modal](../modal/halo_app.py) or local Halo → [evaluation and release](../modal/release_app.py). Track directories exist for Mistral, Qwen and Gemma. The manifest selects Mistral. Modal uses the image's Halo. Small-model helper runs are exploratory. Use explicit track and student IDs and preserve the generated recipe for the submission.
 
 ### Catalog and local datasets
 
