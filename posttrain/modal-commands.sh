@@ -17,6 +17,35 @@ usage() {
   cat <<'EOF'
 Usage: bash posttrain/modal-commands.sh COMMAND [OPTIONS] [-- MODAL_APP_OPTIONS]
 
+Shared with local-commands.sh (same words, same meaning; each script emits its own backend flags):
+  --student ID | --model ID   track registry ID (default ministral3-8b-instruct on mistral)
+  --adapter NAME | --mode NAME   lora (default), qlora, or full; Modal emits --adapter
+  --domain NAME               catalog domain (required for compose/parse/train/experiment/baseline)
+  --method NAME               sft (default), dpo, grpo/offline (alias: offline), teacher-distill
+  --data SOURCE               catalog (default) or synth
+  --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
+                              for insurance, banking, admin, fr_regulated
+  --steps N                   training steps (default 10, or preset); 0 uses the recipe budget
+  --train-limit N|full        training rows (alias: --n-train; default: recipe dataset)
+  --heldout-limit N|full      held-out loss rows (alias: --n-eval; default: recipe split)
+  --eval-limit N|full         examples per benchmark task (default: eval spec; 0 = full)
+  --eval-tasks T              override eval-spec tasks on experiment/baseline
+  --eval-spec PATH            evaluation YAML (math defaults to tracks/mistral/evals/math-smoke.yaml)
+  --lr X | --lora-r N | --lora-alpha N | --max-length N | --epochs E | --seed N
+                              patch the composed recipe; train gets an auto --variant
+  --tag NAME                  experiment-id prefix; on train, Halo --variant (lowercase)
+  --dry-run                   print commands only; no files, downloads or Modal calls
+
+Modal only:
+  --track NAME                mistral (default, or POSTTRAIN_TRACK) / qwen
+  --teacher ID                required for teacher-distill
+  --foreground                keep Modal attached (default: --detach)
+  --no-prepare                do not auto-convert a domain that is not halo_ready
+  --no-hf-push                skip pushing the trained model to Hugging Face
+
+Needs local-commands.sh (rejected here): --sources, --jsonl, --domains-multiple,
+  --dataset-dir.
+
 Commands:
   models        list students for the selected track
   domains       list catalog domains and Halo readiness
@@ -27,65 +56,25 @@ Commands:
   baseline      run only the experiment's baseline stage
   help          show this help
 
-Options:
-  --track NAME       mistral (default, or POSTTRAIN_TRACK) / qwen
-  --student ID       model registry ID; --model is an alias
-                     default: ministral3-8b-instruct for mistral
-                     other tracks require an explicit student
-  --domain NAME      required for compose/parse/train/experiment/baseline
-  --method NAME      sft (default), dpo, grpo/offline (alias: offline), teacher-distill
-  --adapter NAME     lora (default), qlora, or full
-  --teacher ID       required for teacher-distill (models.yaml teachers)
-  --data SOURCE      catalog (default) or synth; synth uses datasets/out/synth/<domain>/train.jsonl
-                     for sft / teacher-distill
-  --preset NAME      smoke, pilot, full (budget) for insurance, banking, admin, fr_regulated;
-                     sft-dpo (stack) for insurance
-  --steps N          training steps (default 10, or preset); 0 uses the recipe budget
-  --train-limit N|full    training rows (alias: --n-train; default: recipe dataset)
-  --heldout-limit N|full  held-out loss rows (alias: --n-eval; default: recipe split)
-  --eval-limit N|full     examples per benchmark task (default: eval spec; 0 = full)
-  --eval-spec PATH   evaluation YAML, relative to your current directory or posttrain/
-                     math defaults to tracks/mistral/evals/math-smoke.yaml
-  --foreground      keep Modal attached (default: --detach)
-  --no-prepare      do not auto-convert/publish a domain that is not halo_ready
-  --no-hf-push      skip pushing the trained model to Hugging Face (HALO_HF_PUSH=0)
-  --dry-run         print commands only; no files, downloads or Modal calls
-
 Examples:
-  bash posttrain/modal-commands.sh models --track qwen
-  bash posttrain/modal-commands.sh domains
-  bash posttrain/modal-commands.sh train --domain math --steps 100
-  bash posttrain/modal-commands.sh train --domain math --adapter full --steps 10
-  bash posttrain/modal-commands.sh parse --domain math --method dpo
-  bash posttrain/modal-commands.sh train --domain math --method dpo --steps 10
-  bash posttrain/modal-commands.sh train --domain math --method grpo/offline --steps 10
-  bash posttrain/modal-commands.sh experiment --domain math --method teacher-distill \
-    --student ministral3-3b-base --teacher ministral3-8b-base --data synth --steps 20
-  bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke
+  bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke --mode qlora
+  bash posttrain/modal-commands.sh train --domain math --lr 1e-4 --lora-r 8 --steps 10
+  bash posttrain/modal-commands.sh experiment --domain math --eval-tasks gsm8k --steps 20
   bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
-  bash posttrain/modal-commands.sh experiment --domain insurance --preset full --train-limit 1000
-  bash posttrain/modal-commands.sh experiment --domain math --steps 100
   bash posttrain/modal-commands.sh experiment --domain math --steps 100 \
     --train-limit 1000 --heldout-limit 100 --eval-limit 50
-  bash posttrain/modal-commands.sh experiment --domain math --steps 0 \
-    --train-limit full --heldout-limit full --eval-limit full
   bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
-  bash posttrain/modal-commands.sh experiment --domain general --eval-spec /path/to/general.yaml
   bash posttrain/modal-commands.sh experiment --domain math -- --rerun-baseline --report-to-none
 
 The track selects the GPU/image. These are Halo runs; no local GPU is needed.
-Trackio logging follows the apps' defaults. Trained checkpoints are pushed to Hugging Face
-by default (HALO_HF_PUSH=1); pass --no-hf-push to skip. For SFT / teacher-distill with
---data catalog, a domain that is not halo_ready is converted with datasets/prepare.py first.
-DPO, grpo/offline, and --data synth skip prepare and require the matching file under
-datasets/out/synth/<domain>/. Put HF_TOKEN in posttrain/.env to publish Hub datasets;
-without it, prepare writes local JSONL that Modal mounts. The Modal `huggingface` secret
-is only inside Modal — it does not feed prepare. --no-prepare keeps the hard failure.
-A stack preset (for example insurance sft-dpo) owns methods, data and per-stage steps;
---method / --data / --steps are refused with it. Extra options after -- go to the app
-(e.g. --resume ID); keep original inputs on resume.
-The math smoke eval uses 50 examples and one seed, not final competition evidence.
-Install the workshop dependencies with `uv sync` in posttrain/ and authenticate with Modal.
+Preset is a row/step budget (or a method stack), not LoRA vs full; --adapter / --mode
+selects the training mode. Trackio logging follows the apps' defaults. Trained checkpoints
+are pushed to Hugging Face by default (HALO_HF_PUSH=1); pass --no-hf-push to skip.
+For SFT / teacher-distill with --data catalog, a domain that is not halo_ready is converted
+with datasets/prepare.py first. DPO, grpo/offline, and --data synth skip prepare and require
+the matching file under datasets/out/synth/<domain>/. A stack preset owns methods, data and
+per-stage steps; --method / --data / --steps are refused with it. Extra options after -- go
+to the app (e.g. --resume ID). Install with `uv sync` in posttrain/ and authenticate with Modal.
 EOF
 }
 
@@ -160,6 +149,51 @@ compose_one() {
   run "${compose[@]}" "${compose_args[@]}"
 }
 
+# Patch composed YAML with shared knobs. Prints the variant slug on stdout (may be empty).
+patch_composed() {
+  local config_rel="$1"
+  local recipe_path="tracks/$track/configs/$config_rel"
+  local patch_args=(uv run python scripts/patch_recipe.py "$recipe_path")
+  [[ -n "$lr" ]] && patch_args+=(--learning-rate "$lr")
+  [[ -n "$lora_r" ]] && patch_args+=(--lora-r "$lora_r")
+  [[ -n "$lora_alpha" ]] && patch_args+=(--lora-alpha "$lora_alpha")
+  [[ -n "$max_length" ]] && patch_args+=(--max-length "$max_length")
+  [[ -n "$epochs" ]] && patch_args+=(--num-train-epochs "$epochs")
+  [[ -n "$seed" ]] && patch_args+=(--seed "$seed")
+  if (( ${#patch_args[@]} == 5 )); then
+    # uv run python scripts/patch_recipe.py <path> — no knobs.
+    printf ''
+    return 0
+  fi
+  if (( dry )); then
+    # Command preview on stderr so command substitution only captures the slug.
+    printf '%q ' "${patch_args[@]}" >&2
+    printf '\n' >&2
+    # Deterministic dry-run slug so tests can see a variant without writing the YAML.
+    local parts=()
+    [[ -n "$lr" ]] && parts+=("lr${lr}")
+    [[ -n "$lora_r" ]] && parts+=("r${lora_r}")
+    [[ -n "$lora_alpha" ]] && parts+=("a${lora_alpha}")
+    [[ -n "$max_length" ]] && parts+=("len${max_length}")
+    [[ -n "$epochs" ]] && parts+=("ep${epochs}")
+    [[ -n "$seed" ]] && parts+=("seed${seed}")
+    local IFS=-
+    printf '%s' "${parts[*]}"
+    return 0
+  fi
+  "${patch_args[@]}"
+}
+
+resolve_variant() {
+  local patch_slug="$1"
+  if [[ -n "$tag" ]]; then
+    [[ "$tag" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || fail "--tag for train must be a Halo variant (lowercase [a-z0-9.-])"
+    printf '%s' "$tag"
+    return 0
+  fi
+  printf '%s' "$patch_slug"
+}
+
 command="${1:-help}"
 [[ $# -eq 0 ]] || shift
 case "$command" in
@@ -182,6 +216,14 @@ train_limit=""
 heldout_limit=""
 eval_limit=""
 eval_spec=""
+eval_tasks=""
+lr=""
+lora_r=""
+lora_alpha=""
+max_length=""
+epochs=""
+seed=""
+tag=""
 dry=0
 detached=1
 no_prepare=0
@@ -191,19 +233,27 @@ eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--adapter|--teacher|--data|--steps|--eval-spec|--preset)
+    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
         --student|--model) student="$2" ;;
         --domain) domain="$2" ;;
         --method) method="$2" ;;
-        --adapter) adapter="$2"; adapter_set=1 ;;
+        --adapter|--mode) adapter="$2"; adapter_set=1 ;;
         --teacher) teacher="$2" ;;
         --data) data="$2" ;;
         --steps) steps="$2" ;;
         --preset) preset="$2" ;;
         --eval-spec) eval_spec="$2" ;;
+        --eval-tasks) eval_tasks="$2" ;;
+        --tag) tag="$2" ;;
+        --lr) lr="$2" ;;
+        --lora-r) lora_r="$2" ;;
+        --lora-alpha) lora_alpha="$2" ;;
+        --max-length) max_length="$2" ;;
+        --epochs) epochs="$2" ;;
+        --seed) seed="$2" ;;
       esac
       shift 2 ;;
     --dry-run) dry=1; shift ;;
@@ -223,6 +273,8 @@ while (( $# )); do
         --eval-limit) eval_limit="$2" ;;
       esac
       shift 2 ;;
+    --sources|--jsonl|--domains-multiple|--dataset-dir)
+      fail "$1 needs local-commands.sh" ;;
     --) shift; extra=("$@"); break ;;
     *) fail "unknown option: $1 (app options go after --)" ;;
   esac
@@ -242,12 +294,28 @@ done
 if [[ -n "$eval_limit" ]] && [[ "$command" != experiment && "$command" != baseline ]]; then
   fail "--eval-limit applies only to experiment/baseline"
 fi
+if [[ -n "$eval_tasks" ]] && [[ "$command" != experiment && "$command" != baseline ]]; then
+  fail "--eval-tasks applies only to experiment/baseline"
+fi
 if [[ -n "$train_limit$heldout_limit" ]] && [[ "$command" == models || "$command" == domains || "$command" == compose ]]; then
   fail "dataset limits apply to parse/train/experiment/baseline"
+fi
+if [[ -n "$lr$lora_r$lora_alpha$max_length$epochs$seed" ]] && [[ "$command" == models || "$command" == domains ]]; then
+  fail "recipe knobs apply to compose/parse/train/experiment/baseline"
 fi
 
 [[ "$track" =~ ^[a-zA-Z0-9._-]+$ && -f "tracks/$track/track.yaml" ]] || fail "unknown track: $track"
 [[ -z "$steps" || "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
+[[ -z "$lora_r" || "$lora_r" =~ ^[0-9]+$ ]] || fail "--lora-r must be a nonnegative integer"
+[[ -z "$lora_alpha" || "$lora_alpha" =~ ^[0-9]+$ ]] || fail "--lora-alpha must be a nonnegative integer"
+[[ -z "$max_length" || "$max_length" =~ ^[1-9][0-9]*$ ]] || fail "--max-length must be a positive integer"
+[[ -z "$seed" || "$seed" =~ ^[0-9]+$ ]] || fail "--seed must be a nonnegative integer"
+if [[ -n "$lr" ]] && ! [[ "$lr" =~ ^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then
+  fail "--lr must be a number"
+fi
+if [[ -n "$epochs" ]] && ! [[ "$epochs" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  fail "--epochs must be a nonnegative number"
+fi
 case "$method" in
   offline) method=grpo/offline ;;
 esac
@@ -360,10 +428,18 @@ if [[ -n "$preset" ]]; then
   fi
 fi
 
+if [[ -n "$epochs" ]]; then
+  if [[ -n "$steps" && "$steps" != 0 ]]; then
+    fail "--epochs requires --steps 0 when a step budget is set"
+  fi
+  steps=0
+fi
 [[ -n "$steps" || "$preset_kind" == stack ]] || steps=10
 [[ -z "$train_limit" ]] || size_args+=(--train-limit "$train_limit")
 [[ -z "$heldout_limit" ]] || size_args+=(--heldout-limit "$heldout_limit")
 [[ -z "$eval_limit" ]] || eval_args+=(--eval-limit "$eval_limit")
+[[ -z "$eval_tasks" ]] || eval_args+=(--eval-tasks "$eval_tasks")
+[[ -z "$tag" ]] || eval_args+=(--tag "$tag")
 if [[ "$command" == experiment || "$command" == baseline ]]; then
   if [[ -z "$eval_spec" ]]; then
     [[ "$domain" == math ]] || fail "--eval-spec is required for domain $domain"
@@ -378,10 +454,13 @@ from posttrain.experiments import load_eval_spec
 spec = load_eval_spec(sys.argv[1])
 if spec["domain"] != sys.argv[2]:
     raise SystemExit("evaluation domain must match --domain: " + spec["domain"])
-print("evaluation tasks: " + ", ".join(spec["tasks"]))
-' "$eval_spec" "$domain"
-elif [[ -n "$eval_spec" ]]; then
-  fail "--eval-spec applies only to experiment/baseline"
+tasks = [part.strip() for part in sys.argv[3].split(",") if part.strip()] if sys.argv[3] else spec["tasks"]
+if not tasks:
+    raise SystemExit("evaluation has no tasks")
+print("evaluation tasks: " + ", ".join(tasks))
+' "$eval_spec" "$domain" "$eval_tasks"
+elif [[ -n "$eval_spec$eval_tasks" ]]; then
+  fail "--eval-spec / --eval-tasks apply only to experiment/baseline"
 fi
 if [[ "$command" == compose && ${#extra[@]} -gt 0 ]]; then
   fail "compose does not take app options"
@@ -398,6 +477,7 @@ if [[ "$preset_kind" == stack ]]; then
     prepare_method_data "${stage_methods[$i]}" "${stage_data[$i]}"
     compose_one "${stage_methods[$i]}" "${stage_data[$i]}" "${stage_adapters[$i]}"
     stage_config="$(config_stem "${stage_methods[$i]}" "${stage_adapters[$i]}")"
+    patch_composed "$stage_config" >/dev/null
     (( i > 0 )) && stages_json+=","
     stages_json+=$(printf '{"config":"%s","method":"%s","max_steps":%s}' \
       "$stage_config" "${stage_methods[$i]}" "${stage_steps[$i]}")
@@ -413,12 +493,18 @@ fi
 
 prepare_method_data "$method" "$data"
 compose_one "$method" "$data" "$adapter"
-[[ "$command" != compose ]] || exit 0
 config="$(config_stem "$method" "$adapter")"
+patch_slug="$(patch_composed "$config")"
+variant="$(resolve_variant "$patch_slug")"
+[[ "$command" != compose ]] || exit 0
 
 case "$command" in
-  parse) run "${modal[@]}" modal/halo_app.py::parse_config --method "$method" --config "$config" "${size_args[@]}" "${extra[@]}" ;;
-  train) run "${modal[@]}" modal/halo_app.py::launch --method "$method" --config "$config" --max-steps "$steps" "${size_args[@]}" "${extra[@]}" ;;
+  parse)
+    run "${modal[@]}" modal/halo_app.py::parse_config --method "$method" --config "$config" \
+      "${size_args[@]}" "${extra[@]}" ;;
+  train)
+    run "${modal[@]}" modal/halo_app.py::launch --method "$method" --config "$config" \
+      --max-steps "$steps" ${variant:+--variant "$variant"} "${size_args[@]}" "${extra[@]}" ;;
   experiment|baseline)
     stage=all
     [[ "$command" != baseline ]] || stage=baseline

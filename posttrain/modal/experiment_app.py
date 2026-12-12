@@ -330,7 +330,9 @@ def _run_stack(
     train_limit: str,
     heldout_limit: str,
 ) -> None:
-    experiment_id = resume or f"{TRACK.name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    stamp = f"{TRACK.name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    tag = request.get("tag") or ""
+    experiment_id = resume or (f"{tag}-{stamp}" if tag else stamp)
     root = POSTTRAIN_DIR / "runs" / "experiments" / experiment_id
     if resume:
         state = json.loads((root / "state.json").read_text())
@@ -517,6 +519,8 @@ def run(
     train_limit: str = "",
     heldout_limit: str = "",
     eval_limit: str = "",
+    eval_tasks: str = "",
+    tag: str = "",
 ) -> None:
     """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id.
 
@@ -538,6 +542,8 @@ def run(
         raise ValueError("pass exactly one of --config or --stages")
     if not eval_spec:
         raise ValueError("pass --eval-spec for the experiment")
+    if tag and not re.fullmatch(r"[a-zA-Z0-9._-]+", tag):
+        raise ValueError("tag must be letters, digits, '.', '_' or '-'")
     trackio = trackio and not report_to_none
     report_to_none = not trackio
     spec_path = Path(eval_spec)
@@ -546,6 +552,11 @@ def run(
     spec = load_eval_spec(spec_path)
     if eval_limit:
         spec["limit"] = parse_row_limit(eval_limit)
+    if eval_tasks:
+        tasks = [part.strip() for part in eval_tasks.split(",") if part.strip()]
+        if not tasks or len(set(tasks)) != len(tasks):
+            raise ValueError("eval_tasks must be a nonempty unique comma-separated list")
+        spec["tasks"] = tasks
 
     if stages:
         parsed = _parse_stages(stages)
@@ -568,6 +579,7 @@ def run(
             "trackio": trackio,
             "train_limit": train_limit,
             "heldout_limit": heldout_limit,
+            "tag": tag or None,
         }
         if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
             raise ValueError("resume must be an experiment id")
@@ -603,10 +615,12 @@ def run(
         "trackio": trackio,
         "train_limit": train_limit,
         "heldout_limit": heldout_limit,
+        "tag": tag or None,
     }
     if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
         raise ValueError("resume must be an experiment id")
-    experiment_id = resume or f"{TRACK.name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    stamp = f"{TRACK.name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    experiment_id = resume or (f"{tag}-{stamp}" if tag else stamp)
     root = POSTTRAIN_DIR / "runs" / "experiments" / experiment_id
     if resume:
         state = json.loads((root / "state.json").read_text())

@@ -37,11 +37,14 @@ For insurance SFT, choose a budget from
 # From the repository root, preview without starting a GPU:
 bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke --dry-run
 
+# Same budget words on the laptop (numeric caps only; tasks stay --eval-tasks):
+bash posttrain/local-commands.sh experiment --domain insurance --preset smoke --dry-run
+
 # Run baseline, training and evaluation, then upload the model privately:
 bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke
 
-# Use every available row and the recipe's training budget:
-bash posttrain/modal-commands.sh experiment --domain insurance --preset full
+# Use every available row and the recipe's training budget; --mode is an alias for --adapter:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset full --mode qlora
 
 # Two-stage SFT then DPO (needs datasets/out/synth/insurance/dpo.jsonl):
 bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
@@ -58,15 +61,25 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
 | `full` | budget | all | all | all | recipe budget (`--steps 0`) |
 | `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
 
-`--adapter lora|qlora|full` (default `lora`) is written into the composed recipe and the Hub
-repo name (`<student>-<domain>-<method>-<adapter>`). A stack scores the pinned base, the
+`--adapter` and `--mode` are the same flag (default `lora`); Modal writes `--adapter` into the
+composed recipe and the Hub repo name (`<student>-<domain>-<method>-<adapter>`). Preset is the
+row/step budget (or a method stack), not LoRA vs full. A stack scores the pinned base, the
 first-stage checkpoint and the final standalone export on the same eval. It publishes that
 final export in one repo whose name and card record both stages. Explicit flags override
-preset values in either argument order. Budget presets
-select the insurance eval spec and require SFT/catalog. Stack presets own methods, data and
-per-stage steps. You can edit the YAML to change the budgets. `full` means all available
-data; it does not generate data or establish final submission readiness. The selected eval
-spec still controls the tasks and seeds.
+preset values in either argument order. Budget presets select the domain eval spec and require
+SFT/catalog. Stack presets own methods, data and per-stage steps. You can edit the YAML to
+change the budgets. `full` means all available data; it does not generate data or establish
+final submission readiness. The selected eval spec still controls the tasks and seeds unless
+`--eval-tasks` / `--eval-limit` override them.
+
+Recipe knobs shared with local (`--lr`, `--lora-r`, `--lora-alpha`, `--max-length`, `--epochs`,
+`--seed`) patch the composed YAML through `scripts/patch_recipe.py`. `train` gets an automatic
+`--variant` when the patch changes the recipe (`--tag` can supply the variant instead).
+`--epochs` needs `--steps 0`. `--tag` on `experiment` prefixes the experiment id.
+
+Local `local-commands.sh` accepts the same shared words, including `--data synth`, `--eval-spec`,
+and the recipe knobs above. Local-only flags (`--sources`, `--jsonl`, …) are refused here with
+a pointer to that script.
 
 Row limits cap existing splits. The insurance seed pack has 1,520 train rows. The SFT
 recipe holds out one percent for loss (about 16 rows) and the task eval is 456 questions
