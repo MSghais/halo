@@ -119,9 +119,11 @@ rerun needs. `::launch` logs each run to a Trackio SQLite under
 `/runs/<run id>/trackio` (project = the track id, e.g. `ft-mistral`; run = the run
 id), with no Hugging Face Space, and pushes the model to a private Hub repo
 (`--no-trackio`, `HALO_HF_PUSH=0` to skip). Details: [`modal/README.md`](modal/README.md). The laptop smoke
-(`scripts/local_sft.py`) writes a separate database at `runs/trackio`,
+(`scripts/local_sft.py`) writes a separate database at `trackio-halo`,
 project `halo-competition-local`, including held-out test loss before and after
-the steps.
+the steps. Open the synced dashboard with `bash scripts/pull_trackio_modal.sh --show`.
+The project selector lists the downloaded tracks and local smoke runs. Older laptop
+runs remain in `runs/trackio`. See [benchmark results and local sync](modal/README.md#benchmark-results-and-local-sync).
 
 ## Halo launch (local Docker image)
 

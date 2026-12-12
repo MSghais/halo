@@ -124,7 +124,7 @@ def _call(root: Path, state: dict, key: str, function, **kwargs) -> dict | str:
         _save(root, state)
     result = call.get()
     state["results"][key] = result
-    if key in {"train", "train-first"} and isinstance(result, dict) and result.get("trackio"):
+    if key in {"train", "train-0"} and isinstance(result, dict) and result.get("trackio"):
         refresh_local(halo_app.runs_vol, TRACK.track_id)
     state.pop("pending", None)
     _save(root, state)

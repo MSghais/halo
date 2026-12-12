@@ -119,7 +119,7 @@ uv sync --group local --group local-gpu
 uv run --group local --group local-gpu python scripts/local_sft.py \
   --config sft_path_check_minicpm.yaml --steps 10 --max-length 384 --load-4bit
 # local Trackio DB for that smoke (held-out test loss before → after). Not the Modal project.
-TRACKIO_DIR=runs/trackio uv run --group local trackio show --project halo-competition-local
+TRACKIO_DIR=trackio-halo uv run --group local trackio show --project halo-competition-local
 
 # 5–6) Modal — full flag reference: modal/README.md
 modal run modal/halo_app.py::parse_config \

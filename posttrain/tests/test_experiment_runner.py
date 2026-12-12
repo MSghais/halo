@@ -38,6 +38,16 @@ class ExperimentRunnerTests(unittest.TestCase):
     def setUpClass(cls):
         cls.runner = load_runner()
 
+    def test_refreshes_both_training_stages_only(self):
+        for key in ("train-0", "train", "baseline-1234"):
+            with self.subTest(key=key), patch.object(self.runner, "_save"), patch.object(
+                self.runner, "refresh_local"
+            ) as refresh:
+                function = Mock()
+                function.spawn.return_value.get.return_value = {"trackio": {"project": "ft-mistral"}}
+                self.runner._call(Path("unused"), {"results": {}}, key, function)
+                self.assertEqual(refresh.call_count, int(key.startswith("train")))
+
     def test_completed_stage_does_not_launch_or_fetch_again(self):
         function = Mock()
         result = {"run_id": "saved-run"}

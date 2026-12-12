@@ -16,13 +16,13 @@ No imports from Halo; reads track configs through posttrain/layout.py.
     uv run --group local python scripts/local_sft.py \
         --config sft_path_check.yaml --template-only
     # Small GPU: 4-bit LoRA smoke (needs local-gpu group).
-    # Writes runs/trackio (project halo-competition-local): loss, perplexity,
+    # Writes trackio-halo (project halo-competition-local): loss, perplexity,
     # tokens_seen, throughput, peak_mem_gb, held-out eval before/after.
     # --no-trackio skips the database.
     uv sync --group local --group local-gpu
     uv run --group local --group local-gpu python scripts/local_sft.py \
         --config sft_path_check_minicpm.yaml --steps 10 --max-length 384 --load-4bit
-    TRACKIO_DIR=runs/trackio uv run --group local trackio show --project halo-competition-local
+    TRACKIO_DIR=trackio-halo uv run --group local trackio show --project halo-competition-local
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -41,11 +40,12 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "small_train"))
 
+from posttrain.launch import trackio_run_name  # noqa: E402
 from posttrain.layout import POSTTRAIN_DIR, checkout_file, load_track  # noqa: E402
 import trackio_metrics  # noqa: E402
 
-# Local SQLite for this smoke. Not the Modal project (halo-competition-modal).
-TRACKIO_LOCAL_DIR = POSTTRAIN_DIR / "runs" / "trackio"
+# Keep smoke runs in their own project beside the Modal mirror.
+TRACKIO_LOCAL_DIR = Path(os.environ.get("TRACKIO_PULL_DIR") or POSTTRAIN_DIR / "trackio-halo")
 TRACKIO_PROJECT = "halo-competition-local"
 END_MARKER_DEFAULT = "<|im_end|>"
 
@@ -217,7 +217,7 @@ def open_local_trackio(
     config: dict,
     directory: Path = TRACKIO_LOCAL_DIR,
     *,
-    trackio_run: str = "stable",
+    trackio_run: str = "unique",
 ):
     """Local SQLite only. space_id stays unset so this does not create a Hugging Face Space."""
     from posttrain.launch import TRACKIO_RUN_MODES, replace_trackio_runs
@@ -286,13 +286,13 @@ def main() -> int:
     ap.add_argument(
         "--no-trackio",
         action="store_true",
-        help="do not write runs/trackio (project halo-competition-local)",
+        help="do not write trackio-halo (project halo-competition-local)",
     )
     ap.add_argument(
         "--trackio-run",
-        default="stable",
+        default="unique",
         choices=("stable", "unique"),
-        help="stable (default): overwrite the config-stem Trackio name; unique: stamp a new run",
+        help="unique (default) keeps history. stable replaces the config name.",
     )
     args = ap.parse_args()
 
@@ -353,10 +353,7 @@ def main() -> int:
     lr = float(cfg.get("learning_rate", 1e-4))
     opt = torch.optim.AdamW(params, lr=lr)
     model.train()
-    if args.trackio_run == "unique":
-        run_name = f"{cfg_path.stem}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
-    else:
-        run_name = cfg_path.stem
+    run_name = trackio_run_name(cfg_path.stem, mode=args.trackio_run)
     tracker = None
     if not args.no_trackio:
         sidecar = load_sidecar_meta(cfg_path)
@@ -380,6 +377,7 @@ def main() -> int:
                 "student": sidecar.get("student_id"),
                 "mode": "sft",
                 "arm": "train",
+                "source": "local-smoke",
             },
             trackio_run=args.trackio_run,
         )
@@ -390,7 +388,7 @@ def main() -> int:
         print(f"test loss before: {base_eval:.4f}  (n={len(test_ex)})")
         if tracker is not None:
             eval_payload = trackio_metrics.enrich_eval_logs({"eval_loss": base_eval})
-            tracker.log(eval_payload, step=0)
+            tracker.log({**eval_payload, "eval/loss": base_eval, "train/global_step": 0}, step=0)
 
     step_losses = []
     tokens_seen = 0
@@ -428,12 +426,22 @@ def main() -> int:
                     step_seconds=step_seconds,
                     peak_mem_gb=peak,
                 )
+                payload.update({
+                    "train/global_step": step,
+                    "train/loss": total,
+                    "train/learning_rate": lr,
+                    "train/step_time_seconds": step_seconds,
+                    "train/peak_allocated_gb": peak,
+                })
+                if "tokens_per_second" in payload:
+                    payload["train/step_tokens_per_second"] = payload["tokens_per_second"]
                 tracker.log(payload, step=step)
         tuned_eval = mean_nll(model, tok, test_ex, marker, end_marker, args.max_length)
         if tracker is not None and tuned_eval is not None:
             eval_payload = trackio_metrics.enrich_eval_logs({"eval_loss": tuned_eval})
             if base_eval is not None:
                 eval_payload["eval_heldout_delta"] = float(tuned_eval) - float(base_eval)
+            eval_payload.update({"eval/loss": tuned_eval, "train/global_step": args.steps})
             tracker.log(eval_payload, step=args.steps)
     finally:
         if tracker is not None:
@@ -449,7 +457,7 @@ def main() -> int:
     if not args.no_trackio:
         print(
             "trackio show: "
-            f"TRACKIO_DIR=runs/trackio uv run --group local trackio show --project {TRACKIO_PROJECT}"
+            f"TRACKIO_DIR={TRACKIO_LOCAL_DIR} uv run --group local trackio show --project {TRACKIO_PROJECT}"
         )
     print("NOTE: a 10-step loss move is not evidence of learning (single noisy batches).")
     print("NOTE: local LoRA ≠ Halo acceptance — still run Modal ::dry_run then short ::launch.")

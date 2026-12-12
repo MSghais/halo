@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -100,7 +101,7 @@ def sync(volume, project, dest, backfill=False, preview=False):
 
 def refresh_local(volume, project):
     """Report a failed local refresh without turning a completed GPU job into a retry."""
-    dest = Path(__file__).resolve().parents[1] / "trackio-halo"
+    dest = Path(os.environ.get("TRACKIO_PULL_DIR") or Path(__file__).resolve().parents[1] / "trackio-halo")
     try:
         sync(volume, project, dest)
     except Exception as exc:  # noqa: BLE001 — the cloud copy is already committed
