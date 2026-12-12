@@ -1,4 +1,4 @@
-"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace ...``."""
+"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace|cve ...``."""
 
 from __future__ import annotations
 
@@ -6,13 +6,16 @@ import argparse
 import json
 import os
 import sys
+from datetime import date
 from pathlib import Path
+from typing import Any
 
 from huggingface_hub import HfApi
 
 from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.code import generate_code
-from posttrain.synth.config import apply_cli_overrides, load_config
+from posttrain.synth.config import SynthConfig, apply_cli_overrides, load_config
+from posttrain.synth.cve import CVE_TASKS, build_cve_seeds
 from posttrain.synth.decontam import build_eval_corpus
 from posttrain.synth.export import write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
@@ -34,6 +37,7 @@ from posttrain.synth.template import generate_template, snapshot_known_paths
 from posttrain.synth.webseeds import coverage_counts, require_grounded_web
 from posttrain.synth.workplace import generate_workplace
 from posttrain.synth.writer import OUT_ROOT, RunWriter
+from posttrain.websearch.nvd import open_nvd_client
 
 
 def _add_shared_flags(p: argparse.ArgumentParser) -> None:
@@ -148,7 +152,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_shared_flags(wp)
     wp.add_argument("--domain", default="general_worker")
+
+    vp = sub.add_parser(
+        "cve",
+        help="CVE triage from NVD records: program-computed CVSS, KEV, CWE and patch-priority gold",
+    )
+    _add_shared_flags(vp)
+    vp.add_argument("--domain", default="cyber_cve")
+    vp.add_argument("--start", type=date.fromisoformat, required=True, help="first publication date, YYYY-MM-DD")
+    vp.add_argument("--end", type=date.fromisoformat, default=None, help="last publication date (default: today)")
+    vp.add_argument("--tasks", default=",".join(CVE_TASKS), help=f"comma list from {','.join(CVE_TASKS)}")
+    vp.add_argument("--max-records", type=int, default=2000, help="cap on non-KEV records fetched")
+    vp.add_argument("--offline", action="store_true", help="read NVD pages from the cache only")
     return p
+
+
+def fetch_cve_seeds(args: argparse.Namespace, cfg: SynthConfig) -> tuple[list[dict[str, Any]], str]:
+    """Seeds from NVD records published in ``[args.start, args.end]``, and a provenance note."""
+    client = open_nvd_client(offline=args.offline)
+    end = args.end or date.today()
+    kev = client.records(start=args.start, end=end, kev_only=True)
+    others = client.records(start=args.start, end=end, limit=args.max_records)
+    tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
+    seeds = build_cve_seeds([*kev, *others], n=cfg.limits.n, seed=cfg.limits.seed, tasks=tasks)
+    log(f"cve: {len(kev)} KEV + {len(others)} records → {len(seeds)} seeds; nvd usage={client.usage}")
+    note = f"NVD CVE API 2.0, published {args.start.isoformat()}..{end.isoformat()} ({client.license})"
+    return seeds, note
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,10 +226,6 @@ def main(argv: list[str] | None = None) -> int:
             token_budget = TrainingTokenBudget(
                 AutoTokenizer.from_pretrained(args.student_tokenizer), args.student_tokenizer, args.max_training_tokens
             )
-        if cfg.publish.enabled:
-            if not cfg.limits.judge:
-                raise ValueError("template publication requires a reasoning judge; use --no-publish for unchecked experiments")
-            corpus = build_eval_corpus(args.domain)
         if args.dataset is None:
             template_source = resolve_template_source(args.domain)
         else:
@@ -221,6 +246,11 @@ def main(argv: list[str] | None = None) -> int:
                 "category": args.category,
                 "source_license": args.source_license,
             }
+    if args.mode in ("template", "cve") and cfg.publish.enabled:
+        if not cfg.limits.judge:
+            raise ValueError("template publication requires a reasoning judge; use --no-publish for unchecked experiments")
+        corpus = build_eval_corpus(args.domain)
+    cve_seeds, cve_note = fetch_cve_seeds(args, cfg) if args.mode == "cve" else (None, "")
     if args.mode == "code":
         verify_sandbox(cfg.sandbox)
     # Workplace bank needs no teacher API; skip role clients.
@@ -237,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.mode == "grounded" and (web_coverage or web_query):
         require_grounded_web(domain)
-    if args.mode == "template" and cfg.publish.enabled and cfg.publish.append:
+    if args.mode in ("template", "cve") and cfg.publish.enabled and cfg.publish.append:
         # Pull Hub fingerprints so a fresh local dir still skips published seeds.
         try:
             token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
@@ -292,6 +322,17 @@ def main(argv: list[str] | None = None) -> int:
                 corpus=corpus,
                 token_budget=token_budget,
             )
+        elif args.mode == "cve":
+            summary = generate_template(
+                domain=domain,
+                cfg=cfg,
+                roles=roles,
+                writer=writer,
+                seeds=cve_seeds,
+                known_paths=known_paths or None,
+                corpus=corpus,
+            )
+            summary["source_note"] = cve_note
         elif args.mode == "code":
             summary = generate_code(
                 domain=domain, cfg=cfg, roles=roles, writer=writer, known_paths=known_paths

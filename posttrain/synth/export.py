@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from posttrain.datasets.fr_regulated.build_examples import make_messages
-from posttrain.synth.check import check_template_answer, is_checkable_answer
+from posttrain.synth.check import check_template_answer, gold_answer, is_checkable_answer
 from posttrain.synth.log import log
 from posttrain.synth.writer import OUT_ROOT
 
@@ -236,7 +236,7 @@ def build_prompts_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, A
         row = {
             "id": rid,
             "prompt": _user_prompt(preferred),
-            "answer": str(gold),
+            "answer": gold_answer(str(gold)),
         }
         row.update(_meta_from_side(preferred))
         rows.append(row)

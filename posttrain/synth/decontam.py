@@ -59,12 +59,25 @@ CHEMISTRY_BENCHMARK_IDS: tuple[str, ...] = (
     "hle_diamond_chemistry",
 )
 
+# Cyber evals with a Hub prompt column. CyberMetric loads from JSON files the Hub loader
+# cannot read, and the UltraCyber holdouts are agent tasks with no prompt text.
+CYBER_BENCHMARK_IDS: tuple[str, ...] = (
+    "cti_mcq",
+    "cti_rcm",
+    "secqa_v1",
+    "secqa_v2",
+    "mmlu_computer_security",
+    "wmdp_cyber",
+)
+
 DOMAIN_BENCHMARKS: dict[str, tuple[str, ...]] = {
     "physics": PHYSICS_BENCHMARK_IDS,
     "math": MATH_BENCHMARK_IDS,
     "biology": BIOLOGY_BENCHMARK_IDS,
     "engineering": ENGINEERING_BENCHMARK_IDS,
     "chemistry": CHEMISTRY_BENCHMARK_IDS,
+    "cyber": CYBER_BENCHMARK_IDS,
+    "cyber_cve": CYBER_BENCHMARK_IDS,
     # CoworkerBench has no Hub question column for n-gram indexing; workplace.py
     # rejects held-out task-name markers instead. Keep the key for filter_domain.
     "general_worker": (),
@@ -98,9 +111,11 @@ def load_benchmarks_yaml(path: Path = BENCHMARKS_PATH) -> dict[str, Any]:
 
 
 def extract_row_text(row: Mapping[str, Any]) -> str:
-    """Extract prompt fields only, never answer or metadata columns."""
+    """Extract prompt fields only, never answer or metadata columns. Column names match
+    case-insensitively (cti-bench and SecQA capitalise ``Question`` / ``Prompt``)."""
+    by_name = {str(k).casefold(): v for k, v in row.items()}
     for key in (*ITEM_FIELDS, "messages"):
-        val = row.get(key)
+        val = by_name.get(key)
         if isinstance(val, str) and val.strip():
             return val.strip()
         if isinstance(val, list) and val:

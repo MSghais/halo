@@ -22,6 +22,9 @@ LATEX_CMD_RE = re.compile(r"\\[a-zA-Z]+")
 EQ_MARKUP_RE = re.compile(r"\{/?eq\}", re.IGNORECASE)
 REL_TOL = 0.02
 ABS_TOL = 1e-6
+# A gold that starts with this prefix is a categorical label: anything but an exact match is a
+# mismatch, never "unverifiable", so a wrong label cannot reach the judge.
+LABEL_GOLD_PREFIX = "label:"
 
 REFUSE_MARKERS = (
     "je ne peux pas",
@@ -102,15 +105,34 @@ def parse_leading_number(text: str) -> float | None:
 
 
 def is_checkable_answer(text: str) -> bool:
-    """Whether a program can compare one supported quantity or symbolic expression."""
+    """Whether a program can compare one supported quantity, symbolic expression or label gold."""
+    if (text or "").startswith(LABEL_GOLD_PREFIX):
+        return True
     quantity = parse_quantity(text)
     if quantity is not None:
         return quantity.dimensions is not None
     return parse_answer(text) is not None
 
 
+def label_gold(value: str) -> str:
+    """``value`` as a categorical gold that only an exact (normalized) answer matches."""
+    if not (value or "").strip():
+        raise ValueError("a label gold needs a non-empty value")
+    return f"{LABEL_GOLD_PREFIX}{value.strip()}"
+
+
+def gold_answer(gold: str) -> str:
+    """The answer a reader or reward function sees: ``gold`` without a label prefix."""
+    return (gold or "").removeprefix(LABEL_GOLD_PREFIX)
+
+
 def compare_answers(predicted: str, gold: str) -> tuple[str, str]:
-    """Return verdict and method, requiring compatible dimensions for numeric quantities."""
+    """Return verdict and method, requiring compatible dimensions for numeric quantities.
+    A ``label_gold`` is decided by exact normalized match alone."""
+    if (gold or "").startswith(LABEL_GOLD_PREFIX):
+        label = gold.removeprefix(LABEL_GOLD_PREFIX)
+        same = normalize_answer(predicted) == normalize_answer(label)
+        return ("match" if same else "mismatch"), "label"
     gold_q = parse_quantity(gold)
     pred_q = parse_quantity(predicted)
     if gold_q is not None and pred_q is not None:
