@@ -1,4 +1,4 @@
-"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace|cve|catalog ...``."""
+"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace|<domain seed command> ...``."""
 
 from __future__ import annotations
 
@@ -6,20 +6,16 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Callable, Sequence
-from datetime import date
 from pathlib import Path
 from typing import Any
 
 from huggingface_hub import HfApi
 
 from posttrain.datasets.prepare import require_publishable_license
-from posttrain.synth.attack import ATTACK_TASKS, build_attack_seeds
 from posttrain.synth.code import generate_code
-from posttrain.synth.config import SynthConfig, apply_cli_overrides, load_config
-from posttrain.synth.controls import CONTROL_TASKS, build_control_seeds
-from posttrain.synth.cve import CVE_TASKS, build_cve_seeds
+from posttrain.synth.config import apply_cli_overrides, load_config
 from posttrain.synth.decontam import build_eval_corpus
+from posttrain.synth.domains import seed_commands
 from posttrain.synth.export import read_jsonl, write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
 from posttrain.synth.lengths import TrainingTokenBudget
@@ -38,14 +34,6 @@ from posttrain.synth.template import generate_template, snapshot_known_paths
 from posttrain.synth.webseeds import coverage_counts, require_grounded_web
 from posttrain.synth.workplace import generate_workplace
 from posttrain.synth.writer import OUT_ROOT, RunWriter
-from posttrain.websearch.catalogs import ATTACK_ENTERPRISE, NIST_SP800_53, PinnedCatalog, load_catalog
-from posttrain.websearch.nvd import open_nvd_client
-
-# Taxonomy ``catalog`` value -> the pinned file, its seed builder and its task kinds.
-CATALOG_SOURCES: dict[str, tuple[PinnedCatalog, Callable[..., list[dict[str, Any]]], Sequence[str]]] = {
-    "attack": (ATTACK_ENTERPRISE, build_attack_seeds, ATTACK_TASKS),
-    "controls": (NIST_SP800_53, build_control_seeds, CONTROL_TASKS),
-}
 
 
 def _add_shared_flags(p: argparse.ArgumentParser) -> None:
@@ -167,53 +155,15 @@ def build_parser() -> argparse.ArgumentParser:
     _add_shared_flags(wp)
     wp.add_argument("--domain", default="general_worker")
 
-    vp = sub.add_parser(
-        "cve",
-        help="CVE triage from NVD records: program-computed CVSS, KEV, CWE and patch-priority gold",
-    )
-    _add_shared_flags(vp)
-    vp.add_argument("--domain", default="cyber_cve")
-    vp.add_argument("--start", type=date.fromisoformat, required=True, help="first publication date, YYYY-MM-DD")
-    vp.add_argument("--end", type=date.fromisoformat, default=None, help="last publication date (default: today)")
-    vp.add_argument("--tasks", default=",".join(CVE_TASKS), help=f"comma list from {','.join(CVE_TASKS)}")
-    vp.add_argument("--max-records", type=int, default=2000, help="cap on non-KEV records fetched")
-    vp.add_argument("--offline", action="store_true", help="read NVD pages from the cache only")
-
-    kp = sub.add_parser(
-        "catalog",
-        help="seeds from a pinned security catalog (MITRE ATT&CK, NIST SP 800-53); the catalog gives each gold",
-    )
-    _add_shared_flags(kp)
-    kp.add_argument("--domain", required=True, help="a taxonomy domain with a catalog key, e.g. cyber_attack")
-    kp.add_argument("--tasks", default=None, help="comma list of the catalog's task kinds (default: all)")
-    kp.add_argument("--offline", action="store_true", help="read the catalog from the cache only")
+    for command in seed_commands().values():
+        dp = sub.add_parser(command.name, help=command.help)
+        _add_shared_flags(dp)
+        if command.default_domain:
+            dp.add_argument("--domain", default=command.default_domain)
+        else:
+            dp.add_argument("--domain", required=True)
+        command.add_arguments(dp)
     return p
-
-
-def fetch_cve_seeds(args: argparse.Namespace, cfg: SynthConfig) -> tuple[list[dict[str, Any]], str]:
-    """Seeds from NVD records published in ``[args.start, args.end]``, and a provenance note."""
-    client = open_nvd_client(offline=args.offline)
-    end = args.end or date.today()
-    kev = client.records(start=args.start, end=end, kev_only=True)
-    others = client.records(start=args.start, end=end, limit=args.max_records)
-    tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
-    seeds = build_cve_seeds([*kev, *others], n=cfg.limits.n, seed=cfg.limits.seed, tasks=tasks)
-    log(f"cve: {len(kev)} KEV + {len(others)} records → {len(seeds)} seeds; nvd usage={client.usage}")
-    note = f"NVD CVE API 2.0, published {args.start.isoformat()}..{end.isoformat()} ({client.license})"
-    return seeds, note
-
-
-def fetch_catalog_seeds(args: argparse.Namespace, cfg: SynthConfig) -> tuple[list[dict[str, Any]], str]:
-    """Seeds from the pinned catalog the domain's taxonomy names, and a provenance note."""
-    name = domain_spec(args.domain).get("catalog")
-    if name not in CATALOG_SOURCES:
-        raise ValueError(f"domain {args.domain!r} names no catalog; taxonomy catalog must be one of {sorted(CATALOG_SOURCES)}")
-    pinned, build, known = CATALOG_SOURCES[name]
-    tasks = [t.strip() for t in args.tasks.split(",") if t.strip()] if args.tasks else list(known)
-    fetched = load_catalog(pinned, offline=args.offline)
-    seeds = build(fetched.data, n=cfg.limits.n, seed=cfg.limits.seed, tasks=tasks, source=fetched.source())
-    log(f"catalog {pinned.name}: {len(seeds)} seeds (sha256 {fetched.sha256[:12]})")
-    return seeds, f"{pinned.name} ({pinned.page_url}, {fetched.license})"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -304,15 +254,15 @@ def main(argv: list[str] | None = None) -> int:
                 "category": args.category,
                 "source_license": args.source_license,
             }
-    if args.mode in ("template", "cve", "catalog") and cfg.publish.enabled:
+    commands = seed_commands()
+    template_like = ("template", *commands)
+    if args.mode in template_like and cfg.publish.enabled:
         if not cfg.limits.judge:
             raise ValueError("template publication requires a reasoning judge; use --no-publish for unchecked experiments")
         corpus = build_eval_corpus(args.domain)
     injected_seeds, injected_note = None, ""
-    if args.mode == "cve":
-        injected_seeds, injected_note = fetch_cve_seeds(args, cfg)
-    elif args.mode == "catalog":
-        injected_seeds, injected_note = fetch_catalog_seeds(args, cfg)
+    if args.mode in commands:
+        injected_seeds, injected_note = commands[args.mode].fetch_seeds(args, cfg)
     if args.mode == "code":
         verify_sandbox(cfg.sandbox)
     # Workplace bank needs no teacher API; skip role clients.
@@ -329,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.mode == "grounded" and (web_coverage or web_query):
         require_grounded_web(domain)
-    if args.mode in ("template", "cve", "catalog") and cfg.publish.enabled and cfg.publish.append:
+    if args.mode in template_like and cfg.publish.enabled and cfg.publish.append:
         # Pull Hub fingerprints so a fresh local dir still skips published seeds.
         try:
             token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
@@ -387,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
                 corpus=corpus,
                 token_budget=token_budget,
             )
-        elif args.mode in ("cve", "catalog"):
+        elif args.mode in commands:
             summary = generate_template(
                 domain=domain,
                 cfg=cfg,

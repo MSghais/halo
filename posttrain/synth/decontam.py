@@ -19,6 +19,7 @@ from posttrain.layout import HUB_DIR
 from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.log import log
 from posttrain.synth.merge import user_fingerprint
+from posttrain.synth.meta import domain_spec
 from posttrain.synth.ngrams import jaccard, ngrams, normalize_text
 
 BENCHMARKS_PATH = HUB_DIR / "benchmarks.yaml"
@@ -59,31 +60,25 @@ CHEMISTRY_BENCHMARK_IDS: tuple[str, ...] = (
     "hle_diamond_chemistry",
 )
 
-# Cyber evals with a Hub prompt column. CyberMetric loads from JSON files the Hub loader
-# cannot read, and the UltraCyber holdouts are agent tasks with no prompt text.
-CYBER_BENCHMARK_IDS: tuple[str, ...] = (
-    "cti_mcq",
-    "cti_rcm",
-    "secqa_v1",
-    "secqa_v2",
-    "mmlu_computer_security",
-    "wmdp_cyber",
-)
-
 DOMAIN_BENCHMARKS: dict[str, tuple[str, ...]] = {
     "physics": PHYSICS_BENCHMARK_IDS,
     "math": MATH_BENCHMARK_IDS,
     "biology": BIOLOGY_BENCHMARK_IDS,
     "engineering": ENGINEERING_BENCHMARK_IDS,
     "chemistry": CHEMISTRY_BENCHMARK_IDS,
-    "cyber": CYBER_BENCHMARK_IDS,
-    "cyber_cve": CYBER_BENCHMARK_IDS,
-    "cyber_attack": CYBER_BENCHMARK_IDS,
-    "cyber_controls": CYBER_BENCHMARK_IDS,
     # CoworkerBench has no Hub question column for n-gram indexing; workplace.py
     # rejects held-out task-name markers instead. Keep the key for filter_domain.
     "general_worker": (),
 }
+
+
+def required_benchmarks(domain: str) -> tuple[str, ...] | None:
+    """Eval ids a domain's rows are checked against: ``DOMAIN_BENCHMARKS``, else the domain's
+    taxonomy ``decontam_benchmarks`` (domain packages declare theirs there). None when neither."""
+    if domain in DOMAIN_BENCHMARKS:
+        return DOMAIN_BENCHMARKS[domain]
+    declared = domain_spec(domain).get("decontam_benchmarks")
+    return tuple(declared) if declared else None
 
 
 @dataclass
@@ -205,7 +200,7 @@ def build_eval_corpus(
         pairs = [(bid, text) for bid, text in injected if bid and text.strip()]
         corpus.required_benchmarks = tuple(dict.fromkeys(bid for bid, _ in pairs))
     else:
-        ids = DOMAIN_BENCHMARKS.get(domain)
+        ids = required_benchmarks(domain)
         if not ids:
             raise ValueError(f"domain {domain!r} has no required decontamination benchmarks")
         corpus.required_benchmarks = ids

@@ -1,5 +1,5 @@
-"""Pinned public security catalogs (MITRE ATT&CK STIX, NIST SP 800-53 OSCAL), fetched once and
-cached; the licence comes from the allowlist entry of each catalog's canonical page."""
+"""Pinned public catalog files (JSON at an immutable URL), fetched once and cached; the licence
+comes from the allowlist entry of each catalog's publisher page."""
 
 from __future__ import annotations
 
@@ -24,24 +24,6 @@ class PinnedCatalog:
     name: str
     page_url: str
     data_url: str
-
-
-ATTACK_ENTERPRISE = PinnedCatalog(
-    name="mitre-attack-enterprise-20.1",
-    page_url="https://attack.mitre.org/",
-    data_url=(
-        "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/"
-        "a8db2f52eb933c9c99060c123e088b3326d3a607/enterprise-attack/enterprise-attack-20.1.json"
-    ),
-)
-NIST_SP800_53 = PinnedCatalog(
-    name="nist-sp800-53-rev5.2.0",
-    page_url="https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
-    data_url=(
-        "https://raw.githubusercontent.com/usnistgov/oscal-content/"
-        "5006f18c8047643eaa70e35dd0d20a58bcc41856/nist.gov/SP800-53/rev5/json/NIST_SP-800-53_rev5_catalog.json"
-    ),
-)
 
 
 @dataclass(frozen=True)

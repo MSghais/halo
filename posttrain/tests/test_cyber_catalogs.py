@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from posttrain.synth.attack import (
+from posttrain.synth.check import gold_answer, label_gold
+from posttrain.synth.config import load_config
+from posttrain.synth.domains.cyber.attack import (
     ATTACK_TASKS,
     build_attack_seeds,
     clean_text,
@@ -15,16 +17,15 @@ from posttrain.synth.attack import (
     parse_attack,
     technique_choice_seed,
 )
-from posttrain.synth.check import gold_answer, label_gold
-from posttrain.synth.config import load_config
-from posttrain.synth.controls import (
+from posttrain.synth.domains.cyber.controls import (
     CONTROL_TASKS,
     build_control_seeds,
     enhancement_parent_seed,
     family_choice_seed,
     parse_controls,
 )
-from posttrain.synth.generate import CATALOG_SOURCES, build_parser
+from posttrain.synth.domains.cyber.sources import CATALOG_SOURCES
+from posttrain.synth.generate import build_parser
 from posttrain.synth.label_seeds import lettered_options, take_in_turn
 from posttrain.synth.meta import domain_spec, load_taxonomy
 from posttrain.synth.publish import HubLayout, build_license_notice, publish_domain, resolve_hub_layout

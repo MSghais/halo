@@ -33,7 +33,7 @@ class Technique:
 
 @dataclass(frozen=True)
 class AttackCatalog:
-    tactics: Mapping[str, str]  # shortname -> display name
+    tactics: Mapping[str, str]  # shortname -> "Name: what the adversary is trying to do"
     techniques: tuple[Technique, ...]
     mitigations: Mapping[str, str]  # stix id -> "M1036 Account Use Policies"
     mitigated_by: Mapping[str, frozenset[str]]  # technique stix id -> mitigation stix ids
@@ -53,6 +53,11 @@ def _attack_id(obj: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _first_sentence(text: str) -> str:
+    head = text.split(". ")[0].strip().rstrip(".")
+    return f"{head}." if head else ""
+
+
 def _live(obj: Mapping[str, Any]) -> bool:
     return not obj.get("revoked") and not obj.get("x_mitre_deprecated")
 
@@ -60,7 +65,10 @@ def _live(obj: Mapping[str, Any]) -> bool:
 def parse_attack(bundle: Mapping[str, Any]) -> AttackCatalog:
     """Live techniques, tactics and mitigations of an ATT&CK STIX bundle."""
     objects = bundle.get("objects") or []
-    tactics = {o["x_mitre_shortname"]: o["name"] for o in objects if o.get("type") == "x-mitre-tactic" and _live(o)}
+    tactics = {
+        o["x_mitre_shortname"]: f"{o['name']}: {_first_sentence(clean_text(o.get('description') or ''))}"
+        for o in objects if o.get("type") == "x-mitre-tactic" and _live(o)
+    }
     techniques = []
     for o in objects:
         attack_id = _attack_id(o)
@@ -102,7 +110,8 @@ def tactic_choice_seed(technique: Technique, catalog: AttackCatalog, rng: random
     others = sorted(name for short, name in catalog.tactics.items() if short != technique.tactics[0])
     listing, gold = lettered_options(truth, rng.sample(others, 3), rng)
     question = (
-        "A defender is classifying observed adversary behaviour with MITRE ATT&CK (Enterprise).\n\n"
+        "A defender is classifying observed adversary behaviour with MITRE ATT&CK Enterprise v20; "
+        "each option gives a tactic's v20 definition.\n\n"
         f"Technique {technique.attack_id} ({technique.name}): {clip(technique.description, _DESCRIPTION_CHARS)}\n\n"
         f"Which ATT&CK tactic does this technique belong to?\n{listing}\n" + final_line("<letter>")
     )

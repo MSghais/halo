@@ -11,6 +11,8 @@ import yaml
 from posttrain.synth.check import parse_leading_number
 
 TAXONOMY_PATH = Path(__file__).resolve().parent / "taxonomy.yaml"
+# Each domain package may add ``domains/<name>/taxonomy.yaml``: more domains and aliases.
+DOMAINS_DIR = Path(__file__).resolve().parent / "domains"
 META_KEYS = (
     "domain",
     "mode",
@@ -27,22 +29,33 @@ META_KEYS = (
 
 _DIFFICULTY_RANK = {"easy": 0, "medium": 1, "hard": 2}
 
-# Spoken name → taxonomy id. Spec lookup only; the CLI domain string is unchanged.
-_DOMAIN_ALIASES = {"cybersecurity": "cyber"}
-
 _TAXONOMY: dict[str, Any] | None = None
 
 
-def _canonical_domain(domain: str) -> str:
-    return _DOMAIN_ALIASES.get(domain, domain)
+def _canonical_domain(domain: str, taxonomy: Mapping[str, Any]) -> str:
+    # Spoken name → taxonomy id (``aliases``). Spec lookup only; the CLI domain string is unchanged.
+    return (taxonomy.get("aliases") or {}).get(domain, domain)
+
+
+def _merge_fragment(data: dict[str, Any], fragment: Mapping[str, Any], origin: Path) -> None:
+    for key in ("domains", "aliases"):
+        target = data.setdefault(key, {})
+        for name, value in (fragment.get(key) or {}).items():
+            if name in target:
+                raise ValueError(f"{origin}: {key[:-1]} {name!r} is already defined elsewhere in the taxonomy")
+            target[name] = value
 
 
 def load_taxonomy(path: Path = TAXONOMY_PATH) -> dict[str, Any]:
+    """The taxonomy at ``path``; the default one also merges every domain package's fragment.
+    Raises ValueError when a fragment redefines a domain or alias."""
     global _TAXONOMY
     if _TAXONOMY is not None and path == TAXONOMY_PATH:
         return _TAXONOMY
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if path == TAXONOMY_PATH:
+        for fragment_path in sorted(DOMAINS_DIR.glob("*/taxonomy.yaml")):
+            _merge_fragment(data, yaml.safe_load(fragment_path.read_text(encoding="utf-8")) or {}, fragment_path)
         _TAXONOMY = data
     return data
 
@@ -50,7 +63,7 @@ def load_taxonomy(path: Path = TAXONOMY_PATH) -> dict[str, Any]:
 def domain_spec(domain: str, *, taxonomy: Mapping[str, Any] | None = None) -> dict[str, Any]:
     tax = taxonomy or load_taxonomy()
     domains = tax.get("domains") or {}
-    spec = domains.get(_canonical_domain(domain))
+    spec = domains.get(_canonical_domain(domain, tax))
     if not isinstance(spec, dict):
         return {
             "language": "en",
@@ -87,8 +100,8 @@ def resolve_template_source(
     domain: str, *, taxonomy: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """Hub Q/A defaults for ``synth template --domain …`` when ``--dataset`` is omitted."""
-    domain = _canonical_domain(domain)
     tax = taxonomy or load_taxonomy()
+    domain = _canonical_domain(domain, tax)
     domains = tax.get("domains") or {}
     if domain not in domains:
         known = ", ".join(template_domains(taxonomy=tax)) or "(none)"

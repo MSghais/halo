@@ -9,7 +9,8 @@ from datetime import date
 from pathlib import Path
 
 from posttrain.synth.check import check_template_answer, compare_answers, gold_answer, is_checkable_answer, label_gold
-from posttrain.synth.cve import (
+from posttrain.synth.decontam import extract_row_text
+from posttrain.synth.domains.cyber.cve import (
     CVE_TASKS,
     build_cve_seeds,
     cvss31_base_score,
@@ -21,11 +22,17 @@ from posttrain.synth.cve import (
     patch_priority_seed,
     priority_first,
 )
-from posttrain.synth.decontam import extract_row_text
+from posttrain.synth.domains.cyber.nvd import (
+    MAX_WINDOW_DAYS,
+    CveRecord,
+    KevEntry,
+    NvdClient,
+    parse_cve,
+    publication_windows,
+)
 from posttrain.synth.generate import build_parser
 from posttrain.synth.meta import domain_spec
 from posttrain.websearch import LicensePolicy
-from posttrain.websearch.nvd import MAX_WINDOW_DAYS, CveRecord, KevEntry, NvdClient, parse_cve, publication_windows
 
 POLICY = LicensePolicy({"nvd.nist.gov": "us-gov-public-domain"})
 

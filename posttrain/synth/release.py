@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from posttrain.synth.check import check_template_answer
-from posttrain.synth.decontam import DOMAIN_BENCHMARKS, EvalCorpus, annotate_decontam, build_eval_corpus
+from posttrain.synth.decontam import EvalCorpus, annotate_decontam, build_eval_corpus, required_benchmarks
 from posttrain.synth.export import group_by_id
 from posttrain.synth.merge import user_fingerprint
 
@@ -99,7 +99,7 @@ def validate_template_release(
         )
 
     corpus = corpus if corpus is not None else build_eval_corpus(domain)
-    expected = DOMAIN_BENCHMARKS.get(domain)
+    expected = required_benchmarks(domain)
     if (
         not corpus.complete or corpus.source != "hub" or not expected or not corpus.n_docs
         or set(corpus.required_benchmarks) != set(expected)

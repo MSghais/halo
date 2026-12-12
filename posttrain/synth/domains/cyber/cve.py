@@ -9,8 +9,8 @@ from collections.abc import Callable, Iterator, Sequence
 from datetime import timedelta
 from typing import Any
 
+from posttrain.synth.domains.cyber.nvd import CveRecord
 from posttrain.synth.label_seeds import clip, final_line, label_seed, lettered_options, take_in_turn
-from posttrain.websearch.nvd import CveRecord
 
 CVE_TASKS = ("cvss_score", "kev_status", "cwe_choice", "patch_priority")
 
