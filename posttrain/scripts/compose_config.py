@@ -342,6 +342,7 @@ def compose_payload(
             gradient_accumulation_steps=4,
             warmup_steps=2,
             eval_strategy="epoch",
+            eval_on_start=True,
         )
         cfg.pop("eval_steps", None)
     else:

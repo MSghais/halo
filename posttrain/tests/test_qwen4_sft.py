@@ -18,6 +18,8 @@ class Qwen4SftTest(unittest.TestCase):
         cfg, _, _ = compose_payload(**args)
         self.assertEqual(cfg["model_name_or_path"], "Qwen/Qwen4-35B-A3B")
         self.assertTrue(cfg["text_only_model"])
+        self.assertTrue(cfg["eval_on_start"])
+        self.assertEqual(cfg["eval_strategy"], "epoch")
         self.assertEqual(cfg["tokenizer_subfolder"], "tokenizer-compat")
         self.assertIn("in_proj_b", cfg["lora_target_modules"])
         self.assertEqual(cfg["dataset"], ["posttrain/datasets/out/cyber_heimdall.messages.jsonl"])
