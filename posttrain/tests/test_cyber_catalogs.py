@@ -243,7 +243,9 @@ class FamilyPublishTests(unittest.TestCase):
         self.assertFalse(any(p.startswith("data/") or p == "sidecar.jsonl" for p in hub.files))
         self.assertEqual(json.loads(hub.files["attack/meta.json"])["licenses"], ["mitre-attack-terms-of-use"])
         card = hub.files["README.md"]
-        for config in ("config_name: default", 'path: "*/train.jsonl"', "config_name: cve\n", "config_name: cve_prompts",
+        self.assertIn("- config_name: default\n  data_files:\n  - split: train\n    path:\n    - attack/train.jsonl\n    - cve/train.jsonl\n", card)
+        self.assertNotIn("*", card.split("---")[1])
+        for config in ("config_name: cve\n", "config_name: cve_prompts",
                        "config_name: attack\n", "path: attack/train.jsonl"):
             self.assertIn(config, card)
         self.assertIn("license: other", card)

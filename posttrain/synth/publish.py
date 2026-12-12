@@ -623,13 +623,9 @@ def family_card(
     """Card for a family repo: config ``default`` joins every subset's SFT rows, ``<subset>`` is one
     subset's SFT rows and ``<subset>_<export>`` each of its exports."""
     ordered = sorted(subsets, key=lambda m: str(m["subset"]))
-    lines = [
-        "configs:",
-        "- config_name: default",
-        "  data_files:",
-        "  - split: train",
-        '    path: "*/train.jsonl"',
-    ]
+    # An explicit list, not a glob: a file left at the repo root must not join the default config.
+    lines = ["configs:", "- config_name: default", "  data_files:", "  - split: train", "    path:"]
+    lines += [f"    - {m['subset']}/train.jsonl" for m in ordered]
     for meta in ordered:
         name = str(meta["subset"])
         entries = [(name, f"{name}/train.jsonl")]

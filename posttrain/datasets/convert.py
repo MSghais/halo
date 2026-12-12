@@ -50,18 +50,16 @@ if str(DATASETS_DIR) not in sys.path:
     sys.path.insert(0, str(DATASETS_DIR))
 
 import agent_traces  # noqa: E402
+import catalog_lib  # noqa: E402
 import contamination  # noqa: E402
 import harbor as harbor_mod  # noqa: E402
 import prepare as prepare_mod  # noqa: E402
 
-CATALOG_PATH = DATASETS_DIR / "catalog.yaml"
 OUT_DIR = DATASETS_DIR / "out"
 REVIEW_REQUIRED = "review_required"
 DEFAULT_SCORE_SLICE_CAP = 50_000
 
-
-def load_catalog() -> dict:
-    return yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+load_catalog = catalog_lib.load_catalog
 
 
 def entry_by_id(catalog: dict, entry_id: str) -> dict:
@@ -823,7 +821,7 @@ def convert_entry(
     print(json.dumps(meta, indent=2, sort_keys=True))
     print(
         "\nNext: point a Halo YAML dataset: at an absolute path or Hub push of this JSONL, "
-        "then run validate.py. Only then flip halo_ready in catalog.yaml.",
+        "then run validate.py. Only then flip halo_ready in catalogs/<domain>/.",
         file=sys.stderr,
     )
     return out_path

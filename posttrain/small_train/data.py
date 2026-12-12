@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Catalog → chat `messages` rows for small-model dataset tests.
 
-Resolves a catalog **domain** (``datasets/catalog.yaml`` ``domains:``) or explicit **entry
-ids** (``catalog.yaml`` entries or ``datasets/candidates/*.yaml`` inventories) into
+Resolves a catalog **domain** (``datasets/catalogs/`` ``domains:``) or explicit **entry
+ids** (active catalog entries or ``datasets/candidates/*.yaml`` inventories) into
 ``{"messages": [...]}`` rows: train slice + held-out slice from the same stream.
 
 Unlike Halo, sources with ``include_in_halo: false`` are used too, as long as a row
@@ -42,12 +42,16 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 CHECKOUT_ROOT = ROOT.parent
 DATASETS_DIR = ROOT / "datasets"
-CATALOG_PATH = DATASETS_DIR / "catalog.yaml"
 INVENTORY_DIR = DATASETS_DIR / "candidates"
 if str(DATASETS_DIR) not in sys.path:
     sys.path.insert(0, str(DATASETS_DIR))
 
-from catalog_lib import domain_eval_benchmarks, lm_eval_tasks, load_benchmarks  # noqa: E402
+from catalog_lib import (  # noqa: E402
+    domain_eval_benchmarks,
+    lm_eval_tasks,
+    load_benchmarks,
+    load_catalog as _load_active_catalog,
+)
 from contamination import BenchmarkIndex, item_text, overlap_report  # noqa: E402
 
 # (prompt column, response column) pairs tried in order for format: prompt rows.
@@ -90,11 +94,12 @@ def _load_yaml(path: Path) -> dict:
 
 
 def load_catalog() -> dict:
-    return _load_yaml(CATALOG_PATH)
+    """Active merged catalog from ``datasets/catalogs/``."""
+    return _load_active_catalog()
 
 
 def all_entries() -> dict[str, dict]:
-    """Entry id → entry, catalog.yaml first, then candidates/*.yaml inventories."""
+    """Entry id → entry, active catalog first, then candidates/*.yaml inventories."""
     out: dict[str, dict] = {}
     for e in load_catalog().get("entries") or []:
         if e.get("id"):
@@ -182,12 +187,12 @@ def source_from_entry(entry: dict) -> Source:
 
 
 def domain_sources(domain: str, *, halo_only: bool = False) -> tuple[list[Source], list[str]]:
-    """Train sources for a catalog.yaml domain. Returns (sources, skipped-reasons)."""
+    """Train sources for a catalogs/ domain mix. Returns (sources, skipped-reasons)."""
     catalog = load_catalog()
     domains = catalog.get("domains") or {}
     if domain not in domains:
         raise SystemExit(
-            f"domain {domain!r} has no mix in datasets/catalog.yaml "
+            f"domain {domain!r} has no mix in datasets/catalogs/ "
             f"(have: {', '.join(sorted(domains))}). "
             f"Use --sources <entry ids> for inventory candidates (data.py list --domain {domain})."
         )
@@ -973,7 +978,7 @@ def compare_scores(base: dict, tuned: dict) -> dict:
 def _cmd_list(args: argparse.Namespace) -> int:
     catalog = load_catalog()
     if not args.domain:
-        print("catalog.yaml domain mixes (use --domain):")
+        print("catalogs/ domain mixes (use --domain):")
         for name, dom in (catalog.get("domains") or {}).items():
             srcs, skipped = domain_sources(name)
             tasks, _ = domain_tasks(name)

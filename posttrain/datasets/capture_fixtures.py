@@ -19,15 +19,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-try:
-    import yaml
-except ImportError:  # pragma: no cover
-    print("PyYAML required", file=sys.stderr)
-    raise SystemExit(2) from None
-
 DATASETS_DIR = Path(__file__).resolve().parent
-CATALOG_PATH = DATASETS_DIR / "catalog.yaml"
 FIXTURES_DIR = DATASETS_DIR / "fixtures"
+
+if str(DATASETS_DIR) not in sys.path:
+    sys.path.insert(0, str(DATASETS_DIR))
+
+import catalog_lib  # noqa: E402
 
 # Plan names UltraChat, Tulu-3, OpenR1, GSM8K — capture train and GSM8K test.
 DEFAULT_ENTRIES = (
@@ -38,9 +36,7 @@ DEFAULT_ENTRIES = (
     "math_gsm8k_test",
 )
 
-
-def load_catalog() -> dict:
-    return yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+load_catalog = catalog_lib.load_catalog
 
 
 def entry_by_id(catalog: dict, entry_id: str) -> dict:
