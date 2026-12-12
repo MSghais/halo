@@ -126,7 +126,7 @@ Base scores for a different `--eval-limit` or `--seed` are a different cache ent
 ```bash
 bash local-commands.sh train --domain math --student qwen2.5-0.5b --steps 100 --lr 1e-4 \
   --eval-tasks gsm8k --eval-limit 50 --seed 1 --tag math-qwen
-bash local-commands.sh train --sources code_python_alpaca --epochs 1 --n-train 400 --lora-r 8
+bash local-commands.sh train --sources code_opencodeinstruct_clean --epochs 1 --n-train 400 --lora-r 8
 bash local-commands.sh train --domain general --adapter lora --steps 4 --dry-run   # print only
 bash local-commands.sh experiment --domain insurance --preset smoke --dry-run
 ```

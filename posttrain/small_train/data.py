@@ -63,7 +63,7 @@ PROMPT_PAIRS = (
     ("input", "response"),
 )
 MESSAGE_FIELDS = ("messages", "conversations", "conversation", "chat")
-UNSUPPORTED_FORMATS = {"preference", "hh_rlhf", "text"}
+UNSUPPORTED_FORMATS = {"preference", "preference_pairs", "hh_rlhf", "text"}
 
 
 # ---------------------------------------------------------------- logging

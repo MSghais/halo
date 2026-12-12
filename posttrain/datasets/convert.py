@@ -132,7 +132,6 @@ def med_frenchmedmcqa_to_messages(row: dict) -> dict[str, Any]:
 
 CONVERTERS: dict[str, Callable[[dict], dict[str, Any]]] = {
     "instruct_alpaca": alpaca_to_messages,
-    "code_python_alpaca": alpaca_to_messages,
     "math_metamath": metamath_to_messages,
     "math_gsm8k_train": gsm8k_to_messages,
     "med_medmcqa": med_medmcqa_to_messages,
