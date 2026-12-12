@@ -437,8 +437,9 @@ Inspect volume (Modal CLI):
 ```bash
 modal volume ls halo-competition-runs
 modal volume get halo-competition-runs <run_id>/meta.json ./meta.json
-modal volume get halo-competition-runs trackio ./trackio
-TRACKIO_DIR=./trackio uv run --group local trackio show --project ft-mistral
+bash posttrain/scripts/pull_trackio_modal.sh --show
+# → posttrain/trackio-halo/ft-mistral.db  (Halo experiments; insurance full, etc.)
+# small-train cells: bash posttrain/scripts/pull_trackio_modal.sh --small-train --show
 ```
 
 ### Auto-push to Hugging Face

@@ -197,7 +197,8 @@ Memory: if it runs out, lower `MAX_LENGTH` (for example 256). Do not raise the b
 bash local-commands.sh report my-tag       # table: loss base→tuned per source, benchmarks
 bash local-commands.sh logs <run id part>  # step table of one run
 bash local-commands.sh runs                # runs in Trackio
-bash local-commands.sh trackio             # dashboard at http://127.0.0.1:7860
+bash local-commands.sh trackio             # local GPU dashboard at http://127.0.0.1:7860
+bash local-commands.sh trackio-modal --show  # pull Modal DB then open it
 ```
 
 Output files: `small_train/results/<tag>.{md,csv,json}`, `small_train/runs/<run id>/result.json`, and the

@@ -106,12 +106,13 @@ uv run modal run small_train/modal_app.py::logs --run-id qwen2.5-0.5b_math_lora
 modal volume get halo-small-train <run_id>/tb ./tb && tensorboard --logdir ./tb
 
 # Trackio (local SQLite on the hf-cache volume; no Space, no Hub sync)
-mkdir -p ./trackio-modal
-modal volume get hf-cache trackio/halo-small-train-modal.db ./trackio-modal/halo-small-train-modal.db
-TRACKIO_DIR=./trackio-modal uvx 'trackio<0.21' show --project halo-small-train-modal
+bash posttrain/scripts/pull_trackio_modal.sh          # → posttrain/trackio-modal/
+bash posttrain/scripts/pull_trackio_modal.sh --show   # pull + open dashboard
+# or: bash posttrain/local-commands.sh trackio-modal --show
 ```
 
-Earlier Modal runs are in `trackio/halo-small-train.db` on `hf-cache`. Use
+Earlier Modal runs are in `trackio/halo-small-train.db` on `hf-cache`
+(`bash posttrain/scripts/pull_trackio_modal.sh --project halo-small-train`). Use
 `::logs --run-id <run_id>` to print the download and dashboard commands for that run.
 
 Group by `domain` in the Trackio sidebar includes the training run (loss / perplexity /

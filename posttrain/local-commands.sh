@@ -186,6 +186,7 @@ Commands:
   logs <run id part>       step table of one run
   runs                     runs in the local Trackio database
   trackio                  open the dashboard at http://127.0.0.1:7860
+  trackio-modal [--show]   pull Modal halo-small-train-modal.db into trackio-modal/
   help                     this text
 
 train flags (all optional except --domain, --sources, or --jsonl; any local_run.py flag also passes through):
@@ -331,6 +332,7 @@ case "$cmd" in
   logs) "${RUN[@]}" logs "${1:?run id part}" ;;
   runs) "$HERE/.venv/bin/trackio" list runs --project halo-small-train ;;
   trackio) exec "$HERE/.venv/bin/trackio" show --project halo-small-train --host 127.0.0.1 ;;
+  trackio-modal) exec bash "$HERE/scripts/pull_trackio_modal.sh" "$@" ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 1 ;;
 esac
