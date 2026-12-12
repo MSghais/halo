@@ -9,7 +9,7 @@ import fcntl
 import json
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Sequence
@@ -73,7 +73,7 @@ def resolve_arm(config_stem: str, variant: str, overrides: Sequence[str]) -> str
 
 def filesystem_run_id(arm: str) -> str:
     """Artifact dir id: ``<arm>@<UTC stamp>`` so parallel launches never share a folder."""
-    return f"{arm}@{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    return f"{arm}@{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
 
 
 def hub_slug(*parts: str) -> str:
@@ -273,7 +273,7 @@ def publish_trackio_run(
         db_path = SQLiteStorage.get_project_db_path(project)
         logs = SQLiteStorage.get_logs(project, run_name)
         existing = SQLiteStorage.get_run_config(project, run_name)
-        if existing is None and not logs:
+        if not logs:
             return None
         merged = _stamp_trackio_config_sql(db_path, run_name, config_updates)
         if merged is None:
@@ -290,39 +290,30 @@ def publish_trackio_run(
                     project, run_name
                 ):
                     SQLiteStorage.delete_run(project, run_name)
-                if logs:
-                    metrics_list = []
-                    steps = []
-                    timestamps = []
-                    for row in logs:
-                        step = row.get("step")
-                        ts = row.get("timestamp")
-                        metrics = {
-                            k: v
-                            for k, v in row.items()
-                            if k not in ("step", "timestamp", "run_name", "run_id")
-                        }
-                        metrics_list.append(metrics)
-                        steps.append(step)
-                        timestamps.append(
-                            ts.isoformat() if hasattr(ts, "isoformat") else (ts or datetime.now(timezone.utc).isoformat())
-                        )
-                    SQLiteStorage.bulk_log(
-                        project,
-                        run_name,
-                        metrics_list,
-                        steps=steps,
-                        timestamps=timestamps,
-                        config=merged,
+                metrics_list = []
+                steps = []
+                timestamps = []
+                for row in logs:
+                    step = row.get("step")
+                    ts = row.get("timestamp")
+                    metrics = {
+                        k: v
+                        for k, v in row.items()
+                        if k not in ("step", "timestamp", "run_name", "run_id")
+                    }
+                    metrics_list.append(metrics)
+                    steps.append(step)
+                    timestamps.append(
+                        ts.isoformat() if hasattr(ts, "isoformat") else (ts or datetime.now(timezone.utc).isoformat())
                     )
-                else:
-                    SQLiteStorage.bulk_log(
-                        project,
-                        run_name,
-                        [{"_placeholder": 0}],
-                        steps=[0],
-                        config=merged,
-                    )
+                SQLiteStorage.bulk_log(
+                    project,
+                    run_name,
+                    metrics_list,
+                    steps=steps,
+                    timestamps=timestamps,
+                    config=merged,
+                )
         finally:
             fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
     return merged
@@ -357,27 +348,23 @@ def read_trackio_series(
 ) -> dict:
     """Loss curves and last efficiency figures from a run's Trackio SQLite.
 
-    Empty when the directory, package or run is missing. Keys: ``loss``, ``eval_loss``
-    (lists of ``{step, value}``), ``last_step_tokens_per_second``, ``peak_allocated_gb``.
+    Read the SQLite file directly so the card also works without the training callback.
     """
-    empty = {
-        "loss": [],
-        "eval_loss": [],
-        "last_step_tokens_per_second": None,
-        "peak_allocated_gb": None,
-    }
-    trackio_dir = Path(trackio_dir)
-    if not trackio_dir.is_dir() or not project or not run_name:
-        return empty
-    try:
-        from trackio.sqlite_storage import SQLiteStorage
-    except ImportError:
-        return empty
-    try:
-        with _trackio_dir(trackio_dir):
-            logs = SQLiteStorage.get_logs(project, run_name) or []
-    except Exception:  # noqa: BLE001 — card build must not fail on a broken Trackio DB
-        return empty
+    logs = []
+    path = Path(trackio_dir) / f"{project}.db"
+    if project and run_name and path.is_file():
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            for step, raw in db.execute(
+                "SELECT step, metrics FROM metrics WHERE run_name = ? ORDER BY step, id", (run_name,)
+            ):
+                row = json.loads(raw)
+                row["step"] = row.get("train/global_step", step)
+                for key in ("loss", "step_tokens_per_second", "training_peak_allocated_gb", "peak_allocated_gb"):
+                    if f"train/{key}" in row:
+                        row[key] = row[f"train/{key}"]
+                if "eval/loss" in row:
+                    row["eval_loss"] = row["eval/loss"]
+                logs.append(row)
     return {
         "loss": _series_points(logs, "loss"),
         "eval_loss": _series_points(logs, "eval_loss"),

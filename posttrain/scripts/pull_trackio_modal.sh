@@ -21,6 +21,7 @@ PROJECT="ft-mistral"
 DEST="${TRACKIO_PULL_DIR:-$HERE/trackio-halo}"
 SHOW=0
 LIST=0
+MODE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -43,6 +44,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --dest) DEST="${2:?}"; shift 2 ;;
+    --backfill|--preview) MODE="$1"; shift ;;
     --show) SHOW=1; shift ;;
     --list) LIST=1; shift ;;
     -h|--help)
@@ -74,30 +76,12 @@ if [[ "$LIST" -eq 1 ]]; then
   exit 0
 fi
 
-mkdir -p "$DEST"
-REMOTE="trackio/${PROJECT}.db"
-LOCAL="$DEST/${PROJECT}.db"
-
-if ! modal volume ls "$VOLUME" "$REMOTE" >/dev/null 2>&1; then
-  echo "missing on Modal: ${VOLUME}:$REMOTE" >&2
-  echo "available on $VOLUME:" >&2
-  list_dbs "$VOLUME" | sed 's/^/  /' >&2
-  if [[ "$KIND" == halo ]]; then
-    echo "hint: insurance/math Halo experiments use --project ft-mistral (default)" >&2
-    echo "      small-train cells: add --small-train" >&2
-  else
-    echo "hint: try --project halo-small-train" >&2
-  fi
+if [[ "$KIND" == small-train && -n "$MODE" ]]; then
+  echo "Benchmark replay only applies to Halo projects" >&2
   exit 1
 fi
-
-echo "pulling ${VOLUME}:$REMOTE → $LOCAL  ($KIND)"
-if modal volume get --help 2>&1 | grep -q -- '--force'; then
-  modal volume get --force "$VOLUME" "$REMOTE" "$LOCAL"
-else
-  rm -f "$LOCAL"
-  modal volume get "$VOLUME" "$REMOTE" "$LOCAL"
-fi
+"$HERE/.venv/bin/python" "$HERE/scripts/sync_trackio.py" --volume "$VOLUME" --project "$PROJECT" --dest "$DEST" ${MODE:+"$MODE"}
+if [[ "$MODE" == --preview ]]; then exit 0; fi
 
 echo "ok. open with:"
 echo "  TRACKIO_DIR=$DEST $HERE/.venv/bin/trackio show --project $PROJECT --host 127.0.0.1"

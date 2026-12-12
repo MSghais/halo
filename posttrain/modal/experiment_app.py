@@ -24,6 +24,8 @@ from posttrain.experiments import compare_evaluations, load_eval_spec  # noqa: E
 from posttrain.launch import TRACKIO_RUN_MODES, adapter_from_config, hub_repo_name  # noqa: E402
 from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative, load_track  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
+from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
+from posttrain.tracking import publish_comparison, volume_snapshot  # noqa: E402
 from posttrain.modal import halo_app, release_app  # noqa: E402
 
 app = modal.App("halo-competition-experiments")
@@ -50,7 +52,7 @@ def _source_digest() -> str:
                 with path.open("rb") as handle:
                     for block in iter(lambda: handle.read(1024 * 1024), b""):
                         digest.update(block)
-    for name in ("experiments.py", "launch.py", "layout.py", "limits.py", "merge_checkpoint.py"):
+    for name in ("experiments.py", "launch.py", "tracking.py", "layout.py", "limits.py", "merge_checkpoint.py"):
         digest.update((POSTTRAIN_DIR / name).read_bytes())
     return digest.hexdigest()
 
@@ -96,11 +98,16 @@ def save_experiment(state: dict) -> None:
     release_app.runs_vol.reload()
     _write_artifacts(Path("/runs/experiments") / experiment_id, state)
     release_app.runs_vol.commit()
+    if state.get("comparison") and state["request"].get("trackio"):
+        with volume_snapshot(release_app.runs_vol, Path("/runs/trackio"), TRACK.track_id) as scratch:
+            publish_comparison(scratch, TRACK.track_id, state)
 
 
 def _save(root: Path, state: dict) -> None:
     _write_artifacts(root, state)
     save_experiment.remote(state)
+    if state.get("comparison") and state["request"].get("trackio") and not state.get("hf_publish"):
+        refresh_local(release_app.runs_vol, TRACK.track_id)
 
 
 def _call(root: Path, state: dict, key: str, function, **kwargs) -> dict | str:
@@ -117,6 +124,8 @@ def _call(root: Path, state: dict, key: str, function, **kwargs) -> dict | str:
         _save(root, state)
     result = call.get()
     state["results"][key] = result
+    if key in {"train", "train-first"} and isinstance(result, dict) and result.get("trackio"):
+        refresh_local(halo_app.runs_vol, TRACK.track_id)
     state.pop("pending", None)
     _save(root, state)
     return result
@@ -514,7 +523,7 @@ def run(
     retry_failed: bool = False,
     report_to_none: bool = False,
     trackio: bool = True,
-    trackio_run: str = "stable",
+    trackio_run: str = "unique",
     rerun_baseline: bool = False,
     train_limit: str = "",
     heldout_limit: str = "",

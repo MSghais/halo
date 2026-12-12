@@ -27,6 +27,8 @@ CONTAINER_MOUNT_IGNORE = (
     "**/.env.*",
     ".venv",
     "runs",
+    "trackio-halo",
+    "trackio-modal",
     "docs",
     "resources",
     ".cursor",

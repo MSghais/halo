@@ -278,7 +278,7 @@ Shared flags on `dry_run` / `launch`:
 | `--max-steps` | `10` | Caps the run (`--max_steps=` on Halo). Use `0` to leave YAML epochs alone |
 | `--variant` | `""` | Arm suffix (`[a-z0-9.-]`). Required with `--overrides`: the arm becomes `<stem>__<variant>` |
 | `--trackio` / `--no-trackio` | on | Launch a copy of the YAML with `report_to: trackio`, `project: <track id>`, `trackio_static_space_id: false`; SQLite under `/runs/<run id>/trackio` |
-| `--trackio-run` | `stable` | `stable` overwrites the Halo arm name in Trackio; `unique` uses `arm@UTC`. Artifact dirs stay stamped either way |
+| `--trackio-run` | `unique` | `stable` overwrites the Halo arm name in Trackio; `unique` uses `arm@UTC`. Artifact dirs stay stamped either way |
 | `--report-to-none` | off | Force `--report_to=none`; turns Trackio off. With `--no-trackio` alone the YAML's `report_to` stands (`none` in every committed YAML) |
 
 `::parse_config` checks that Trackio copy with the image's Halo parser (CPU); `--no-trackio` checks the YAML as committed.
@@ -436,14 +436,39 @@ checkout-relative paths resolve as in a local Halo container. Add new YAMLs ther
 | `/root/.cache/huggingface` | `hf-cache` |
 | `/runs/<run_id>/config.trackio.yaml` | The YAML a Trackio run launched |
 | `/runs/<run_id>/trackio/` | That run's Trackio SQLite (`TRACKIO_DIR`) |
-| `/runs/trackio/` | Shared Trackio DB (domain-stamped copy of every finished run) |
+| `/runs/trackio/` | Shared Trackio DB (successful training runs and paired evaluations) |
 
 `<run_id>` is `<arm>@<UTC stamp>`. `meta.json` records arm, variant, overrides, method,
-config, image tag, cmd, exit code and the Trackio project/run. Treat it as a **path
-result**, not a claim. Each run still writes its own SQLite first; after the job, the
-run is stamped with `domain` and copied into `/runs/trackio` under a file lock so
-Group by `domain` covers every Halo launch. Default `--trackio-run stable` overwrites
-the arm's shared Trackio entry; `--trackio-run unique` keeps stamped history.
+config, image tag, cmd, exit code and the Trackio project/run. The default `--trackio-run unique` keeps stamped history.
+Use `--trackio-run stable` to replace the arm only after successful training. A failed
+job keeps its own logs. The shared writer uses the project key in the Modal Dict
+`halo-trackio-writers` from volume reload through commit. If a worker dies with the
+key held, confirm no writer is active before removing that project's stale key.
+
+### Benchmark results and local sync
+
+Filter by `arm=evaluation` for the summary table, inline rate bars and per-seed
+scores. Filter by `arm=train` for training curves. Task size counts the whole task.
+Individual metrics can cover fewer examples. Delta means tuned minus reference.
+Limited runs and single-seed comparisons are previews.
+
+The local launcher refreshes `posttrain/trackio-halo` from Modal after training
+and comparison. A detached job can finish after the launcher disconnects. Pull
+again to refresh. Modal owns matching run IDs. Local-only runs stay local.
+The laptop smoke project stays separate because it uses a different trainer.
+
+Run these from the repository root with the posttrain local dependency group installed.
+
+```bash
+bash posttrain/scripts/pull_trackio_modal.sh --project ft-mistral --preview
+bash posttrain/scripts/pull_trackio_modal.sh --project ft-mistral --backfill
+bash posttrain/scripts/pull_trackio_modal.sh --project ft-mistral --show
+```
+
+Preview checks saved experiments without updating either dashboard. Backfill saves
+a verified copy under `trackio-backups/<project>/` before updating the private
+volume and local mirror. Repeating it skips existing comparisons. Use a fresh
+`--dest` if a local schema differs from the cloud copy.
 
 Inspect volume (Modal CLI):
 

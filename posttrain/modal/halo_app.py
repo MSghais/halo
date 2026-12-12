@@ -56,6 +56,8 @@ from ruamel.yaml import YAML
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
+from posttrain.tracking import volume_snapshot  # noqa: E402
 from posttrain.experiments import heldout_loss  # noqa: E402
 from posttrain.launch import (  # noqa: E402
     RUNS_REMOTE,
@@ -65,7 +67,6 @@ from posttrain.launch import (  # noqa: E402
     filesystem_run_id,
     hub_repo_name,
     publish_trackio_run,
-    replace_trackio_runs,
     resolve_arm,
     trackio_run_name,
     write_trackio_config,
@@ -496,7 +497,7 @@ def remote_launch(
     variant: str = "",
     report_to_none: bool = False,
     trackio: bool = False,
-    trackio_run: str = "stable",
+    trackio_run: str = "unique",
     push_settings: dict | None = None,
     config_text: str = "",
     train_limit: str = "",
@@ -524,12 +525,6 @@ def remote_launch(
     env = dict(os.environ)
     tracking = None
     if trackio:
-        if trackio_run == "stable":
-            replace_trackio_runs(
-                TRACK.track_id,
-                [trackio_name],
-                trackio_dir=Path(SHARED_TRACKIO_DIR),
-            )
         launched = run_dir / "config.trackio.yaml"
         write_trackio_config(snapshot, launched, project=TRACK.track_id, run_name=trackio_name)
         launched_config = str(launched)
@@ -608,34 +603,6 @@ def remote_launch(
         }
     )
     _write_meta(run_dir, meta)
-    if trackio and tracking:
-        try:
-            if trackio_run == "stable":
-                replace_trackio_runs(
-                    TRACK.track_id,
-                    [trackio_name],
-                    trackio_dir=Path(SHARED_TRACKIO_DIR),
-                )
-            published = publish_trackio_run(
-                run_dir / "trackio",
-                project=TRACK.track_id,
-                run_name=trackio_name,
-                config_updates={
-                    "domain": sidecar.get("domain"),
-                    "student": sidecar.get("student_id"),
-                    "mode": method,
-                    "arm": "train",
-                },
-                shared_trackio_dir=SHARED_TRACKIO_DIR,
-            )
-            tracking = {**tracking, "shared_dir": SHARED_TRACKIO_DIR, "domain": sidecar.get("domain")}
-            if published is not None:
-                tracking["config_keys"] = sorted(k for k in ("domain", "student", "mode", "arm") if k in published)
-            meta["trackio"] = tracking
-            _write_meta(run_dir, meta)
-        except Exception as exc:  # noqa: BLE001 — training result stands; Trackio share is best-effort
-            meta["trackio_publish_error"] = f"{type(exc).__name__}: {exc}"
-            _write_meta(run_dir, meta)
     # Persist run artifacts (Trackio SQLite included) and downloaded weights even on failure.
     runs_vol.commit()
     hf_cache_vol.commit()
@@ -651,6 +618,29 @@ def remote_launch(
             f"halo launch failed ({proc.returncode}); see {log_path}\n{tail}"
         )
 
+    if trackio and tracking:
+        try:
+            with volume_snapshot(runs_vol, Path(SHARED_TRACKIO_DIR), TRACK.track_id) as scratch:
+                published = publish_trackio_run(
+                    run_dir / "trackio",
+                    project=TRACK.track_id,
+                    run_name=trackio_name,
+                    config_updates={
+                        "domain": sidecar.get("domain"),
+                        "student": sidecar.get("student_id"),
+                        "mode": method,
+                        "arm": "train",
+                        "source": "modal",
+                        "training_run": rid,
+                    },
+                    shared_trackio_dir=scratch,
+                )
+                if published is None:
+                    raise ValueError(f"No Trackio metrics for {trackio_name}")
+            tracking.update(shared_dir=SHARED_TRACKIO_DIR, domain=sidecar.get("domain"))
+        except Exception as exc:  # noqa: BLE001 — preserve the completed checkpoint
+            meta["trackio_publish_error"] = f"{type(exc).__name__}: {exc}"
+            sys.stderr.write(f"Trackio export failed for {rid}: {exc}\n")
     meta["heldout_loss"] = _read_heldout_loss(run_dir / "output")
     if push_settings and push_settings["push"]:
         # A failed upload must not fail a finished training run; the model is on the volume.
@@ -722,7 +712,7 @@ def launch(
     variant: str = "",
     report_to_none: bool = False,
     trackio: bool = True,
-    trackio_run: str = "stable",
+    trackio_run: str = "unique",
     train_limit: str = "",
     heldout_limit: str = "",
 ) -> None:
@@ -731,7 +721,7 @@ def launch(
     Logs to a per-run Trackio SQLite unless ``--no-trackio`` (YAML ``report_to`` stands) or
     ``--report-to-none`` (forces ``--report_to=none``, and wins over Trackio). Finished runs
     are stamped with ``domain`` and copied into ``/runs/trackio`` for Group-by domain.
-    ``--trackio-run stable`` (default) overwrites the Halo arm name in Trackio; ``unique``
+    ``--trackio-run stable`` overwrites the Halo arm name in Trackio; ``unique`` (default)
     keeps a stamped name. ``--variant`` names the arm when ``--overrides`` change the recipe.
     """
     trackio = trackio and not report_to_none
@@ -770,5 +760,7 @@ def launch(
         heldout_limit=heldout_limit,
     )
     print(json.dumps(meta, indent=2, sort_keys=True))
+    if trackio and not meta.get("trackio_publish_error"):
+        refresh_local(runs_vol, TRACK.track_id)
     if meta["hf_push"]["status"] == "failed":
         print(f"\nWARNING: training succeeded but the Hub push failed: {meta['hf_push']['error']}")

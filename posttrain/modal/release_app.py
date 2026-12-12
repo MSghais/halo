@@ -68,7 +68,7 @@ runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=Tru
 image = (
     modal.Image.from_registry(TRACK.halo_image)
     # lm-eval extras: ifeval (langdetect, immutabledict). Do not let pip move torch.
-    .pip_install("lm-eval[ifeval]>=0.4.9,<0.5", "pyyaml>=6")
+    .pip_install("lm-eval[ifeval]>=0.4.9,<0.5", "pyyaml>=6", "trackio>=0.21.1,<1")
     .env(
         {
             "HF_HOME": HF_CACHE_PATH,
