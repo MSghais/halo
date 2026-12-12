@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.experiments import compare_evaluations, load_eval_spec  # noqa: E402
 from posttrain.launch import TRACKIO_RUN_MODES, adapter_from_config, hub_repo_name  # noqa: E402
-from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative, load_track  # noqa: E402
+from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
 from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
 from posttrain.tracking import publish_comparison, volume_snapshot  # noqa: E402
@@ -31,7 +31,7 @@ from posttrain.modal import halo_app, release_app  # noqa: E402
 app = modal.App("halo-competition-experiments")
 app.include(halo_app.app)
 app.include(release_app.app)
-TRACK = load_track()
+TRACK = halo_app.TRACK
 
 _FIRST_METHODS = frozenset({"sft", "teacher-distill"})
 _SECOND_METHODS = frozenset({"dpo", "grpo/offline"})

@@ -146,6 +146,28 @@ class PresetCommandTests(unittest.TestCase):
             capture_output=True, text=True, check=False,
         )
 
+    def test_qwen_cyber_presets(self):
+        opts = ["--track", "qwen", "--student", "qwen4-35b-a3b", "--domain", "cyber", "--dry-run"]
+        for name, steps, train, heldout, limit in [
+            ("smoke", 10, 32, 8, 5), ("pilot", 100, 128, 16, 50), ("full", 0, "full", "full", "full")
+        ]:
+            result = self.run_helper("experiment", *opts, "--preset", name)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            launch = result.stdout.splitlines()[-1]
+            self.assertIn("tracks/qwen/evals/cyber.yaml", launch)
+            self.assertIn(f"--max-steps {steps}", launch)
+            self.assertIn(f"--train-limit {train} --heldout-limit {heldout} --eval-limit {limit}", launch)
+
+    def test_split_only_preserves_overrides(self):
+        opts = ["--track", "qwen", "--student", "qwen4-35b-a3b", "--domain", "cyber", "--dry-run"]
+        result = self.run_helper("train", *opts, "--steps", "3", "--train-limit", "12", "--split-preset", "pilot")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--max-steps 3 --train-limit 12 --heldout-limit 16", result.stdout)
+        self.assertNotIn("--eval-limit", result.stdout)
+        result = self.run_helper("experiment", *opts, "--preset", "smoke", "--split-preset", "pilot")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--max-steps 10 --stage all --train-limit 128 --heldout-limit 16 --eval-limit 5", result.stdout)
+
     def test_smoke_routes_experiment_with_private_push_default(self):
         result = self.run_helper("experiment", "--domain", "insurance", "--preset", "smoke")
         self.assertEqual(result.returncode, 0, result.stderr)

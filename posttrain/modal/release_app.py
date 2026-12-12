@@ -56,7 +56,7 @@ from posttrain.providers import resolve_endpoint  # noqa: E402
 
 TRAINING_CHART_PATH = "halo/training.png"
 
-TRACK = load_track()
+TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"))
 
 APP_NAME = "halo-competition-release"
 HF_CACHE_PATH = "/root/.cache/huggingface"
@@ -75,6 +75,7 @@ image = (
             "HUGGINGFACE_HUB_CACHE": f"{HF_CACHE_PATH}/hub",
             "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
             TRACK_ENV: TRACK.name,
+            "POSTTRAIN_STUDENT": os.environ.get("POSTTRAIN_STUDENT", ""),
         }
     )
     .add_local_dir(
@@ -165,6 +166,28 @@ def _ensure_mistral3_lm() -> None:
         AUTO_MODEL_CLASS = transformers.Mistral3ForConditionalGeneration
 
     _MISTRAL3_LM_READY = True
+
+
+def _qwen4_evaluator(args: dict, batch_size: str):
+    """Use the same text tower, external n-gram table and tokenizer as Qwen4 SFT."""
+    from halo.distributed.parallelism_config import ParallelismConfig
+    from halo.model_loading.parallel.loader import load_distributed_model
+    from halo.models.upstream.qwen4_processor import RELEASE_TOKENIZER_SUBFOLDER
+    from lm_eval.models.huggingface import HFLM
+    from peft import PeftModel
+
+    model, tokenizer = load_distributed_model(
+        args["pretrained"],
+        parallelism_config=ParallelismConfig(world_size=1, gpus_per_node=1, use_grouped_gemm=False),
+        revision=args.get("revision"),
+        text_only_model=True,
+        tokenizer_subfolder=RELEASE_TOKENIZER_SUBFOLDER,
+        attn_implementation="sdpa",
+        trust_remote_code=False,
+    )
+    if args.get("peft"):
+        model = PeftModel.from_pretrained(model, args["peft"], is_trainable=False)
+    return HFLM(pretrained=model.eval(), tokenizer=tokenizer, backend="causal", batch_size=batch_size)
 
 
 def _slug(s: str) -> str:
@@ -340,7 +363,10 @@ def _evaluate(
         trust_remote_code=False,
     )
     model_name = lm_eval_model_name(getattr(config, "model_type", None))
-    if model_name == "mistral3":
+    if config.model_type == "qwen4_moe":
+        model_name = _qwen4_evaluator(model_args, batch_size)
+        model_args = None
+    elif model_name == "mistral3":
         _ensure_mistral3_lm()
         model_args["backend"] = "causal"
 
@@ -417,6 +443,7 @@ def _evaluate(
 
 _EVAL_RESOURCES = {
     "gpu": TRACK.gpu,
+    "memory": TRACK.memory,
     "timeout": 4 * 60 * 60,
     "volumes": {HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
 }

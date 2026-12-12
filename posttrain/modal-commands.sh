@@ -23,8 +23,9 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --domain NAME               catalog domain (required for compose/parse/train/experiment/baseline)
   --method NAME               sft (default), dpo, grpo/offline (alias: offline), teacher-distill
   --data SOURCE               catalog (default) or synth
+  --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
-                              for insurance, banking, admin, fr_regulated
+                              for insurance, banking, admin, fr_regulated. Qwen cyber supports budget presets.
   --steps N                   training steps (default 10, or preset); 0 uses the recipe budget
   --train-limit N|full        training rows (alias: --n-train; default: recipe dataset)
   --heldout-limit N|full      held-out loss rows (alias: --n-eval; default: recipe split)
@@ -128,6 +129,16 @@ prepare_method_data() {
           "datasets/out/synth/${domain}/train.jsonl" \
           "run synth generate for domain $domain"
       else
+        if [[ "$domain" == cyber ]]; then
+          local file=datasets/out/cyber_heimdall.messages.jsonl
+          if [[ ! -s "$file" ]]; then
+            (( ! no_prepare )) || fail "missing $file; omit --no-prepare to convert Heimdall"
+            run uv run --group local python datasets/convert.py --entry cyber_heimdall -n 0
+          fi
+          run uv run python datasets/convert.py --entry cyber_heimdall --check-full-messages ||
+            fail "rebuild with: cd posttrain && uv run --group local python datasets/convert.py --entry cyber_heimdall -n 0"
+          return 0
+        fi
         local domain_ready=0
         if uv run --group local python datasets/prepare.py --domain "$domain" --check-ready; then
           domain_ready=1
@@ -212,6 +223,7 @@ teacher=""
 data=catalog
 steps=""
 preset=""
+split_preset=""
 train_limit=""
 heldout_limit=""
 eval_limit=""
@@ -233,7 +245,7 @@ eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed)
+    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
@@ -244,6 +256,7 @@ while (( $# )); do
         --teacher) teacher="$2" ;;
         --data) data="$2" ;;
         --steps) steps="$2" ;;
+        --split-preset) split_preset="$2" ;;
         --preset) preset="$2" ;;
         --eval-spec) eval_spec="$2" ;;
         --eval-tasks) eval_tasks="$2" ;;
@@ -290,6 +303,21 @@ for option in "${extra[@]}"; do
       fail "$option is controlled by this helper; use its command/options" ;;
   esac
 done
+
+if [[ -n "$split_preset" ]]; then
+  case "$command" in
+    train|parse|experiment) ;;
+    *) fail "--split-preset applies to train, parse or experiment" ;;
+  esac
+  split_budget=$(uv run python scripts/experiment_preset.py --track "$track" --domain "$domain" --preset "$split_preset" --format shell) || fail "invalid split preset"
+  while IFS='=' read -r key value; do
+    case "$key" in
+      kind) [[ "$value" == budget ]] || fail "split presets require a budget" ;;
+      train_limit) [[ -n "$train_limit" ]] || train_limit="$value" ;;
+      heldout_limit) [[ -n "$heldout_limit" ]] || heldout_limit="$value" ;;
+    esac
+  done <<< "$split_budget"
+fi
 
 if [[ -n "$eval_limit" ]] && [[ "$command" != experiment && "$command" != baseline ]]; then
   fail "--eval-limit applies only to experiment/baseline"
@@ -443,8 +471,13 @@ fi
 [[ -z "$tag" ]] || eval_args+=(--tag "$tag")
 if [[ "$command" == experiment || "$command" == baseline ]]; then
   if [[ -z "$eval_spec" ]]; then
-    [[ "$domain" == math ]] || fail "--eval-spec is required for domain $domain"
-    eval_spec="tracks/mistral/evals/math-smoke.yaml"
+    if [[ -f "tracks/$track/evals/$domain.yaml" ]]; then
+      eval_spec="tracks/$track/evals/$domain.yaml"
+    elif [[ "$domain" == math ]]; then
+      eval_spec="tracks/mistral/evals/math-smoke.yaml"
+    else
+      fail "--eval-spec is required for domain $domain"
+    fi
   elif [[ "$eval_spec" != /* && -f "$CALLER_DIR/$eval_spec" ]]; then
     eval_spec="$CALLER_DIR/$eval_spec"
   fi

@@ -704,6 +704,23 @@ def convert_score_slice(
     return out_path
 
 
+def check_full_messages(entry_id: str, out_dir: Path) -> None:
+    """Refuse a partial or stale local conversion before a Modal launch."""
+    train = entry_by_id(load_catalog(), entry_id)["train"]
+    path = out_dir / f"{entry_id}.messages.jsonl"
+    meta = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    expected = {
+        "entry_id": entry_id, "hf_path": train["hf_path"], "revision": train.get("revision"),
+        "split": train.get("split") or "train", "subset": train.get("subset"), "n_requested": None,
+    }
+    if any(key not in meta or meta[key] != value for key, value in expected.items()):
+        raise ValueError(f"{path} is a partial conversion or its source changed")
+    with path.open("rb") as rows:
+        count = sum(1 for _ in rows)
+    if not count or count != meta.get("n_written"):
+        raise ValueError(f"{path} has {count} rows, expected {meta.get('n_written')}")
+
+
 def convert_entry(
     entry_id: str,
     *,
@@ -830,6 +847,7 @@ def convert_entry(
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--entry", required=True, help="catalog entry id to convert")
+    p.add_argument("--check-full-messages", action="store_true", help="check an existing full messages export")
     p.add_argument("-n", type=int, default=200, help="max rows (default 200; 0 = all streamed)")
     p.add_argument("--out-dir", type=Path, default=OUT_DIR)
     p.add_argument(
@@ -864,6 +882,9 @@ def main(argv: list[str] | None = None) -> int:
         max_total_chars=args.max_total_chars,
     )
     try:
+        if args.check_full_messages:
+            check_full_messages(args.entry, args.out_dir)
+            return 0
         convert_entry(
             args.entry,
             n=n,
