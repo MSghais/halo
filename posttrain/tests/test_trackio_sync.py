@@ -13,6 +13,7 @@ from trackio.table import Table
 
 from posttrain.launch import _trackio_dir, read_trackio_series
 from posttrain.scripts.sync_trackio import merge_snapshot
+from posttrain.scripts.trackio_graphs import render, snapshot
 from posttrain.tracking import publish_comparison, volume_snapshot
 
 
@@ -64,6 +65,30 @@ class DashboardTests(unittest.TestCase):
         with _trackio_dir(self.local):
             self.assertEqual(SQLiteStorage.get_run_config(self.project, name)["status"], "preview")
             self.assertEqual(SQLiteStorage.get_logs(self.project, "local")[0]["loss"], 1.5)
+
+    def test_graphs_join_by_training_id_and_preserve_both_losses(self):
+        self.state["comparison"]["heldout_loss"] = {"base": 3, "trained": 2, "delta": -1}
+        publish_comparison(self.cloud, self.project, self.state)
+        with _trackio_dir(self.cloud):
+            SQLiteStorage.bulk_log(
+                self.project,
+                "stable-name",
+                [{"train/global_step": 0, "eval/loss": 3}, {"train/global_step": 10, "eval/loss": 1}],
+                config={"training_run": "r"},
+            )
+            SQLiteStorage.bulk_log(
+                self.project, "smoke", [{"train/global_step": 1, "train/loss": 0}], config={"training_run": "s"}
+            )
+        db = self.cloud / "ft-mistral.db"
+        views = snapshot(db)
+        self.assertEqual(len(views), 2)
+        paired = next(view for view in views if "scores" in view)
+        self.assertEqual(paired["curves"]["Loss"]["eval"], [[0, 3], [10, 1]])
+        self.assertEqual(paired["reported"], 2)
+        smoke = next(view for view in views if view["name"] == "smoke")
+        self.assertEqual(smoke["curves"]["Loss"]["train"], [[1, 0]])
+        self.assertNotIn("scores", smoke)
+        self.assertNotIn("/*RUNS*/", render(db).read_text())
 
     def test_failed_snapshot_does_not_replace_project(self):
         publish_comparison(self.cloud, self.project, self.state)

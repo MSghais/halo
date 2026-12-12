@@ -7,6 +7,7 @@
 # Usage:
 #   bash posttrain/scripts/pull_trackio_modal.sh
 #   bash posttrain/scripts/pull_trackio_modal.sh --show
+#   bash posttrain/scripts/pull_trackio_modal.sh --project ft-hf --graphs
 #   bash posttrain/scripts/pull_trackio_modal.sh --track ft-gemma
 #   bash posttrain/scripts/pull_trackio_modal.sh --small-train          # hf-cache small-train
 #   bash posttrain/scripts/pull_trackio_modal.sh --small-train --project halo-small-train-modal
@@ -20,6 +21,7 @@ VOLUME="halo-competition-runs"
 PROJECT="ft-mistral"
 DEST="${TRACKIO_PULL_DIR:-$HERE/trackio-halo}"
 SHOW=0
+GRAPHS=0
 LIST=0
 MODE=""
 
@@ -46,6 +48,7 @@ while [[ $# -gt 0 ]]; do
     --dest) DEST="${2:?}"; shift 2 ;;
     --backfill|--preview) MODE="$1"; shift ;;
     --show) SHOW=1; shift ;;
+    --graphs) GRAPHS=1; shift ;;
     --list) LIST=1; shift ;;
     -h|--help)
       sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
@@ -82,6 +85,12 @@ if [[ "$KIND" == small-train && -n "$MODE" ]]; then
 fi
 "$HERE/.venv/bin/python" "$HERE/scripts/sync_trackio.py" --volume "$VOLUME" --project "$PROJECT" --dest "$DEST" ${MODE:+"$MODE"}
 if [[ "$MODE" == --preview ]]; then exit 0; fi
+
+if [[ "$GRAPHS" == 1 ]]; then
+  "$HERE/.venv/bin/python" "$HERE/scripts/trackio_graphs.py" "$DEST/$PROJECT.db"
+  export TRACKIO_DIR="$DEST"
+  exec "$HERE/.venv/bin/trackio" show --project "$PROJECT" --host 127.0.0.1 --frontend "$DEST/$PROJECT-graphs"
+fi
 
 echo "ok. open with:"
 echo "  TRACKIO_DIR=$DEST $HERE/.venv/bin/trackio show --project $PROJECT --host 127.0.0.1"

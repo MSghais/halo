@@ -447,6 +447,19 @@ key held, confirm no writer is active before removing that project's stale key.
 
 ### Benchmark results and local sync
 
+For a compact Trackio view, pull the project from the repository root with
+`bash posttrain/scripts/pull_trackio_modal.sh --project ft-hf --graphs`.
+Replace `ft-hf` with the desired track. The view pairs benchmark bars with training
+curves by training run ID. Hover over points for optimizer steps and values.
+A warning marks a saved tuned loss that differs from the last logged evaluation.
+Check the checkpoint before using that result. The view never replaces measurements.
+
+This is a snapshot. Repeat the command to refresh it. To view an existing local
+copy offline, run `python3 posttrain/scripts/trackio_graphs.py posttrain/trackio-halo/ft-hf.db`
+and open the printed file URL. The HTML embeds the selected project's metrics.
+Use `--show` for the standard dashboard with all diagnostics.
+
+
 Filter by `arm=evaluation` for the summary table, inline rate bars and per-seed
 scores. Filter by `arm=train` for training curves. Task size counts the whole task.
 Individual metrics can cover fewer examples. Delta means tuned minus reference.

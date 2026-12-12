@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halo · Trackio experiments</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:32px 5%;max-width:1280px;background:#f4f6fa;color:#17233c;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,.row,.key{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+select,section{background:white;border:1px solid #dfe4ed;border-radius:12px;padding:18px}
+select{max-width:100%;padding:10px;font:inherit}
+h1{font-size:26px;margin:16px 0 0}h2{font-size:17px;margin:0}
+small,p,svg text{color:#53617a;fill:#53617a;font-size:13px}
+section,.grid{margin-top:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:16px}
+.grid section{margin:0}
+.key{justify-content:start;font-size:14px}
+b{color:#4057c5}strong{color:#007968}
+.warn{background:#fff1cf;color:#794104;padding:10px 14px;border-radius:8px}
+.score{display:grid;grid-template-columns:minmax(135px,28%) 1fr 90px;gap:12px;align-items:center;padding:9px 0;border-top:1px solid #edf0f5;overflow-wrap:anywhere}
+.score:last-child{padding-bottom:0}
+.bar{display:flex;align-items:center;gap:8px;font-size:12px}
+.bar i{display:block;height:9px;border-radius:3px}
+.bar span{flex:1;background:#eff2f8;border-radius:3px}
+.bar output{width:60px;text-align:right}
+svg{display:block;width:100%;margin-top:8px}
+@media(max-width:600px){.score{grid-template-columns:1fr 80px}.score>div:first-child{grid-column:1/-1}}
+</style>
+<header><b>HALO &nbsp; / &nbsp; TRACKIO</b><select aria-label="Experiment"></select></header>
+<main></main>
+<script>
+const runs = /*RUNS*/;
+const picker = document.querySelector("select"), main = document.querySelector("main");
+const colors = ["#4057c5","#008673"];
+const escapeText = x => String(x).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+const fmt = x => Number.isFinite(x) ? String(+x.toPrecision(5)) : "—";
+const pct = x => (100*x).toFixed(1)+"%";
+function score(row,r) {
+  const a=row[r.reference], b=row[r.mode], d=row.Delta;
+  const rate = ("Delta (pp)" in row || /^(exact_match|acc|accuracy|acc_norm|f1)(,|$)/.test(row.Metric))
+    && [a,b].every(v=>v>=0 && v<=1);
+  const delta = rate ? +(100*d).toFixed(2) : fmt(d);
+  const bars = [a,b].map((v,i)=>rate
+    ? `<div class="bar"><span><i style="background:${colors[i]};width:${v*100}%"></i></span><output>${pct(v)}</output></div>`
+    : `<div>${escapeText(i?r.mode:r.reference)} · ${fmt(v)}</div>`).join("");
+  return `<div class="score"><div>${escapeText(row.Task)}<br><small>${escapeText(row.Metric)} · n=${escapeText(row["Task size"])}</small></div>
+    <div>${bars}</div><div style="text-align:right">${d>0?"+":""}${delta}${rate?" pp":""}</div></div>`;
+}
+function chart(title,series) {
+  const points=Object.values(series).flat();
+  const steps=points.map(p=>p[0]), values=points.map(p=>p[1]);
+  const min=Math.min(...values),max=Math.max(...values),start=Math.min(...steps),end=Math.max(...steps);
+  const x=s=>start===end?260:78+368*(s-start)/(end-start);
+  const y=v=>max===min?85:150-130*(v-min)/(max-min);
+  let svg="";
+  for(const v of new Set([min,(min+max)/2,max])) {
+    svg+=`<path d="M78 ${y(v)}H446" stroke="#e2e7ef"/><text x="70" y="${y(v)+4}" text-anchor="end">${fmt(v)}</text>`;
+  }
+  for(const s of new Set([start,Math.round((start+end)/2),end])) {
+    svg+=`<text x="${x(s)}" y="174" text-anchor="middle">${s}</text>`;
+  }
+  let legend="";
+  for(const [arm,data] of Object.entries(series)){
+    const color=colors[arm==="train"?0:1],label=arm==="train"?"Train":"Held-out";
+    legend+=`<span style="color:${color}">${label} · ${fmt(data.at(-1)[1])}</span>`;
+    svg+=`<polyline fill="none" stroke="${color}" stroke-width="2.4" points="${data.map(([s,v])=>x(s)+","+y(v)).join(" ")}"/>`;
+    for(const [s,v] of data) svg+=`<circle cx="${x(s)}" cy="${y(v)}" r="${data.length>60?2:4}" fill="${color}"><title>${label} · step ${s} · ${fmt(v)}</title></circle>`;
+  }
+  return `<section><div class="row"><h2>${title}</h2><div class="key">${legend}</div></div>
+    <svg viewBox="0 0 470 200" role="img" aria-label="${title} by optimizer step">${svg}<text x="260" y="197" text-anchor="middle">Optimizer step</text></svg></section>`;
+}
+function show() {
+  const r=runs[picker.selectedIndex], loss=r.curves?.Loss?.eval;
+  const latest=loss?.at(-1), base=loss?.find(([s])=>s===0);
+  let html=`<h1>${escapeText(r.student || "Training")} · ${escapeText(r.domain || "Halo")}</h1>
+    <small>${escapeText([r.time,r.stage,r.status,r.seeds?.length+" seed(s)"].slice(0,r.seeds?4:1).filter(Boolean).join(" · "))}</small>`;
+  if(loss || r.reported!=null) {
+    html+='<section><h2>Held-out loss</h2>';
+    if(latest) html+=`<div class="key"><b>Step 0 · ${fmt(base?.[1])}</b> → <strong>Step ${latest[0]} · ${fmt(latest[1])}</strong></div>`;
+    if(r.reported!=null) {
+      html+=`<small>Saved comparison · ${fmt(r.baseline)} → ${fmt(r.reported)}</small>`;
+      if(latest && Math.abs(latest[1]-r.reported)>1e-7)
+        html+='<div class="warn">Saved tuned loss differs from the last logged evaluation. Verify the checkpoint before reporting results.</div>';
+    }
+    html+='</section>';
+  }
+  html+='<section><div class="row"><h2>Benchmarks</h2>';
+  html+=r.scores ? `<div class="key"><b>● ${escapeText(r.reference)}</b><strong>● ${escapeText(r.mode)}</strong> Change</div></div>${r.scores.map(row=>score(row,r)).join("")}`
+    : '</div><small>No paired benchmark results in this snapshot.</small>';
+  html+='</section>';
+  html+=r.curves ? '<div class="grid">'+Object.entries(r.curves).map(([k,v])=>chart(k,v)).join("")+'</div>'
+    : '<p>No matching training curves in this snapshot.</p>';
+  main.innerHTML=html;
+}
+runs.forEach(r=>picker.add(new Option(r.name)));
+picker.onchange=show;
+show();
+</script>
+</html>
