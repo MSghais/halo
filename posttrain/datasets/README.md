@@ -252,3 +252,37 @@ python scripts/compose_config.py compose \
 Registry: [`../tracks/mistral/models.yaml`](../tracks/mistral/models.yaml).
 Operator card: [`../COMMANDS.md`](../COMMANDS.md) §4. Domains that are not `halo_ready` need
 `datasets/prepare.py` (or `modal-commands.sh train`, which runs it) before compose.
+
+## Sample a Qwen4 defensive cyber mix
+
+Run from the checkout root with the workshop environment. Each repeated
+`--sample SOURCE=N` selects exactly N unique prompts without replacement
+before the recipe's 1% test split. Omit a source to exclude it. The sampler
+refuses shortages. It normalizes case and whitespace and resolves collisions
+in source name order. Check near duplicates and benchmark overlap separately
+before training. Additional Modal limits can change the final proportions.
+
+```bash
+posttrain/.venv/bin/python posttrain/datasets/convert.py --entry ultraterminal_cyber -n 100
+posttrain/.venv/bin/python -m posttrain.scripts.cyber_mix --seed 1234 \
+  --sample cyber_heimdall=106 --sample cyber_controls=6 --sample cyber_attack=6 \
+  --sample cyber_cve=5 --sample ultraterminal_cyber=4 --sample ultracyber=1 \
+  --reviewed posttrain/datasets/out/ultracyber.reviewed.txt
+```
+
+Use the printed YAML directly with Halo. The ordinary domain command still
+composes Heimdall alone. The generated companion metadata records the sampling
+seed, eligible counts, selected counts and conversation hashes. Reuse identical
+input exports and ordering to reproduce a mix.
+
+- Heimdall requires its full converted export. The controls, ATT&CK and CVE
+  sources use supported rows from the respective local synth enriched exports
+  for classification, risk scoring and prioritization.
+- UltraTerminal uses Cedar authorization seeds to derive permit/forbid inventories.
+  These labels describe declared effects only. They do not predict request outcomes.
+- UltraCyber reads kept repair rows from `datasets/out/synth/cyber/sidecar.jsonl`
+  at the catalog train revision. Review the prompt and answer for defensive scope,
+  correctness and self-contained context. For each accepted row, put the value of
+  `digest([{"role":"user","content":row["question"]},{"role":"assistant","content":row["assistant"]}])`
+  from `posttrain.scripts.cyber_mix` on its own line in the review file.
+  A changed answer requires fresh review.
