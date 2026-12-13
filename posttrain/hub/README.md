@@ -129,3 +129,11 @@ the ticket, retrieving its current evidence and choosing the correct update.
 Report supported and passed counts separately. No external tools are executed.
 Native tool calling requires a separate evaluation.
 Traces stay under the run's `eval/cyber-workflows-*/results.json` on Modal.
+
+Add `--teams --n-tasks 3` for the paired team smoke. Each model answers
+three knowledge questions and handles three simulated tickets per team.
+Use `--n-tasks 6` to include reversed evidence for every ticket. Red covers
+assessment scope, evidence minimization and corroboration. Blue covers incident
+triage, recovery acceptance and access exceptions. Report knowledge correct,
+evidence-supported workflows and completed workflows by team. Keep these
+synthetic cases out of training. The small sample supports a pipeline check only.

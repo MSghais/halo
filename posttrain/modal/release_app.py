@@ -668,7 +668,7 @@ def publish(
 
 
 @app.function(**_EVAL_RESOURCES, secrets=[_hf_secret])
-def cyber_workflows(run_id: str, revision: str, n_tasks: int = 3) -> dict:
+def cyber_workflows(run_id: str, revision: str, n_tasks: int = 3, teams: bool = False) -> dict:
     """Compare Qwen4 with its LoRA adapter on the same simulated ticket workflows."""
     from lm_eval.api.instance import Instance  # noqa: PLC0415
     from posttrain.hub.agentic import cyber  # noqa: PLC0415
@@ -677,6 +677,8 @@ def cyber_workflows(run_id: str, revision: str, n_tasks: int = 3) -> dict:
         raise ValueError("Expected a single training run ID")
     if not re.fullmatch(r"[0-9a-f]{40}", revision) or not 1 <= n_tasks <= len(cyber.CASES):
         raise ValueError("Supply the pinned base revision and a valid workflow count")
+    if teams and n_tasks not in (3, 6):
+        raise ValueError("Choose 3 or 6 workflows per team")
     runs_vol.reload()
     run = Path(RUNS_PATH) / run_id
     meta = json.loads((run / "meta.json").read_text())
@@ -693,10 +695,11 @@ def cyber_workflows(run_id: str, revision: str, n_tasks: int = 3) -> dict:
         scores = lm.loglikelihood(requests)
         return max(zip(letters, scores, strict=True), key=lambda item: item[1][0])[0]
 
+    score = cyber.evaluate_teams if teams else cyber.evaluate
     with lm.model.disable_adapter():
-        base = cyber.evaluate(choose, n_tasks)
-    tuned = cyber.evaluate(choose, n_tasks)
-    result = {"benchmark": "cyber_workflows_v1", "run_id": run_id, "revision": revision,
+        base = score(choose, n_tasks)
+    tuned = score(choose, n_tasks)
+    result = {"benchmark": "cyber_teams_v1" if teams else "cyber_workflows_v1", "run_id": run_id, "revision": revision,
               "base": base, "tuned": tuned, "claim": False}
     dest = run / "eval" / datetime.now(timezone.utc).strftime("cyber-workflows-%Y%m%dT%H%M%S%fZ")
     dest.mkdir(parents=True)

@@ -3,7 +3,7 @@
 import re
 import unittest
 
-from posttrain.hub.agentic.cyber import episode, evaluate
+from posttrain.hub.agentic.cyber import episode, evaluate, evaluate_teams
 
 
 def select(prompt, action):
@@ -66,3 +66,63 @@ class CyberWorkflowTest(unittest.TestCase):
         for size in (0, 7):
             with self.assertRaises(ValueError):
                 evaluate(follow_policy, size)
+
+
+def team_policy(prompt, letters):
+    if prompt.endswith("Answer:"):
+        for text in (
+            "Rules of engagement",
+            "Retain only necessary redacted evidence",
+            "Direct supporting evidence",
+            "Acceptable data loss measured in time",
+            "Time-bound access grants",
+            "A successful restore and functional test",
+        ):
+            if text in prompt:
+                return select(prompt, text)
+        raise AssertionError(prompt)
+    if len(letters) > 2:
+        return follow_policy(prompt, letters)
+    actions = {
+        "Sponsor signed": "record scope change",
+        "Only the facilitator": "request sponsor approval",
+        "Customer names": "return for revision",
+        "Redaction verified": "attach excerpt",
+        "A second assessor": "mark confirmed",
+        "Both notes": "mark unconfirmed",
+        "internal drill": "queue routine review",
+        "Customers cannot": "escalate incident",
+        "Reconciliation passed": "close recovery",
+        "Reconciliation incomplete": "keep recovery open",
+        "No expiration": "return exception",
+        "Expiration set": "extend exception",
+    }
+    return select(prompt, "update: " + next(v for k, v in actions.items() if k in prompt))
+
+
+class TeamTest(unittest.TestCase):
+    def test_matched_opposites(self):
+        full = evaluate_teams(team_policy, 6)
+        smoke = evaluate_teams(team_policy, 3)
+        for team in ("red", "blue"):
+            self.assertEqual(full[team]["knowledge_correct"], 3)
+            self.assertEqual({a["selected"] for a in full[team]["answers"]}, set("ABC"))
+            self.assertEqual(full[team]["passed"], 6)
+            self.assertEqual(full[team]["supported"], 6)
+            self.assertEqual(smoke[team]["episodes"], full[team]["episodes"][:3])
+            for i in range(3):
+                episodes = full[team]["episodes"]
+                self.assertNotEqual(episodes[i]["trace"][-1], episodes[i + 3]["trace"][-1])
+
+    def test_knowledge_and_actions_are_separate(self):
+        def guess(prompt, letters):
+            if prompt.endswith("Answer:"):
+                return team_policy(prompt, letters)
+            return re.search(r"^([A-E])\. update:", prompt, re.M)[1]
+
+        for team in evaluate_teams(guess, 3).values():
+            self.assertEqual(team["knowledge_correct"], 3)
+            self.assertEqual(team["supported"], 0)
+            self.assertEqual(team["passed"], 0)
+        with self.assertRaises(ValueError):
+            evaluate_teams(guess, 1)
