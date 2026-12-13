@@ -42,6 +42,12 @@ and other reused work remain to be confirmed.
 Draft publish fields only. Accounting and finance are planned experiments. No
 results are claimed. No final_review.
 
+
+## Writeup and post
+
+- Writeup: https://huggingface.co/spaces/MSGEncrypted/halo-post-training-writeup
+- X post: https://x.com/MSG_Encrypted/status/2132217318566453589
+
 ## Acknowledgment
 
 - Rules read and accepted by: @MSghais, 2026-12-05
