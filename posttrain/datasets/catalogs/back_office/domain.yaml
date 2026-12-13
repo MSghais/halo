@@ -12,7 +12,7 @@ train_sources:
   mix_weight_intent: 1
   include_in_halo: false
 eval_benchmarks:
-- ref: eval_finance_mmlu
+- ref: eval_finance_filings
   role: primary
 - ref: eval_admin_fr
   role: primary

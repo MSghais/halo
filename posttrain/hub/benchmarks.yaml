@@ -913,6 +913,13 @@ benchmarks:
     task_type: multiple-choice
 
   # ---------------- finance
+  finance_filings:
+    display: Finance filings (held-out)
+    hf_dataset: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1
+    split: test
+    metric: accuracy,none
+    custom: true
+    task_type: text-generation
   mmlu_high_school_macroeconomics:
     display: MMLU (HS macroeconomics)
     hf_dataset: cais/mmlu
