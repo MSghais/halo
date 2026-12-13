@@ -210,7 +210,7 @@ def converter_from_spec(spec: dict) -> Callable[[dict], dict[str, Any]]:
     return convert
 
 
-SPECIAL_CONVERT_KINDS = frozenset({"harbor", "preference_pairs", "score_slice"})
+SPECIAL_CONVERT_KINDS = frozenset({"harbor", "preference_pairs", "score_slice", "finance_filings_split"})
 
 
 def detect_converter(entry: dict) -> Callable[[dict], dict[str, Any]]:
@@ -935,6 +935,18 @@ def convert_entry(
     spec = _convert_spec(entry)
     kind = str(spec.get("kind") or "").strip()
     fmt = str(train.get("format") or "").strip()
+    if kind == "finance_filings_split":
+        from posttrain.datasets import finance_filings  # noqa: PLC0415
+
+        report = finance_filings.build(
+            train_path=out_dir / f"{entry_id}.messages.jsonl",
+            eval_path=finance_filings.HUB_EVAL,
+            report_path=out_dir / "finance_filings.heldout.json",
+            min_eval_rows=int(spec.get("min_eval_rows") or finance_filings.MIN_EVAL_ROWS),
+            limit=n,
+        )
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return Path(report["train_path"])
     if kind == "harbor" or fmt == "harbor":
         return convert_harbor(
             entry,

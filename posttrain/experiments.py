@@ -106,6 +106,23 @@ def summary_limit(task_limits: Mapping[str, int]) -> int:
     return max(positives) if positives else 0
 
 
+def resolve_task_chat(
+    tasks: Sequence[str],
+    apply_chat_template: bool = True,
+    chat_tasks: Sequence[str] | None = None,
+) -> dict[str, bool]:
+    """Per-task chat-template flag. ``chat_tasks`` turns the template on for those names only."""
+    if chat_tasks is None:
+        return {task: apply_chat_template for task in tasks}
+    named = set(chat_tasks)
+    unknown = sorted(named - set(tasks))
+    if unknown:
+        raise ValueError(f"chat_tasks names unknown tasks {unknown}; must be a subset of {list(tasks)}")
+    if len(named) != len(chat_tasks):
+        raise ValueError("chat_tasks must be unique")
+    return {task: task in named for task in tasks}
+
+
 def load_eval_spec(path: str | Path) -> dict:
     """Read a specification, normalize defaults and reject unknown or invalid fields.
 
@@ -113,11 +130,12 @@ def load_eval_spec(path: str | Path) -> dict:
     is in ``roles`` (default: every role but ``stretch``); explicit ``tasks`` must hold every primary task.
     ``limits`` caps each named task; its keys must be exactly the resolved task list. Tasks without
     a map use ``limit`` (default 0, the whole task).
+    ``chat_tasks`` scores those tasks with the chat template on and every other listed task with it off.
     """
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     allowed = {
         "name", "domain", "roles", "tasks", "seeds", "limit", "limits",
-        "num_fewshot", "apply_chat_template", "batch_size",
+        "num_fewshot", "apply_chat_template", "batch_size", "chat_tasks",
     }
     if not isinstance(spec, dict) or set(spec) - allowed:
         raise ValueError("evaluation specification must be a mapping with supported fields only")
@@ -149,6 +167,7 @@ def load_eval_spec(path: str | Path) -> dict:
     if len(set(seeds)) != len(seeds):
         raise ValueError("seeds must be unique")
     raw_limits = spec.pop("limits", None) if "limits" in spec else None
+    raw_chat_tasks = spec.pop("chat_tasks", None) if "chat_tasks" in spec else None
     result = {"limit": 0, "num_fewshot": 0, "apply_chat_template": True, "batch_size": "auto", **spec}
     for key in ("limit", "num_fewshot"):
         if type(result[key]) is not int or result[key] < 0:
@@ -164,6 +183,18 @@ def load_eval_spec(path: str | Path) -> dict:
         raise ValueError(f"domain {spec['domain']!r} has no lm-eval task for roles {roles}")
     result["limits"] = resolve_task_limits(result["tasks"], result["limit"], raw_limits)
     result["limit"] = summary_limit(result["limits"])
+    if raw_chat_tasks is not None:
+        if not isinstance(raw_chat_tasks, list) or not raw_chat_tasks or any(
+            not isinstance(task, str) or not task.strip() for task in raw_chat_tasks
+        ):
+            raise ValueError("chat_tasks must be a nonempty list of task names")
+        result["chat_tasks"] = list(raw_chat_tasks)
+    result["task_chat"] = resolve_task_chat(
+        result["tasks"], result["apply_chat_template"], result.get("chat_tasks"),
+    )
+    if "chat_tasks" in result:
+        # Mixed groups: the scalar flag is the majority for display and baseline cache keys.
+        result["apply_chat_template"] = any(result["task_chat"].values())
     return result
 
 

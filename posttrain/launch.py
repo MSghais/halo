@@ -7,12 +7,17 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import re
 import sqlite3
+import subprocess
+import sys
+import time
+from collections.abc import Callable
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, Sequence
+from typing import BinaryIO, Iterator, Mapping, Sequence, TextIO
 
 from ruamel.yaml import YAML
 
@@ -20,6 +25,7 @@ RUNS_REMOTE = "/runs"
 SHARED_TRACKIO_DIR = f"{RUNS_REMOTE}/trackio"
 TRACKIO_RUN_MODES = ("stable", "unique")
 _VARIANT_RE = re.compile(r"[a-z0-9][a-z0-9.-]*")
+_PROGRESS_ECHO_INTERVAL_SEC = 1.0
 
 
 def build_halo_argv(
@@ -51,6 +57,105 @@ def build_halo_argv(
         if item:
             cmd.append(item if item.startswith("--") else f"--{item}")
     return cmd
+
+
+def run_logged(
+    cmd: Sequence[str],
+    log_path: Path,
+    *,
+    cwd: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+    echo: TextIO | None = None,
+    clock: Callable[[], float] | None = None,
+    progress_interval_sec: float = _PROGRESS_ECHO_INTERVAL_SEC,
+) -> int:
+    """Run ``cmd``, append raw stdout/stderr to ``log_path``, and echo lines to ``echo``.
+
+    A pipe is not a terminal, so tqdm updates with ``\\r`` and no newline. Those updates
+    become one log line at most once per ``progress_interval_sec``. Real ``\\n`` lines
+    (Trainer metrics, traceback) always echo. ``log_path`` keeps the original ``\\r`` bytes.
+    Sets ``PYTHONUNBUFFERED=1`` so Trainer lines flush. Returns the child's exit code.
+    """
+    out = echo if echo is not None else sys.stdout
+    now = clock if clock is not None else time.monotonic
+    child_env = dict(env if env is not None else os.environ)
+    child_env["PYTHONUNBUFFERED"] = "1"
+    with log_path.open("ab") as log_f:
+        proc = subprocess.Popen(
+            list(cmd),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd=cwd,
+            env=child_env,
+        )
+        assert proc.stdout is not None
+        try:
+            _stream_child(proc.stdout, log_f, out, now, progress_interval_sec)
+        finally:
+            proc.stdout.close()
+        return proc.wait()
+
+
+def _stream_child(
+    pipe: BinaryIO,
+    log_f: BinaryIO,
+    echo: TextIO,
+    clock: Callable[[], float],
+    progress_interval_sec: float,
+) -> None:
+    """Copy raw bytes to ``log_f``; echo newline lines always and ``\\r`` updates on a throttle."""
+    pending = bytearray()
+    last_progress = float("-inf")
+    while True:
+        chunk = pipe.read(4096)
+        if not chunk:
+            break
+        log_f.write(chunk)
+        log_f.flush()
+        pending.extend(chunk)
+        last_progress = _emit_pending(
+            pending, echo, clock, progress_interval_sec, last_progress, final=False
+        )
+    if pending:
+        _emit_pending(pending, echo, clock, progress_interval_sec, last_progress, final=True)
+
+
+def _emit_pending(
+    pending: bytearray,
+    echo: TextIO,
+    clock: Callable[[], float],
+    progress_interval_sec: float,
+    last_progress: float,
+    *,
+    final: bool,
+) -> float:
+    """Drain complete ``\\n`` / ``\\r`` segments from ``pending``; return updated last progress time."""
+    while True:
+        nl = pending.find(b"\n")
+        cr = pending.find(b"\r")
+        if nl < 0 and cr < 0:
+            if final and pending:
+                _write_echo_line(echo, bytes(pending))
+                pending.clear()
+            return last_progress
+        if nl >= 0 and (cr < 0 or nl <= cr):
+            line = bytes(pending[: nl + 1])
+            del pending[: nl + 1]
+            _write_echo_line(echo, line)
+            continue
+        # Carriage return without a preceding newline: tqdm-style progress update.
+        line = bytes(pending[: cr + 1])
+        del pending[: cr + 1]
+        t = clock()
+        if t - last_progress >= progress_interval_sec:
+            _write_echo_line(echo, line.rstrip(b"\r") + b"\n")
+            last_progress = t
+
+
+def _write_echo_line(echo: TextIO, raw: bytes) -> None:
+    text = raw.decode("utf-8", errors="replace")
+    echo.write(text if text.endswith("\n") else text + "\n")
+    echo.flush()
 
 
 def resolve_arm(config_stem: str, variant: str, overrides: Sequence[str]) -> str:

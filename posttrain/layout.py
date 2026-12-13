@@ -39,6 +39,7 @@ CONTAINER_MOUNT_IGNORE = (
     "*.pyc",
 )
 TRACK_ENV = "POSTTRAIN_TRACK"
+GPUS_ENV = "POSTTRAIN_GPUS"
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,12 @@ class Track:
     halo_image: str
     gpu: str
     memory: int | None = None
+    gpus: int = 1
+
+    @property
+    def modal_gpu(self) -> str:
+        """Modal's GPU request: ``H200`` for one, ``H200:8`` for eight."""
+        return self.gpu if self.gpus == 1 else f"{self.gpu}:{self.gpus}"
 
     @property
     def dir(self) -> Path:
@@ -134,7 +141,10 @@ def resolve_track_name(name: str | None = None) -> str:
     raise ValueError(f"several tracks ({', '.join(names)}): pass --track or set {TRACK_ENV}")
 
 
-def load_track(name: str | None = None, *, student: str | None = None) -> Track:
+def load_track(name: str | None = None, *, student: str | None = None, gpus: int = 1) -> Track:
+    """The track's settings, with ``student``'s Modal GPU type and ``gpus`` of it (default one)."""
+    if gpus < 1:
+        raise ValueError(f"gpus must be a positive integer, got {gpus}")
     resolved = resolve_track_name(name)
     data = yaml.safe_load((TRACKS_DIR / resolved / "track.yaml").read_text(encoding="utf-8"))
     if student:
@@ -146,6 +156,7 @@ def load_track(name: str | None = None, *, student: str | None = None) -> Track:
         halo_image=data["halo_image"],
         gpu=data["gpu"],
         memory=data.get("memory"),
+        gpus=gpus,
     )
 
 

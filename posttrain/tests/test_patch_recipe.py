@@ -68,6 +68,16 @@ class PatchRecipeTests(unittest.TestCase):
         self.assertEqual(patch_recipe(path, max_length=8192), "len8192")
         self.assertEqual(yaml.safe_load(path.read_text()), {"max_length": 8192})
 
+    def test_batch_knobs_patch_any_method(self) -> None:
+        path = self._write({"use_peft": False, "per_device_train_batch_size": 1, "gradient_accumulation_steps": 16})
+        slug = patch_recipe(path, per_device_train_batch_size=4, gradient_accumulation_steps=2)
+        self.assertEqual(slug, "bs4-ga2")
+        cfg = yaml.safe_load(path.read_text())
+        self.assertEqual((cfg["per_device_train_batch_size"], cfg["gradient_accumulation_steps"]), (4, 2))
+        self.assertEqual(patch_recipe(path, per_device_train_batch_size=4), "")
+        with self.assertRaises(ValueError):
+            patch_recipe(path, gradient_accumulation_steps=0)
+
     def test_full_ft_refuses_lora(self) -> None:
         path = self._write({"use_peft": False, "learning_rate": 1e-5})
         with self.assertRaisesRegex(ValueError, "lora_r"):

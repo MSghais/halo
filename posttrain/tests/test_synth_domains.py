@@ -44,11 +44,30 @@ class CyberPackTests(unittest.TestCase):
 
     def test_declared_evals_feed_decontamination(self):
         self.assertNotIn("cyber_cve", DOMAIN_BENCHMARKS)
-        self.assertEqual(required_benchmarks("cyber_cve"), tuple(domain_spec("cyber_cve")["decontam_benchmarks"]))
-        self.assertIn("cti_rcm", required_benchmarks("cyber_attack"))
-        self.assertIn("cybermetric_2000", required_benchmarks("cyber"))
+        expected = (
+            "cti_mcq", "cti_rcm", "secqa_v1", "secqa_v2",
+            "mmlu_computer_security", "wmdp_cyber", "cybermetric_2000",
+        )
+        for name in ("cyber", "cyber_cve", "cyber_attack", "cyber_controls", "cyber_advisory", "cyber_assessment"):
+            self.assertEqual(required_benchmarks(name), expected)
         self.assertEqual(required_benchmarks("physics"), DOMAIN_BENCHMARKS["physics"])
         self.assertIsNone(required_benchmarks("insurance"))
+
+    def test_heimdall_excludes_the_seven_public_cyber_evals(self):
+        from posttrain.datasets.catalog_lib import load_catalog
+
+        entry = next(row for row in load_catalog()["entries"] if row["id"] == "cyber_heimdall")
+        overlap = entry["train"]["convert"]["exclude_overlap"]
+        keys = {(row["hf_path"], row.get("subset"), row["split"]) for row in overlap}
+        self.assertEqual(keys, {
+            ("AI4Sec/cti-bench", "cti-mcq", "test"),
+            ("AI4Sec/cti-bench", "cti-rcm", "test"),
+            ("tihanyin/CyberMetric", "CyberMetric-2000-v1.json", "test"),
+            ("zefang-liu/secqa", "secqa_v1", "test"),
+            ("zefang-liu/secqa", "secqa_v2", "test"),
+            ("cais/mmlu", "computer_security", "test"),
+            ("cais/wmdp", "wmdp-cyber", "test"),
+        })
 
     def test_every_seed_command_is_a_subcommand(self):
         commands = seed_commands()
