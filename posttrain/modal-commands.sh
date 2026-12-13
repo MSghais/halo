@@ -25,7 +25,7 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --data SOURCE               catalog (default) or synth
   --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
-                              for insurance, banking, admin, fr_regulated. Qwen cyber supports budget presets.
+                              for insurance, banking, admin, fr_regulated. Qwen and Inkling cyber support budget presets.
   --steps N                   training steps (default 10, or preset); 0 uses the recipe budget
   --train-limit N|full        training rows (alias: --n-train; default: recipe dataset)
   --heldout-limit N|full      held-out loss rows (alias: --n-eval; default: recipe split)
@@ -38,7 +38,7 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --dry-run                   print commands only; no files, downloads or Modal calls
 
 Modal only:
-  --track NAME                mistral (default, or POSTTRAIN_TRACK) / qwen
+  --track NAME                mistral (default, or POSTTRAIN_TRACK) / qwen / inkling
   --max-length auto           size Qwen4 SFT from local JSONL conversations before row caps
   --teacher ID                required for teacher-distill
   --foreground                keep Modal attached (default: --detach)

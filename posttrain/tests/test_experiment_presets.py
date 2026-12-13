@@ -146,6 +146,24 @@ class PresetCommandTests(unittest.TestCase):
             capture_output=True, text=True, check=False,
         )
 
+    def test_inkling_cyber_pilot(self):
+        from posttrain.experiments import load_eval_spec
+        from posttrain.layout import load_track
+
+        track = load_track("inkling", student="inkling2-mini")
+        self.assertEqual((track.track_id, track.gpu), ("ft-inkling", "H200"))
+        spec = load_eval_spec(ROOT / "posttrain/tracks/inkling/evals/cyber.yaml")
+        self.assertIn("cyber_access", spec["tasks"])
+        result = self.run_helper(
+            "experiment", "--track", "inkling", "--student", "inkling2-mini", "--domain", "cyber",
+            "--adapter", "lora", "--preset", "pilot", "--no-hf-push", "--dry-run",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launch = result.stdout.splitlines()[-1]
+        self.assertIn("tracks/inkling/evals/cyber.yaml", launch)
+        self.assertIn("--max-steps 100", launch)
+        self.assertIn("--train-limit 128 --heldout-limit 16 --eval-limit 50", launch)
+
     def test_qwen_cyber_presets(self):
         opts = ["--track", "qwen", "--student", "qwen4-35b-a3b", "--domain", "cyber", "--dry-run"]
         for name, steps, train, heldout, limit in [
