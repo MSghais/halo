@@ -2,7 +2,21 @@
 
 The workshop in `posttrain/synth/` generates worked answers from training-source
 questions, grounded document answers, executable code puzzles, and workplace traces.
-Template sources and their revisions live in `posttrain/synth/taxonomy.yaml`.
+The loader combines `posttrain/synth/taxonomy.yaml` with taxonomy files in
+`posttrain/synth/domains/`. Each domain package owns its checks.
+
+## Reviewing a pilot
+
+Generate with `--no-publish` in a fresh output directory. Review the accepted
+messages and the rejected attempts in `sidecar.jsonl`. Publication checks
+the combined dataset when appending, so a failed historical row can block a new batch.
+
+| Domain | Generation command and publication mode | What to check |
+| --- | --- | --- |
+| `math` | `template` | The generator skips questions with signs of missing context. It compares rational numbers, percentages and supported matrices exactly. Inspect answers marked `judge_only` separately. |
+| `cyber_controls` | `catalog`, publish with `--mode template` | The assistant must quote the requirement on the Evidence line, explain the choice on the Explanation line and finish with the correct letter on the Final line. |
+| `general_worker` | `tool_trace` | The prompt lists tool arguments. Publication replays the trace checks against the current scenario and verifies the rewards. |
+| `insurance` | `grounded` | Each manual cycle targets seven answers, one abstention and two refusals. Publication requires label evidence, at least 50% answers and at most 25% refusals across the accepted rows. |
 
 ## Paired cybersecurity assessments
 
