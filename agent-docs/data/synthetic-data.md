@@ -4,6 +4,39 @@ The workshop in `posttrain/synth/` generates worked answers from training-source
 questions, grounded document answers, executable code puzzles, and workplace traces.
 Template sources and their revisions live in `posttrain/synth/taxonomy.yaml`.
 
+## Paired cybersecurity assessments
+
+From the checkout root, with the workshop environment active and its provider
+keys loaded, generate up to ten fictional cases in pairs. Each case asks
+whether a proposed review is authorized and whether a record supports a claim.
+
+```bash
+python -m posttrain.synth assessment --n 20 --samples 1 --seed 0 --no-teacher-fallback --no-publish --out-root posttrain/datasets/out/assessment-reviewed
+```
+
+Tavily searches for the NIST glossary entries on
+[rules of engagement](https://csrc.nist.gov/glossary/term/rules_of_engagement)
+and [assessment methods](https://csrc.nist.gov/glossary/term/assessment_method).
+The generator checks the definitions and reads control titles from the pinned
+SP 800-53 catalog. The cases and evidence labels are authored locally. The
+teacher sees the question without the reference label or raw web pages.
+Add `--offline` to replay cached sources. Teacher and judge calls still use the network.
+
+Use an even count from 2 through 20. Under `cyber_assessment/`, `train.jsonl`
+uses Halo's `conversation_field: messages`. Inspect `sidecar.jsonl` for the
+source hashes, `source.case_id` and individual decisions. Either answer can
+be rejected. Changing the seed reuses cases, so keep all variants of a case
+together and avoid mixing reruns. A local run skips publication-time benchmark
+checks. Run those before publishing.
+
+The eight separately written questions in `assessment_holdout` are a smoke
+test. Keep them out of training. Run from the checkout root with a local
+model or Hub ID in `MODEL`.
+
+```bash
+python -m lm_eval --model hf --model_args "pretrained=$MODEL" --include_path posttrain/hub/tasks/cyber --tasks assessment_holdout
+```
+
 ## Template correctness and publication
 
 For difficult questions with machine-checkable answers, add
