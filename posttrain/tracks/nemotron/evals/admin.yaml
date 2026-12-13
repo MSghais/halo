@@ -1,8 +1,9 @@
-# Open-book public-administration citation / refusal / abstention. Scores every built eval row.
-# num_fewshot stays 0: admin_fr has only a test split, so few-shot draws from the eval.
+# Open-book admin_fr plus FrenchBench guard (chat on for admin_fr only).
 name: admin-open-book
 domain: admin
-tasks: [admin_fr]
+tasks: [admin_fr, french_bench_boolqa, french_bench_grammar, french_bench_vocab,
+        french_bench_reading_comp, french_bench_arc_challenge, french_bench_hellaswag]
+chat_tasks: [admin_fr]
 seeds: [1234]
 limit: 0
 num_fewshot: 0

@@ -1,8 +1,9 @@
-# MMLU accounting / micro / macro + BoolQ guard: the finance domain's primary catalog tasks.
-name: finance-knowledge
+# Held-out SEC-filing document QA. High-school MMLU and BoolQ are not reported here.
+name: finance-filings
 domain: finance
+tasks: [finance_filings]
 seeds: [1234]
 limit: 0
 num_fewshot: 0
-apply_chat_template: false
+apply_chat_template: true
 batch_size: 16

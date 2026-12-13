@@ -56,11 +56,7 @@ entries:
     train_policy: never
     role: primary
     n_nominal: 282
-  - benchmark: boolq
-    tool: lm-eval
-    train_policy: never
-    role: guard
-  notes: MMLU professional accounting (282 items) + BoolQ guard; never train.
+  notes: MMLU professional accounting (282 items); never train. BoolQ is not the accounting primary.
 - id: eval_accounting_bench
   domain: accounting
   sector: finance

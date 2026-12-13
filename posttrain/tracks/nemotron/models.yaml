@@ -11,9 +11,9 @@ students:
     role: track
     sft_lora_recipe: examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-lora.yaml
     assistant_message_template: "<|im_start|>assistant\n"
-    # One GPU leaves room under the account's GPU cap for parallel runs. The effective batch
-    # stays at the recipe's 32 sequences: 1 x 32 x 1 GPU. For 2 GPUs: H200:2, --nproc 2,
-    # expert_parallel_size 2, gradient_accumulation_steps 16.
+    # One GPU by default leaves room under the account's GPU cap for parallel runs: 32 rows a
+    # step (1 x 32 x 1 GPU). `modal-commands.sh --gpus N` (compose --gpus N) keeps the 32 rows
+    # on N GPUs: expert_parallel_size N, gradient_accumulation_steps 32 / N. N is 1, 2 or 8.
     config_overrides:
       expert_parallel_size: 1
       gradient_accumulation_steps: 32
