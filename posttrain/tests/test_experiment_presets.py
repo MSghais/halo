@@ -43,8 +43,8 @@ class PresetConfigTests(unittest.TestCase):
             ("nemotron", "admin"): ("tracks/nemotron/evals/admin-compare.yaml", 50),
             ("nemotron", "finance"): ("tracks/nemotron/evals/finance-compare.yaml", 200),
             ("nemotron", "back_office"): ("tracks/nemotron/evals/back_office-compare.yaml", 200),
-            ("qwen", "cyber"): ("tracks/qwen/evals/cyber-compare.yaml", 200),
-            ("inkling", "cyber"): ("tracks/qwen/evals/cyber-compare.yaml", 200),
+            ("qwen", "cyber"): ("tracks/qwen/evals/cyber-heldout.yaml", 0),
+            ("inkling", "cyber"): ("tracks/inkling/evals/cyber-heldout.yaml", 0),
             ("gemma", "cyber"): ("tracks/qwen/evals/cyber-compare.yaml", 200),
         }
         for (track, domain), (rel, summary) in per_model.items():
@@ -180,16 +180,19 @@ class PresetCommandTests(unittest.TestCase):
 
         track = load_track("inkling", student="inkling2-mini")
         self.assertEqual((track.track_id, track.gpu), ("ft-inkling", "H200"))
-        spec = load_eval_spec(ROOT / "posttrain/tracks/qwen/evals/cyber-compare.yaml")
-        self.assertIn("cyber_access", spec["tasks"])
-        self.assertEqual(spec["limits"]["cti_rcm"], 50)
+        spec = load_eval_spec(ROOT / "posttrain/tracks/inkling/evals/cyber-heldout.yaml")
+        self.assertIn("cyber_eval", spec["tasks"])
+        self.assertEqual(spec["seeds"], [1234, 1235, 1236])
+        self.assertEqual(spec["limit"], 0)
+        self.assertNotIn("tracks/qwen/", str(ROOT / "posttrain" / "tracks/inkling/evals/cyber-heldout.yaml"))
         result = self.run_helper(
             "experiment", "--track", "inkling", "--student", "inkling2-mini", "--domain", "cyber",
             "--adapter", "lora", "--preset", "pilot", "--no-hf-push", "--dry-run",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         launch = result.stdout.splitlines()[-1]
-        self.assertIn("tracks/qwen/evals/cyber-compare.yaml", launch)
+        self.assertIn("tracks/inkling/evals/cyber-heldout.yaml", launch)
+        self.assertNotIn("tracks/qwen/", launch)
         self.assertIn("--max-steps 100", launch)
         self.assertIn("--train-limit 128 --heldout-limit 16", launch)
         self.assertNotIn("--eval-limit", launch)
@@ -197,7 +200,7 @@ class PresetCommandTests(unittest.TestCase):
     def test_inkling_cyber_grpo_stack_dry_run(self):
         result = self.run_helper(
             "experiment", "--track", "inkling", "--student", "inkling2-mini", "--domain", "cyber",
-            "--preset", "sft-grpo", "--eval-spec", "tracks/qwen/evals/cyber-heldout.yaml", "--dry-run",
+            "--preset", "sft-grpo", "--dry-run",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         launch = next(line for line in result.stdout.splitlines() if "experiment_app.py::run" in line)
@@ -205,14 +208,15 @@ class PresetCommandTests(unittest.TestCase):
         self.assertIn("sft", launch)
         self.assertIn("grpo/offline", launch)
         self.assertIn("inkling2-mini__cyber__grpo-offline__lora.yaml", result.stdout)
-        self.assertIn("cyber-heldout.yaml", launch)
+        self.assertIn("tracks/inkling/evals/cyber-heldout.yaml", launch)
+        self.assertNotIn("tracks/qwen/", launch)
         self.assertIn("--data synth", result.stdout)
 
     def test_qwen_cyber_presets(self):
         opts = ["--track", "qwen", "--student", "qwen4-35b-a3b", "--domain", "cyber", "--dry-run"]
         for name, steps, train, heldout, suite in [
             ("smoke", 10, 32, 8, "tracks/qwen/evals/cyber.yaml"),
-            ("pilot", 100, 128, 16, "tracks/qwen/evals/cyber-compare.yaml"),
+            ("pilot", 100, 128, 16, "tracks/qwen/evals/cyber-heldout.yaml"),
             ("full", 0, "full", "full", "tracks/qwen/evals/cyber-heldout.yaml"),
         ]:
             result = self.run_helper("experiment", *opts, "--preset", name)
@@ -234,7 +238,7 @@ class PresetCommandTests(unittest.TestCase):
             self.assertIn("sft", launch)
             self.assertIn(second, launch)
             self.assertIn("qwen4-35b-a3b", result.stdout)
-            self.assertIn("cyber-compare.yaml", launch)
+            self.assertIn("tracks/qwen/evals/cyber-heldout.yaml", launch)
             self.assertIn("--data synth", result.stdout)
 
     def test_split_only_preserves_overrides(self):

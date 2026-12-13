@@ -44,9 +44,12 @@ class CyberPackTests(unittest.TestCase):
 
     def test_declared_evals_feed_decontamination(self):
         self.assertNotIn("cyber_cve", DOMAIN_BENCHMARKS)
-        self.assertEqual(required_benchmarks("cyber_cve"), tuple(domain_spec("cyber_cve")["decontam_benchmarks"]))
-        self.assertIn("cti_rcm", required_benchmarks("cyber_attack"))
-        self.assertIn("cybermetric_2000", required_benchmarks("cyber"))
+        expected = (
+            "cti_mcq", "cti_rcm", "secqa_v1", "secqa_v2",
+            "mmlu_computer_security", "wmdp_cyber", "cybermetric_2000",
+        )
+        for name in ("cyber", "cyber_cve", "cyber_attack", "cyber_controls", "cyber_advisory", "cyber_assessment"):
+            self.assertEqual(required_benchmarks(name), expected)
         self.assertEqual(required_benchmarks("physics"), DOMAIN_BENCHMARKS["physics"])
         self.assertIsNone(required_benchmarks("insurance"))
 

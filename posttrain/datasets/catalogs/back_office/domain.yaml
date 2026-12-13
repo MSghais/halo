@@ -16,7 +16,7 @@ eval_benchmarks:
   role: primary
 - ref: eval_admin_fr
   role: primary
-- ref: eval_fr_retention_guard
+- ref: french_bench_eval
   role: guard
 - ref: eval_accounting_bench
   role: stretch

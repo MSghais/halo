@@ -11,6 +11,7 @@ from posttrain.experiments import (
     heldout_loss,
     lm_eval_model_name,
     load_eval_spec,
+    resolve_task_chat,
     resolve_task_limits,
     summary_limit,
 )
@@ -231,6 +232,31 @@ class SpecificationTests(unittest.TestCase):
     def test_roles_without_a_task_is_refused(self, *_):
         with self.assertRaisesRegex(ValueError, "no lm-eval task for roles"):
             self.load("name: m\ndomain: math\nroles: [secondary]\nseeds: [1]\n")
+
+    def test_chat_tasks_group_template_flags(self, *_):
+        self.assertEqual(
+            resolve_task_chat(["a", "b"], True, None),
+            {"a": True, "b": True},
+        )
+        self.assertEqual(
+            resolve_task_chat(["a", "b", "c"], True, ["a", "c"]),
+            {"a": True, "b": False, "c": True},
+        )
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            resolve_task_chat(["a"], True, ["b"])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            resolve_task_chat(["a", "b"], True, ["a", "a"])
+        spec = self.load(
+            "name: m\ndomain: math\ntasks: [gsm8k, mmlu]\nseeds: [1]\n"
+            "chat_tasks: [gsm8k]\napply_chat_template: true\n"
+        )
+        self.assertEqual(spec["chat_tasks"], ["gsm8k"])
+        self.assertEqual(spec["task_chat"], {"gsm8k": True, "mmlu": False})
+        self.assertTrue(spec["apply_chat_template"])
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            self.load(
+                "name: m\ndomain: math\ntasks: [gsm8k]\nseeds: [1]\nchat_tasks: [nope]\n"
+            )
 
 
 if __name__ == "__main__":
