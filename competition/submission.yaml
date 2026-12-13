@@ -111,7 +111,9 @@ finetune:
   generated_with: []
   eval_command: ""
   eval_data: ""
-  post: "https://x.com/MSG_Encrypted/status/2132217318566453589"# ------------------------------------------------------------------------------------------------------------
+  post: "https://x.com/MSG_Encrypted/status/2132217318566453589"
+
+# ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
 # ------------------------------------------------------------------------------------------------------------
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
@@ -153,7 +155,9 @@ writeup: "https://huggingface.co/spaces/MSGEncrypted/halo-post-training-writeup"
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
+agents:
+  - {name: "Codex", model: "GPT-6"}
+  - {name: "Claude Code", model: "Claude"}
 notes: "Publish draft: run.command matches the Modal pilot experiment until a short judge-facing eval command is measured."
 limitations: "Draft publish fields only. Result scores and the judge-facing eval command are filled after a measured before/after run. No final_review."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
