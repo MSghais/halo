@@ -286,3 +286,26 @@ input exports and ordering to reproduce a mix.
   `digest([{"role":"user","content":row["question"]},{"role":"assistant","content":row["assistant"]}])`
   from `posttrain.scripts.cyber_mix` on its own line in the review file.
   A changed answer requires fresh review.
+
+### Assessment sampling
+
+The optional source `red_scope` reads `assessment-reviewed/cyber_assessment/enriched.jsonl`
+under datasets/out. It requires the NIST source ID, a supported verdict and a
+final option matching the reference. The reviewed export is local. Omit this
+source on a fresh checkout until the export is available. The separate
+`red_reporting` source provides 12 original synthetic finding-writing examples
+in the checkout. Both support independent quotas.
+
+From the repo root, with the local pilot exports available, run
+
+```bash
+posttrain/.venv/bin/python -m posttrain.scripts.cyber_mix \
+  --sample red_scope=10 --sample red_reporting=12 --sample cyber_heimdall=32 \
+  --sample ultraterminal_cyber=58 --sample cyber_controls=6 --sample cyber_cve=5 \
+  --sample cyber_attack=6 --sample ultracyber=1 --reviewed posttrain/datasets/out/ultracyber.reviewed.txt
+```
+
+Pair the printed recipe with `tracks/qwen/evals/cyber-assessment.yaml`.
+The two assessment tasks use 8 scope and evidence questions and 12 paired
+reporting questions. The latter change a condition within each pair. Keep
+both sets out of training. Report per-task results as small diagnostic samples.

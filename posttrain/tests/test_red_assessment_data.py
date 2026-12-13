@@ -8,7 +8,7 @@ from pathlib import Path
 
 from posttrain.datasets.contamination import BenchmarkIndex, overlap_report
 from posttrain.experiments import load_eval_spec
-from posttrain.scripts.cyber_mix import conversations, rows, sample
+from posttrain.scripts.cyber_mix import assessment_rows, rows, sample
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,11 +39,12 @@ class AssessmentDataTests(unittest.TestCase):
                 ),
             ]
             path.write_text("".join(json.dumps(r) + "\n" for r in variants))
-            self.assertEqual(list(conversations("red_scope", root, {}, set())), [record["messages"]])
+            self.assertEqual(list(assessment_rows("red_scope", root)), [record])
 
     def test_reporting_isolation(self):
         spec = load_eval_spec(ROOT / "tracks/qwen/evals/cyber-assessment.yaml")
-        train, _ = sample({"red_reporting": 12}, ROOT, {}, set(), 1234)
+        train = list(assessment_rows("red_reporting", ROOT))
+        self.assertEqual(len(train), 12)
         index = BenchmarkIndex()
         for task in ("assessment_holdout", "red_reporting_eval"):
             self.assertIn(task, spec["tasks"])

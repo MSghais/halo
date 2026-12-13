@@ -18,7 +18,7 @@ SYNTH = {
     "cyber_attack": ("mitre-attack-enterprise-20.1", {"technique_choice", "tactic_choice", "mitigation_choice"}),
     "cyber_cve": ("nvd-cve-api-2.0", {"cvss_score", "patch_priority", "kev_status"}),
 }
-SOURCES = (*SYNTH, "cyber_heimdall", "ultracyber", "ultraterminal_cyber")
+SOURCES = (*SYNTH, "red_scope", "red_reporting", "cyber_heimdall", "ultracyber", "ultraterminal_cyber")
 
 
 def digest(value):
@@ -58,8 +58,32 @@ def cedar_audit(seed, train):
     ]
 
 
+def assessment_rows(name, root):
+    if name == "red_reporting":
+        for row in rows(Path(__file__).resolve().parents[1] / "datasets/fixtures/cyber/red_reporting.jsonl"):
+            yield {
+                "messages": [
+                    {"role": "user", "content": row["question"]},
+                    {"role": "assistant", "content": row["answer"]},
+                ]
+            }
+    elif name == "red_scope":
+        for row in rows(root / "assessment-reviewed/cyber_assessment/enriched.jsonl"):
+            if (
+                row["topic"] == name
+                and row["source_hub"] == "nist-sp800-53-rev5.2.0"
+                and row["judge_verdict"] == "supported"
+                and row["gold"] in {"label:A", "label:B", "label:C", "label:D"}
+                and row["messages"][-1]["content"].strip().endswith("Final: " + row["gold"][-1])
+            ):
+                yield row
+
+
 def conversations(name, root, catalog, reviewed):
-    if name == "cyber_heimdall":
+    if name in ("red_scope", "red_reporting"):
+        for record in assessment_rows(name, root):
+            yield record["messages"]
+    elif name == "cyber_heimdall":
         check_full_messages(name, root)
         for row in rows(root / f"{name}.messages.jsonl"):
             yield row["messages"]

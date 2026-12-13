@@ -109,6 +109,12 @@ benchmarks:
     task_type: text-generation
 
   # ---------------- cyber (custom tasks: hub/tasks/cyber)
+  red_reporting_eval:
+    display: Assessment reporting (synthetic)
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
   assessment_holdout:
     display: Assessment scope and evidence (local)
     split: test
