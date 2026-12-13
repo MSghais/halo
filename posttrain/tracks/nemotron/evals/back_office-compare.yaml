@@ -1,0 +1,13 @@
+name: back-office-compare
+domain: back_office
+seeds: [1234]
+num_fewshot: 0
+apply_chat_template: true
+batch_size: 16
+limits:
+  mmlu_professional_accounting: 200
+  mmlu_high_school_microeconomics: 0
+  mmlu_high_school_macroeconomics: 0
+  boolq: 200
+  admin_fr: 50
+  french_bench_boolqa: 0

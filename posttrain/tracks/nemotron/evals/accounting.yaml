@@ -1,0 +1,8 @@
+# MMLU professional accounting + BoolQ guard (the accounting domain's catalog tasks).
+name: accounting-knowledge
+domain: accounting
+seeds: [1234]
+limit: 0
+num_fewshot: 0
+apply_chat_template: false
+batch_size: 16

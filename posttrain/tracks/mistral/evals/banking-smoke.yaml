@@ -1,0 +1,8 @@
+name: banking-smoke
+domain: banking
+tasks: [banking_fr]
+seeds: [1234]
+limit: 5
+num_fewshot: 0
+apply_chat_template: true
+batch_size: 32

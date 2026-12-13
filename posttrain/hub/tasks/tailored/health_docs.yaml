@@ -1,0 +1,4 @@
+task: tailored_health_docs
+include: _base_yaml
+dataset_kwargs:
+  domain: health_docs

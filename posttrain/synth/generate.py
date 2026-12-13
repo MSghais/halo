@@ -14,7 +14,12 @@ from huggingface_hub import HfApi
 
 from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.code import generate_code
-from posttrain.synth.config import apply_cli_overrides, load_config, resolve_independent_teacher
+from posttrain.synth.config import (
+    apply_cli_overrides,
+    load_config,
+    resolve_fanout_teachers,
+    resolve_independent_teacher,
+)
 from posttrain.synth.decontam import build_eval_corpus
 from posttrain.synth.domains import seed_commands
 from posttrain.synth.export import read_jsonl, write_exports, write_jsonl
@@ -71,6 +76,16 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
         "--no-teacher-fallback",
         action="store_true",
         help="disable trying the next teacher_pool member on gold mismatch",
+    )
+    p.add_argument(
+        "--teacher-fanout",
+        action="store_true",
+        help="every --teacher-pool member solves every seed --samples times (template modes only)",
+    )
+    p.add_argument(
+        "--rerun-known",
+        action="store_true",
+        help="solve seeds already in the local or Hub dataset again (with --teacher-fanout, appends)",
     )
     p.add_argument(
         "--no-critic-revise",
@@ -203,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
             else None
         ),
         no_teacher_fallback=bool(getattr(args, "no_teacher_fallback", False)),
+        teacher_fanout=True if args.teacher_fanout else None,
+        rerun_known=True if args.rerun_known else None,
         no_critic_revise=bool(getattr(args, "no_critic_revise", False)),
         student_model=getattr(args, "student_model", None),
         score_student=getattr(args, "score_student", None),
@@ -212,6 +229,10 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--independent-teacher replaces fallback; omit fallback flags")
         cfg = replace(cfg, limits=replace(cfg.limits, independent_teacher=args.independent_teacher))
         resolve_independent_teacher(cfg)
+    if (cfg.limits.teacher_fanout or cfg.limits.rerun_known) and args.mode not in ("template", *seed_commands()):
+        raise ValueError(f"--teacher-fanout and --rerun-known run in template modes, not {args.mode!r}")
+    if cfg.limits.teacher_fanout:
+        resolve_fanout_teachers(cfg)
     template_source = None
     template_seeds: list[dict[str, Any]] | None = None
     corpus = None

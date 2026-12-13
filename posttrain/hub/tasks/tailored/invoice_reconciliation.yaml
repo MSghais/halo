@@ -1,0 +1,4 @@
+task: tailored_invoice_reconciliation
+include: _base_yaml
+dataset_kwargs:
+  domain: invoice_reconciliation

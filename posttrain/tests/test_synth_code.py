@@ -17,6 +17,7 @@ from posttrain.synth.code import (
     execute_gold,
     generate_code,
     parse_puzzle,
+    validate_code_release,
 )
 from posttrain.synth.config import SandboxSettings, apply_cli_overrides, load_config, resolve_roles
 from posttrain.synth.export import build_dpo_rows, build_grpo_offline_rows, build_prompts_rows
@@ -90,6 +91,29 @@ class PuzzleTests(unittest.TestCase):
             verdict = check_predicted_output(wrong, "[2, 6]")
             self.assertEqual((verdict["ok"], verdict["verdict"]), (False, "mismatch"), wrong)
         self.assertFalse(check_predicted_output("Final: True", "1")["ok"])
+
+
+class CodeReleaseTests(unittest.TestCase):
+    def _rows(self, assistant, gold="[2, 6]"):
+        question = "What does f return?"
+        train = {"id": "code-1", "messages": [{"role": "user", "content": question},
+                                              {"role": "assistant", "content": assistant}]}
+        side = {"id": "code-1", "kept": True, "question": question, "assistant": assistant, "gold": gold}
+        return train, side
+
+    def test_traced_correct_row_publishes(self):
+        validate_code_release(*([row] for row in self._rows("Doubles 1 and 3.\nFinal: [2, 6]")))
+
+    def test_bare_wrong_or_unmatched_rows_are_refused(self):
+        for assistant, gold, message in [("Final: [2, 6]", "[2, 6]", "without a trace"),
+                                         ("Doubles them.\nFinal: [2, 7]", "[2, 6]", "executed value")]:
+            train, side = self._rows(assistant, gold)
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                validate_code_release([train], [side])
+        train, side = self._rows("Doubles 1 and 3.\nFinal: [2, 6]")
+        side["kept"] = False
+        with self.assertRaisesRegex(ValueError, "no matching kept"):
+            validate_code_release([train], [side])
 
 
 class GenerateCodeTests(unittest.TestCase):

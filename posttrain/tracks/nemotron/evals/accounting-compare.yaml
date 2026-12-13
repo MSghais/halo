@@ -1,0 +1,9 @@
+name: accounting-compare
+domain: accounting
+seeds: [1234]
+num_fewshot: 0
+apply_chat_template: false
+batch_size: 16
+limits:
+  mmlu_professional_accounting: 200
+  boolq: 200

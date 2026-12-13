@@ -63,3 +63,91 @@ entries:
   notes: Evaluation JSON files, not a standard load_dataset split. Use the pinned
     BFCL evaluator and explicit categories. Never train or synthesize training examples
     from these items.
+- id: agent_toucan_sft
+  domain: tool_use
+  sector: software
+  task: sft_agentic
+  knowledge: mcp_tool_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/Agent-Ark/Toucan-1.5M
+  train:
+    hf_path: Agent-Ark/Toucan-1.5M
+    revision: 0df3cf37f2abefb380370cfb02eabea2a35ae782
+    split: train
+    data_files: SFT/*.parquet
+    format: tool_messages
+    convert:
+      column: messages
+      tools_column: tools
+      id_column: uuid
+      category_column: subset_name
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_toucan_sft.messages.jsonl
+  eval: null
+  notes: 'Apache-2.0. The 119k curated SFT subset of Toucan: tool calls executed for
+    real against 495 MCP servers (Qwen3-32B, Kimi-K2, GPT-OSS-120B). Tool calls are
+    tool_call / tool_response turns. Some tool_response rows hold a placeholder; spot-check
+    the converted file.
+
+    '
+- id: agent_hermes_glm
+  domain: tool_use
+  sector: software
+  task: sft_agentic
+  knowledge: general_agent_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/lambda/hermes-agent-reasoning-traces
+  train:
+    hf_path: lambda/hermes-agent-reasoning-traces
+    revision: b92885e4f0161d4b2536512710e004d4892cac6e
+    subset: glm-5.1
+    split: train
+    format: tool_messages
+    convert:
+      column: conversations
+      id_column: id
+      category_column: category
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_hermes_glm.messages.jsonl
+  eval: null
+  notes: 'Apache-2.0. 7,055 Hermes-Agent runs by GLM-5.1 with executed tools (terminal,
+    files, browser, scheduling), about 20 turns each. ShareGPT turns that already
+    carry <tool_call> / <tool_response> tags. Not filtered for success.
+
+    '
+- id: agent_hermes_kimi
+  domain: tool_use
+  sector: software
+  task: sft_agentic
+  knowledge: general_agent_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/lambda/hermes-agent-reasoning-traces
+  train:
+    hf_path: lambda/hermes-agent-reasoning-traces
+    revision: b92885e4f0161d4b2536512710e004d4892cac6e
+    subset: kimi
+    split: train
+    format: tool_messages
+    convert:
+      column: conversations
+      id_column: id
+      category_column: category
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_hermes_kimi.messages.jsonl
+  eval: null
+  notes: 'Apache-2.0. 7,646 Hermes-Agent runs by Kimi-K2.5, same harness and format
+    as agent_hermes_glm.
+
+    '

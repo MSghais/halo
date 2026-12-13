@@ -9,6 +9,7 @@ Usage (repo root):
     python datasets/list_catalog.py --domain math
     python datasets/list_catalog.py --show-domain math
     python datasets/list_catalog.py --show-halo-dataset general
+    python datasets/list_catalog.py --traces [--domain code]
 """
 
 from __future__ import annotations
@@ -24,10 +25,12 @@ if str(_HERE) not in sys.path:
 
 from catalog_lib import (  # noqa: E402
     CATALOG_PATH,
+    TRACE_FORMATS,
     as_list,
     halo_snippet,
     load_catalog,
     resolve_domain_halo_dataset,
+    trace_dataset_status,
 )
 
 # Re-export for callers that imported helpers from this module before the split.
@@ -55,6 +58,11 @@ def main(argv: list[str] | None = None) -> int:
         "--show-halo-dataset",
         metavar="ID",
         help="print halo_dataset for an entry id or domain name (JSON)",
+    )
+    p.add_argument(
+        "--traces",
+        action="store_true",
+        help="list agent-trace entries: format, which domain trace_sources use them, converted rows",
     )
     p.add_argument("--json", action="store_true", help="machine-readable list")
     args = p.parse_args(argv)
@@ -119,6 +127,44 @@ def main(argv: list[str] | None = None) -> int:
                 sort_keys=True,
             )
         )
+        return 0
+
+    if args.traces:
+        used_by: dict[str, list[str]] = {}
+        for name, dom in domains.items():
+            for src in dom.get("trace_sources") or []:
+                used_by.setdefault(src.get("ref"), []).append(name)
+        rows = []
+        for e in entries:
+            train = e.get("train") or {}
+            if train.get("format") not in TRACE_FORMATS:
+                continue
+            if args.domain and e.get("domain") != args.domain:
+                continue
+            rows.append(
+                {
+                    "id": e.get("id"),
+                    "domain": e.get("domain"),
+                    "format": train.get("format"),
+                    "hf_path": train.get("hf_path"),
+                    "license": e.get("license"),
+                    "train_policy": train.get("train_policy"),
+                    "trace_sources_of": sorted(used_by.get(e.get("id"), [])),
+                    "converted_rows": sum(rows for _, rows in trace_dataset_status(e)),
+                }
+            )
+        if args.json:
+            print(json.dumps(rows, indent=2))
+            return 0
+        print(f"# agent-trace entries ({len(rows)}); compose --traces-mix domain adds a domain's trace_sources\n")
+        print(f"{'id':34} {'domain':9} {'format':18} {'license':12} {'rows':>7} trace_sources_of")
+        print("-" * 100)
+        for r in rows:
+            print(
+                f"{r['id']:34} {str(r['domain'] or ''):9} {r['format']:18} "
+                f"{str(r['license'] or ''):12} {r['converted_rows']:>7} "
+                f"{','.join(r['trace_sources_of']) or '—'}"
+            )
         return 0
 
     if args.domains or (args.json and args.domains):

@@ -1,0 +1,8 @@
+name: insurance-compare
+domain: insurance
+tasks: [insurance_fr]
+seeds: [1234]
+limit: 50
+num_fewshot: 0
+apply_chat_template: true
+batch_size: 32
