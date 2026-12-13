@@ -1,0 +1,2 @@
+# back_office composes entries owned by finance, accounting and admin; it adds none.
+entries: []

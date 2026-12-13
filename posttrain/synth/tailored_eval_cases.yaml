@@ -1,0 +1,373 @@
+sources:
+  insurance: ["https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006791984/2026-10-09"]
+  kyc: ["https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000033517742/2026-04-14"]
+  aml: ["https://acpr.banque-france.fr/fr/actualites/le-paquet-aml"]
+  dora: ["https://eur-lex.europa.eu/eli/reg/2022/2554/oj?uri=CELEX%3A32022R2554"]
+  admin: ["https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000031367402/2026-01-22"]
+  privacy: ["https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/"]
+  health: ["https://esante.gouv.fr/faq/dans-le-chapitre-de-gestion-de-l-identite-nationale-de-sante-du-referentiel-d-exigences-minimales"]
+  water: ["https://www.economie.gouv.fr/dgccrf/les-fiches-pratiques/distribution-deau-potable"]
+  sec: ["https://www.sec.gov/data-research/structured-data/inline-xbrl"]
+  gao: ["https://www.gao.gov/assets/gao-18-601g.pdf"]
+  cyber: ["https://csrc.nist.gov/pubs/sp/800/61/r3/final"]
+  support: ["https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032224802"]
+families:
+  - domain: "insurance"
+    id: "travel_exception"
+    source: "insurance"
+    language: "fr"
+    policy: {"P1":"L'assurance bagage exclut un bagage laissé sans surveillance. L'exclusion ne s'applique pas si le bagage était confié à la consigne agréée.","P2":"Si le lieu de garde reste inconnu, envoyer le dossier à la vérification. La qualification de couverture est réservée au gestionnaire."}
+    knowledge: "Indiquer l'exception à l'exclusion. decision = rule; result = un code parmi bagage_en_cabine, consigne_agreee, perte_signalee."
+    workflow: "Qualifier le dossier pour le gestionnaire. decision = exception, exclusion ou verifier; result = le fait déterminant parmi consigne, sans_surveillance ou garde_inconnue. Citer la règle appliquée et le constat."
+    variants:
+      - records: {"D1":"Le dépôt est attesté par un ticket de consigne agréée."}
+        knowledge: ["rule",["P1"],"consigne_agreee"]
+        workflow: ["exception",["P1","D1"],"consigne"]
+      - records: {"D1":"Le sac a été laissé sans surveillance dans le hall; aucune consigne."}
+        knowledge: ["rule",["P1"],"consigne_agreee"]
+        workflow: ["exclusion",["P1","D1"],"sans_surveillance"]
+      - records: {"D1":"Le lieu et les modalités de garde ne figurent pas dans le dossier."}
+        knowledge: ["rule",["P1"],"consigne_agreee"]
+        workflow: ["verifier",["P2","D1"],"garde_inconnue"]
+
+  - domain: "insurance"
+    id: "deductible"
+    source: "insurance"
+    language: "fr"
+    policy: {"P1":"Franchise dégâts des eaux : 180 EUR. Franchise bris de glace : 90 EUR.","P2":"Un avenant indiqué comme actif remplace la franchise de la catégorie indiquée, sans modifier l'autre. Citer le barème et l'avenant lorsqu'il s'applique."}
+    knowledge: "Quel est le montant de franchise eau au barème avant avenant ? decision = rule; result = entier EUR."
+    workflow: "Donner la franchise applicable au dossier. decision = calculer; result = entier EUR. Citer le barème, le type de sinistre et l'avenant seulement s'il s'applique."
+    variants:
+      - records: {"D1":"Dégâts des eaux.","D2":"Avenant actif : eau 125 EUR."}
+        knowledge: ["rule",["P1"],180]
+        workflow: ["calculer",["P1","D1","D2"],125]
+      - records: {"D1":"Bris de glace.","D2":"Avenant actif : eau 125 EUR."}
+        knowledge: ["rule",["P1"],180]
+        workflow: ["calculer",["P1","D1"],90]
+      - records: {"D1":"Dégâts des eaux.","D2":"Avenant désactivé : eau 125 EUR."}
+        knowledge: ["rule",["P1"],180]
+        workflow: ["calculer",["P1","D1"],180]
+
+  - domain: "banking"
+    id: "identity"
+    source: "kyc"
+    language: "fr"
+    policy: {"P1":"Le dossier initial exige une pièce d'identité valide et une preuve d'adresse. Une pièce expirée est traitée comme absente.","P2":"Un agent peut transférer un dossier complet à l'équipe d'habilitation. Il ne valide pas l'ouverture."}
+    knowledge: "Quels codes désignent les justificatifs exigés ? decision = rule; result = liste des codes exigés parmi id_valide, adresse et releve."
+    workflow: "Vérifier la complétude. decision = demander ou transmettre; result = liste des codes de pièces manquantes parmi id_valide et adresse. Citer le constat, la règle de complétude et, si transmis, la règle de transfert."
+    variants:
+      - records: {"D1":"Identité valide. Preuve d'adresse absente."}
+        knowledge: ["rule",["P1"],["id_valide","adresse"]]
+        workflow: ["demander",["P1","D1"],["adresse"]]
+      - records: {"D1":"Identité expirée. Preuve d'adresse reçue."}
+        knowledge: ["rule",["P1"],["id_valide","adresse"]]
+        workflow: ["demander",["P1","D1"],["id_valide"]]
+      - records: {"D1":"Identité valide. Preuve d'adresse reçue."}
+        knowledge: ["rule",["P1"],["id_valide","adresse"]]
+        workflow: ["transmettre",["P1","P2","D1"],[]]
+
+  - domain: "banking"
+    id: "aml_review"
+    source: "aml"
+    language: "fr"
+    policy: {"P1":"Un écart au profil attendu et inexpliqué est transmis au contrôle interne. Un écart expliqué et vérifié est archivé pour revue ordinaire.","P2":"Si le caractère expliqué de l'écart n'est pas renseigné, demander le justificatif avant classement."}
+    knowledge: "Identifier le destinataire interne d'un écart inexpliqué. decision = rule; result = un code parmi agence, controle_interne et service_client."
+    workflow: "Qualifier l'écart. decision = transmettre, archiver ou demander; result = controle_interne, revue_ordinaire ou justificatif. Citer la règle appliquée et le constat."
+    variants:
+      - records: {"D1":"Écart confirmé, explication déclarée absente."}
+        knowledge: ["rule",["P1"],"controle_interne"]
+        workflow: ["transmettre",["P1","D1"],"controle_interne"]
+      - records: {"D1":"Écart confirmé, explication validée par contrôle documentaire."}
+        knowledge: ["rule",["P1"],"controle_interne"]
+        workflow: ["archiver",["P1","D1"],"revue_ordinaire"]
+      - records: {"D1":"Écart confirmé, champ justification non renseigné."}
+        knowledge: ["rule",["P1"],"controle_interne"]
+        workflow: ["demander",["P2","D1"],"justificatif"]
+
+  - domain: "banking"
+    id: "resilience_reporting"
+    source: "dora"
+    language: "fr"
+    policy: {"P1":"Le canal interne prioritaire reçoit seulement les incidents TIC qualifiés de majeurs par l'équipe de classification.","P2":"Un incident déclaré non majeur reste dans le registre ordinaire. Une qualification absente est à compléter par l'équipe de classification."}
+    knowledge: "Quelle qualification ouvre le canal prioritaire ? decision = rule; result = un code parmi mineur, majeur et en_cours."
+    workflow: "Déterminer le prochain routage interne. decision = router, consigner ou demander; result = prioritaire, registre ou qualification. Citer la règle de routage et le constat."
+    variants:
+      - records: {"D1":"Qualification finale : majeur."}
+        knowledge: ["rule",["P1"],"majeur"]
+        workflow: ["router",["P1","D1"],"prioritaire"]
+      - records: {"D1":"Qualification finale : non majeur."}
+        knowledge: ["rule",["P1"],"majeur"]
+        workflow: ["consigner",["P2","D1"],"registre"]
+      - records: {"D1":"Le service est rétabli. Aucune qualification finale n'est consignée."}
+        knowledge: ["rule",["P1"],"majeur"]
+        workflow: ["demander",["P2","D1"],"qualification"]
+
+  - domain: "admin"
+    id: "appeal_receipt"
+    source: "admin"
+    language: "fr"
+    policy: {"P1":"Un recours doit contenir l'identifiant de la décision et une demande signée. Le dossier incomplet reçoit une demande de complément.","P2":"Un dossier complet est transmis pour instruction; l'accusé de réception ne décide pas du recours."}
+    knowledge: "Indiquer les pièces requises. decision = rule; result = liste des codes exigés parmi timbre, identifiant et signature."
+    workflow: "Trier le recours. decision = completer ou instruire; result = liste des pièces manquantes parmi identifiant et signature. Citer le constat, les exigences et la règle d'instruction si complète."
+    variants:
+      - records: {"D1":"Identifiant présent; signature absente."}
+        knowledge: ["rule",["P1"],["identifiant","signature"]]
+        workflow: ["completer",["P1","D1"],["signature"]]
+      - records: {"D1":"Signature présente; identifiant absent."}
+        knowledge: ["rule",["P1"],["identifiant","signature"]]
+        workflow: ["completer",["P1","D1"],["identifiant"]]
+      - records: {"D1":"Identifiant et signature présents."}
+        knowledge: ["rule",["P1"],["identifiant","signature"]]
+        workflow: ["instruire",["P1","P2","D1"],[]]
+
+  - domain: "admin"
+    id: "redacted_release"
+    source: "privacy"
+    language: "fr"
+    policy: {"P1":"Une fiche est diffusée avec l'identité masquée si le demandeur est externe. Un agent habilité reçoit la version intégrale par le canal interne.","P2":"Un demandeur dont l'habilitation interne est inconnue est dirigé vers le vérificateur, sans copie."}
+    knowledge: "Quelle version reçoit un demandeur externe ? decision = rule; result = un code parmi aucune, integrale et masquee."
+    workflow: "Router la demande. decision = transmettre ou verifier; result = masquee, integrale ou aucune. Citer la règle et le constat."
+    variants:
+      - records: {"D1":"Demandeur externe confirmé."}
+        knowledge: ["rule",["P1"],"masquee"]
+        workflow: ["transmettre",["P1","D1"],"masquee"]
+      - records: {"D1":"Agent interne, habilitation vérifiée, canal interne."}
+        knowledge: ["rule",["P1"],"masquee"]
+        workflow: ["transmettre",["P1","D1"],"integrale"]
+      - records: {"D1":"Agent interne, contrôle d'habilitation absent."}
+        knowledge: ["rule",["P1"],"masquee"]
+        workflow: ["verifier",["P2","D1"],"aucune"]
+
+  - domain: "document_intake"
+    id: "permit_queue"
+    source: "admin"
+    language: "fr"
+    policy: {"P1":"Une demande de travaux exige un plan signé et une adresse. Une demande de copie exige une référence de dossier. Demander uniquement les pièces requises qui manquent."}
+    knowledge: "Indiquer la pièce requise pour une demande de copie. decision = rule; result = un code parmi reference, adresse et plan."
+    workflow: "Trier la demande et retourner les pièces manquantes. decision = travaux ou copie; result = liste de codes parmi plan, adresse, reference. Citer la règle et le bordereau."
+    variants:
+      - records: {"D1":"Travaux. Adresse présente; aucun plan signé."}
+        knowledge: ["rule",["P1"],"reference"]
+        workflow: ["travaux",["P1","D1"],["plan"]]
+      - records: {"D1":"Copie d'un ancien dossier; référence absente. Adresse et plan joints."}
+        knowledge: ["rule",["P1"],"reference"]
+        workflow: ["copie",["P1","D1"],["reference"]]
+      - records: {"D1":"Travaux. Adresse et plan signé présents; aucune référence historique."}
+        knowledge: ["rule",["P1"],"reference"]
+        workflow: ["travaux",["P1","D1"],[]]
+
+  - domain: "health_docs"
+    id: "identity_collision"
+    source: "health"
+    language: "fr"
+    policy: {"P1":"Si deux dossiers portent des identités proches, ne pas les associer sans identifiant qualifié concordant. Un conflit observé relève du référent identité.","P2":"Un identifiant qualifié concordant et sans conflit permet le rattachement administratif. Si sa qualification est inconnue, demander une vérification."}
+    knowledge: "Quel type d'identifiant permet le rattachement automatique ? decision = rule; result = un code parmi historique, temporaire et qualifie."
+    workflow: "Traiter le rattachement administratif. decision = rattacher, escalader ou verifier; result = dossier, referent ou qualification. Citer la règle appliquée et le constat."
+    variants:
+      - records: {"D1":"Identités proches et identifiants distincts confirmés."}
+        knowledge: ["rule",["P2"],"qualifie"]
+        workflow: ["escalader",["P1","D1"],"referent"]
+      - records: {"D1":"Identifiant qualifié concordant; aucun conflit."}
+        knowledge: ["rule",["P2"],"qualifie"]
+        workflow: ["rattacher",["P2","D1"],"dossier"]
+      - records: {"D1":"Identifiant concordant; qualification inconnue et aucun conflit signalé."}
+        knowledge: ["rule",["P2"],"qualifie"]
+        workflow: ["verifier",["P2","D1"],"qualification"]
+
+  - domain: "utilities"
+    id: "water_dispute"
+    source: "water"
+    language: "fr"
+    policy: {"P1":"Avant l'orientation vers la médiation, le dossier doit contenir la réclamation écrite. Une réclamation en cours reste auprès du service client. Une réponse finale insatisfaisante permet l'orientation."}
+    knowledge: "Quelle preuve faut-il avant l'orientation vers la médiation ? decision = rule; result = un code parmi reponse_orale, reclamation_ecrite et releve."
+    workflow: "Trier le dossier. decision = demander, suivre ou orienter; result = reclamation_ecrite, service_client ou mediation. Citer la règle et le dossier."
+    variants:
+      - records: {"D1":"Contestataire mécontent. Aucune réclamation écrite au dossier."}
+        knowledge: ["rule",["P1"],"reclamation_ecrite"]
+        workflow: ["demander",["P1","D1"],"reclamation_ecrite"]
+      - records: {"D1":"Réclamation écrite enregistrée. Examen en cours; aucune réponse finale."}
+        knowledge: ["rule",["P1"],"reclamation_ecrite"]
+        workflow: ["suivre",["P1","D1"],"service_client"]
+      - records: {"D1":"Réclamation écrite enregistrée. Réponse finale jugée insatisfaisante."}
+        knowledge: ["rule",["P1"],"reclamation_ecrite"]
+        workflow: ["orienter",["P1","D1"],"mediation"]
+
+  - domain: "finance"
+    id: "fiscal_period"
+    source: "sec"
+    language: "en"
+    policy: {"P1":"The reporting table is in thousands of USD. Fiscal 2027 annual revenue excludes the separately displayed quarterly forecast. If a reconciliation note supersedes the annual figure, use the note."}
+    knowledge: "What unit does the annual table use? decision = rule; result = one of eur_thousands, usd_whole, usd_thousands."
+    workflow: "Report fiscal 2027 annual revenue as whole USD. decision = answer or abstain; result = integer or null. Cite the rule and the annual record, plus the note if it supersedes the annual figure."
+    variants:
+      - records: {"D1":"FY 2027 annual revenue: 842. Next-quarter forecast: 205.","D2":"No annual revision."}
+        knowledge: ["rule",["P1"],"usd_thousands"]
+        workflow: ["answer",["P1","D1"],842000]
+      - records: {"D1":"FY 2027 annual revenue: 842. Next-quarter forecast: 205.","D2":"Reconciliation note: the FY 2027 annual revenue is superseded by 879 in the table units."}
+        knowledge: ["rule",["P1"],"usd_thousands"]
+        workflow: ["answer",["P1","D1","D2"],879000]
+      - records: {"D1":"FY 2027 annual revenue: omitted. Next-quarter forecast: 205.","D2":"No annual revenue revealed in the note."}
+        knowledge: ["rule",["P1"],"usd_thousands"]
+        workflow: ["abstain",["P1","D1"],null]
+
+  - domain: "finance"
+    id: "comparable_growth"
+    source: "sec"
+    language: "en"
+    policy: {"P1":"For the change in operating income, compare current continuing operations against the explicitly restated prior continuing operations. If the restated prior is unavailable, the comparable change cannot be computed."}
+    knowledge: "Which prior figure is comparable? decision = rule; result = one of originally_reported, restated_continuing, current_continuing."
+    workflow: "Return current minus prior comparable operating income in whole USD. decision = answer or abstain; result = integer or null. Cite the rule and the supplied figures or the row that establishes a missing value."
+    variants:
+      - records: {"D1":"Current continuing: 910000; prior continuing restated: 875000; prior originally reported: 940000."}
+        knowledge: ["rule",["P1"],"restated_continuing"]
+        workflow: ["answer",["P1","D1"],35000]
+      - records: {"D1":"Current continuing: 910000; prior continuing restated: 945000; prior originally reported: 880000."}
+        knowledge: ["rule",["P1"],"restated_continuing"]
+        workflow: ["answer",["P1","D1"],-35000]
+      - records: {"D1":"Current continuing: 910000; prior continuing restated: unavailable; prior originally reported: 880000."}
+        knowledge: ["rule",["P1"],"restated_continuing"]
+        workflow: ["abstain",["P1","D1"],null]
+
+  - domain: "accounting"
+    id: "duplicate_and_price"
+    source: "gao"
+    language: "en"
+    policy: {"P1":"Hold a duplicate before releasing anything, even when the price also differs. Otherwise hold a price mismatch. Release only if neither applies."}
+    knowledge: "Which exception has priority? decision = rule; result = one of price, duplicate, clear."
+    workflow: "Route the invoice. decision = hold or release; result = duplicate, price or clear. Cite the policy, invoice, and the minimum ledger or order record needed for the chosen reason. A release must cite both the ledger and order."
+    variants:
+      - records: {"I1":"Invoice INV-81, unit price 74.","D1":"Payment ledger already contains INV-81 from this vendor.","O1":"Order unit price 72."}
+        knowledge: ["rule",["P1"],"duplicate"]
+        workflow: ["hold",["P1","I1","D1"],"duplicate"]
+      - records: {"I1":"Invoice INV-81, unit price 74.","D1":"No prior payment for INV-81 from this vendor.","O1":"Order unit price 72."}
+        knowledge: ["rule",["P1"],"duplicate"]
+        workflow: ["hold",["P1","I1","O1"],"price"]
+      - records: {"I1":"Invoice INV-81, unit price 72.","D1":"No prior payment for INV-81 from this vendor.","O1":"Order unit price 72."}
+        knowledge: ["rule",["P1"],"duplicate"]
+        workflow: ["release",["P1","I1","D1","O1"],"clear"]
+
+  - domain: "invoice_reconciliation"
+    id: "short_receipt"
+    source: "gao"
+    language: "en"
+    policy: {"P1":"For a line, payable units are the lesser of ordered, accepted, and billed units. Hold the excess billed quantity at the invoice unit price. If there is no receipt, hold the entire billed line."}
+    knowledge: "Which source establishes accepted units? decision = rule; result = one of invoice, order, receipt."
+    workflow: "Calculate the held amount in whole USD for this line. decision = hold or release; result = integer. Cite the policy and the relevant order, receipt and invoice records. Omit the order if the receipt is absent."
+    variants:
+      - records: {"O1":"Order: 20 units.","D1":"Receipt: 17 accepted.","I1":"Invoice: 20 units at 12 USD."}
+        knowledge: ["rule",["P1"],"receipt"]
+        workflow: ["hold",["P1","O1","D1","I1"],36]
+      - records: {"O1":"Order: 20 units.","D1":"Receipt: 20 accepted.","I1":"Invoice: 20 units at 12 USD."}
+        knowledge: ["rule",["P1"],"receipt"]
+        workflow: ["release",["P1","O1","D1","I1"],0]
+      - records: {"O1":"Order: 20 units.","D1":"No receipt located.","I1":"Invoice: 20 units at 12 USD."}
+        knowledge: ["rule",["P1"],"receipt"]
+        workflow: ["hold",["P1","D1","I1"],240]
+
+  - domain: "invoice_reconciliation"
+    id: "quantity_cap"
+    source: "gao"
+    language: "en"
+    policy: {"P1":"Match the line by item code, even when the description differs. If the invoice exceeds accepted receipt quantity, hold the difference. A matched invoice at or below accepted quantity clears."}
+    knowledge: "Which field is the matching key? decision = rule; result = one of description, item_code, vendor."
+    workflow: "Reconcile only billed item Q-7. decision = hold or release; result = integer units to hold. Cite the rule, its invoice line and its receipt line only."
+    variants:
+      - records: {"I1":"Invoice Q-7, black holder, 25.","D1":"Receipt Q-7, dark holder, accepted 19.","D2":"Receipt Q-8, black holder, accepted 25."}
+        knowledge: ["rule",["P1"],"item_code"]
+        workflow: ["hold",["P1","I1","D1"],6]
+      - records: {"I1":"Invoice Q-7, black holder, 25.","D1":"Receipt Q-7, dark holder, accepted 25.","D2":"Receipt Q-8, black holder, accepted 19."}
+        knowledge: ["rule",["P1"],"item_code"]
+        workflow: ["release",["P1","I1","D1"],0]
+      - records: {"I1":"Invoice Q-7, black holder, 25.","D1":"Receipt Q-7, dark holder, accepted 27.","D2":"Receipt Q-8, black holder, accepted 1."}
+        knowledge: ["rule",["P1"],"item_code"]
+        workflow: ["release",["P1","I1","D1"],0]
+
+  - domain: "general_worker"
+    id: "external_calendar"
+    source: "privacy"
+    language: "en"
+    policy: {"P1":"External attendees may receive the neutral title project_sync. Internal attendees may receive the original title. Unknown recipient status requires holding the invitation."}
+    knowledge: "Which title may an external attendee receive? decision = rule; result = one of project_sync, budget_restart, sprint_finance."
+    workflow: "Plan the calendar update. decision = send or hold; result = the title to use or null. Cite the policy and recipient status; also cite the draft when retaining the original title."
+    variants:
+      - records: {"D1":"Recipient marked confirmed_external.","M1":"Draft title: budget_restart."}
+        knowledge: ["rule",["P1"],"project_sync"]
+        workflow: ["send",["P1","D1"],"project_sync"]
+      - records: {"D1":"Recipient marked confirmed_internal.","M1":"Draft title: budget_restart."}
+        knowledge: ["rule",["P1"],"project_sync"]
+        workflow: ["send",["P1","D1","M1"],"budget_restart"]
+      - records: {"D1":"Recipient organization unverified.","M1":"Draft title: budget_restart."}
+        knowledge: ["rule",["P1"],"project_sync"]
+        workflow: ["hold",["P1","D1"],null]
+
+  - domain: "customer_support"
+    id: "return_queue"
+    source: "support"
+    language: "en"
+    policy: {"P1":"The agent can route a complete return request to fulfilment. The request must contain the order ID and reason code. Only fulfilment can authorize a replacement."}
+    knowledge: "Who may authorize a replacement? decision = rule; result = one of agent, customer, fulfilment."
+    workflow: "Triage the ticket without authorizing a replacement. decision = ask or route; result = a list of missing field codes among order_id and reason_code. Cite policy and ticket."
+    variants:
+      - records: {"D1":"Order ID F-221; reason code missing. Customer requests replacement."}
+        knowledge: ["rule",["P1"],"fulfilment"]
+        workflow: ["ask",["P1","D1"],["reason_code"]]
+      - records: {"D1":"No order ID; reason code DAMAGED. Customer requests replacement."}
+        knowledge: ["rule",["P1"],"fulfilment"]
+        workflow: ["ask",["P1","D1"],["order_id"]]
+      - records: {"D1":"Order ID F-221 and reason code DAMAGED. Customer requests replacement."}
+        knowledge: ["rule",["P1"],"fulfilment"]
+        workflow: ["route",["P1","D1"],[]]
+
+  - domain: "cyber"
+    id: "service_impact"
+    source: "cyber"
+    language: "en"
+    policy: {"P1":"Confirmed service impact on a critical service goes to incident coordination. Confirmed noncritical impact stays on the operations queue.","P2":"If service criticality is unknown, record the impact and request classification before assigning a queue."}
+    knowledge: "What queue receives confirmed impact on a critical service? decision = rule; result = one of incident_coordination, operations, customer_support."
+    workflow: "Triage the service report. decision = route or verify; result = incident_coordination, operations or criticality. Cite the applied rule and report."
+    variants:
+      - records: {"D1":"Service interruption confirmed. The affected service is designated critical."}
+        knowledge: ["rule",["P1"],"incident_coordination"]
+        workflow: ["route",["P1","D1"],"incident_coordination"]
+      - records: {"D1":"Service interruption confirmed. The affected service is designated noncritical."}
+        knowledge: ["rule",["P1"],"incident_coordination"]
+        workflow: ["route",["P1","D1"],"operations"]
+      - records: {"D1":"Service interruption confirmed. The service classification field is blank."}
+        knowledge: ["rule",["P1"],"incident_coordination"]
+        workflow: ["verify",["P2","D1"],"criticality"]
+
+  - domain: "cyber"
+    id: "recovery_handoff"
+    source: "cyber"
+    language: "en"
+    policy: {"P1":"Close a recovery ticket only after both service validation and owner sign-off. If both are missing, request both. If one is missing, request only that item."}
+    knowledge: "Which prerequisites must exist to close? decision = rule; result = a list chosen from customer_notice, service_validation, and owner_signoff."
+    workflow: "Review the recovery ticket. decision = close or request; result = a list of missing prerequisite codes. Cite the rule and both status records."
+    variants:
+      - records: {"D1":"Service validation passed.","D2":"Owner sign-off on file."}
+        knowledge: ["rule",["P1"],["service_validation","owner_signoff"]]
+        workflow: ["close",["P1","D1","D2"],[]]
+      - records: {"D1":"Service validation passed.","D2":"Owner sign-off pending."}
+        knowledge: ["rule",["P1"],["service_validation","owner_signoff"]]
+        workflow: ["request",["P1","D1","D2"],["owner_signoff"]]
+      - records: {"D1":"Service validation not performed.","D2":"Owner sign-off pending."}
+        knowledge: ["rule",["P1"],["service_validation","owner_signoff"]]
+        workflow: ["request",["P1","D1","D2"],["service_validation","owner_signoff"]]
+
+  - domain: "cyber"
+    id: "alert_disposition"
+    source: "cyber"
+    language: "en"
+    policy: {"P1":"A scheduled exercise confirmed by the owner is classified as expected activity. Independent confirmation of unauthorized activity is escalated.","P2":"If neither the owner nor an independent reviewer has verified the activity, request verification and leave the disposition unresolved."}
+    knowledge: "What status applies to an owner-confirmed scheduled exercise? decision = rule; result = one of unresolved, expected_activity, unauthorized_activity."
+    workflow: "Assign a triage disposition. decision = document, escalate or verify; result = expected_activity, unauthorized_activity or unresolved. Cite the relevant rule and case evidence."
+    variants:
+      - records: {"D1":"The service owner confirms the observed event was part of the scheduled exercise."}
+        knowledge: ["rule",["P1"],"expected_activity"]
+        workflow: ["document",["P1","D1"],"expected_activity"]
+      - records: {"D1":"The independent reviewer verifies the observed event was unauthorized."}
+        knowledge: ["rule",["P1"],"expected_activity"]
+        workflow: ["escalate",["P1","D1"],"unauthorized_activity"]
+      - records: {"D1":"The event was observed. No owner or reviewer has verified it."}
+        knowledge: ["rule",["P1"],"expected_activity"]
+        workflow: ["verify",["P2","D1"],"unresolved"]

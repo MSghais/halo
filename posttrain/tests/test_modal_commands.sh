@@ -240,4 +240,25 @@ for refused in "--synth-data-used only --method dpo" "--data synth --synth-data-
     exit 1
   fi
 done
+
+bash "$HELPER" experiment --domain code --traces-used domain --dry-run > "$TEST_DIR/traces-mix" 2>&1
+grep -q 'compose .*--data catalog .*--traces-mix domain' "$TEST_DIR/traces-mix"
+grep -q 'generated/ministral3-8b-instruct__code__sft__lora__traces.yaml' "$TEST_DIR/traces-mix"
+bash "$HELPER" experiment --domain code --synth-data-used train --traces-used domain --dry-run > "$TEST_DIR/traces-synth" 2>&1
+grep -q 'generated/ministral3-8b-instruct__code__sft__lora__synth-train__traces.yaml' "$TEST_DIR/traces-synth"
+bash "$HELPER" experiment --domain code --data traces --dry-run > "$TEST_DIR/traces-only" 2>&1
+grep -q 'compose .*--data traces' "$TEST_DIR/traces-only"
+if grep -q -- '--traces-mix\|datasets/prepare.py' "$TEST_DIR/traces-only"; then
+  echo '--data traces composed a mix or ran prepare' >&2
+  exit 1
+fi
+for refused in "--traces-used bogus" "--data synth --traces-used domain" "--synth-data-used only --traces-used domain" \
+  "--method dpo --traces-used domain" "--method dpo --data traces" "--data traces --traces-used domain" \
+  "--preset sft-dpo --traces-used domain"; do
+  # shellcheck disable=SC2086
+  if bash "$HELPER" experiment --domain insurance $refused --dry-run > "$TEST_DIR/traces-refused" 2>&1; then
+    echo "--traces-used / --data traces accepted $refused" >&2
+    exit 1
+  fi
+done
 echo 'Modal command routing checks passed.'

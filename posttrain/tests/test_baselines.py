@@ -29,7 +29,7 @@ class Baselines(unittest.TestCase):
         self.app = release_app
         root = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(sys.modules, lm_eval=SimpleNamespace(__version__="test")))
-        self.score = Mock(side_effect=lambda *args: scores(args[5]))
+        self.score = Mock(side_effect=lambda *args, **kwargs: scores(args[5]))
         self.enterContext(patch.multiple(release_app, RUNS_PATH=root, runs_vol=Mock(),
                                          hf_cache_vol=Mock(), _score_tasks=self.score))
 
@@ -75,6 +75,21 @@ class Baselines(unittest.TestCase):
         self.assertFalse(cache.hits)
         self.run_eval("gsm8k", limit=3, seed=7)
         self.assertFalse(self.score.call_args.args[-1].responses)
+
+    def test_per_task_limits_use_separate_index_files(self):
+        limits = {"gsm8k": 10, "cti_mcq": 20}
+        result = self.run_eval("gsm8k,cti_mcq", task_limits=limits)
+        self.assertEqual(result["task_limits"], limits)
+        self.assertEqual(result["limit"], 20)
+        root = Path(result["path"]).parents[1]
+        indexes = list((root / "cache" / "v2").glob("*/*.json"))
+        stems = {path.name for path in indexes}
+        self.assertEqual(stems, {"10.json", "20.json"})
+        hit = self.run_eval("gsm8k,cti_mcq", task_limits=limits, cache_only=True)
+        self.assertTrue(hit["cache"]["hit"])
+        self.assertIsNone(self.run_eval(
+            "gsm8k,cti_mcq", task_limits={"gsm8k": 10, "cti_mcq": 5}, cache_only=True,
+        ))
 
     @unittest.skipUnless(importlib.util.find_spec("lm_eval"), "requires lm-eval")
     def test_replay_exact_requests_only(self):

@@ -1,0 +1,7 @@
+# Track settings read by posttrain/layout.py (scripts, Modal apps).
+# track_id is the manifest's `track` (competition/submission.yaml).
+track_id: ft-nemotron
+# Halo image for Modal: hopper-* for H100/H200, blackwell-* for B200/B300.
+halo_image: public.ecr.aws/whitecircle/halo:hopper-1.3.1
+# Modal GPU for eval and single-GPU jobs; the EP8 student overrides it in models.yaml.
+gpu: H200

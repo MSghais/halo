@@ -1,0 +1,4 @@
+task: tailored_insurance
+include: _base_yaml
+dataset_kwargs:
+  domain: insurance

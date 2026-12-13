@@ -1,0 +1,21 @@
+sector: finance
+description: Accounting and financial-analysis instruction SFT + MMLU professional accounting
+source: Josephgflowers/Finance-Instruct-500k; mmlu_professional_accounting
+train_sources:
+- ref: accounting_finance_instruct_500k
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_accounting_mmlu
+  role: primary
+- ref: eval_mmlu_pro_finance
+  role: stretch
+- ref: eval_accounting_bench
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: 'Run datasets/prepare.py --domain accounting (with --limit) before compose.
+  convert drops rows that repeat an MMLU accounting or economics test item. For
+  SEC-filing reading, compose the finance domain.
+
+  '

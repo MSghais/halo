@@ -1,0 +1,87 @@
+entries:
+- id: accounting_finance_instruct_500k
+  domain: accounting
+  sector: finance
+  task: domain_sft
+  knowledge: accounting_economics
+  status: repo_known
+  halo_ready: false
+  submission_ready: false
+  export: true
+  source_kind: huggingface
+  source: https://huggingface.co/datasets/Josephgflowers/Finance-Instruct-500k
+  language: en
+  license: apache-2.0
+  train:
+    hf_path: Josephgflowers/Finance-Instruct-500k
+    revision: 583a98fb0ec14d904e9423b671d9d0fea88891b6
+    split: train
+    format: columns
+    convert:
+      kind: columns
+      system: system
+      user: user
+      assistant: assistant
+      max_total_chars: 6000
+      exclude_overlap:
+      - {hf_path: cais/mmlu, subset: professional_accounting, split: test}
+      - {hf_path: cais/mmlu, subset: high_school_macroeconomics, split: test}
+      - {hf_path: cais/mmlu, subset: high_school_microeconomics, split: test}
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: '518,185 single-turn rows (system / user / assistant columns; system is
+    usually a blank line, which the converter drops). Broad finance and economics
+    instruction data: accounting, financial analysis, economics explainers, some code.
+    Accounting is a share of it, not all of it. Convert with a row cap (prepare.py
+    --limit), never the whole split for a smoke.
+
+    '
+- id: eval_accounting_mmlu
+  domain: accounting
+  sector: finance
+  task: accounting_knowledge_eval
+  knowledge: accounting
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval mmlu_professional_accounting (cais/mmlu)
+  train: null
+  eval:
+  - benchmark: mmlu_professional_accounting
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: professional_accounting
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 282
+  - benchmark: boolq
+    tool: lm-eval
+    train_policy: never
+    role: guard
+  notes: MMLU professional accounting (282 items) + BoolQ guard; never train.
+- id: eval_accounting_bench
+  domain: accounting
+  sector: finance
+  task: accounting_agentic_eval
+  knowledge: accounting
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/mercor/AccountingBench-harbor
+  train: null
+  eval:
+  - benchmark: accounting_bench
+    tool: harbor
+    hf_path: mercor/AccountingBench-harbor
+    revision: 0ae28c23eecd40dae1c8e7682019d504222104e5
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 10
+  notes: '10 Harbor accounting tasks (instruction + files). No driver in hub/agentic
+    yet; a direction signal at this size. Never train or seed synth on its tasks.
+
+    '
