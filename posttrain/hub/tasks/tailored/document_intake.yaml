@@ -1,0 +1,4 @@
+task: tailored_document_intake
+include: _base_yaml
+dataset_kwargs:
+  domain: document_intake

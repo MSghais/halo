@@ -1,19 +1,18 @@
 # Budgets for the fr_regulated pack; limits never create extra rows.
 domain: fr_regulated
-eval_spec: tracks/mistral/evals/fr_regulated.yaml
+eval_spec: tracks/mistral/evals/fr_regulated-smoke.yaml
 presets:
   smoke:
     steps: 10
     train_limit: 16
     heldout_limit: full
-    eval_limit: 5
   pilot:
     steps: 20
     train_limit: full
     heldout_limit: full
-    eval_limit: full
+    eval_spec: tracks/mistral/evals/fr_regulated-compare.yaml
   full:
     steps: 0
     train_limit: full
     heldout_limit: full
-    eval_limit: 100
+    eval_spec: tracks/mistral/evals/fr_regulated.yaml

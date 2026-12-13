@@ -6,7 +6,13 @@ from dataclasses import replace
 from typing import Any
 
 from posttrain.synth.check import check_template_answer, extract_final, is_bare_final
-from posttrain.synth.config import ModelSpec, SynthConfig, resolve_independent_teacher, resolve_teacher_pool
+from posttrain.synth.config import (
+    ModelSpec,
+    SynthConfig,
+    resolve_fanout_teachers,
+    resolve_independent_teacher,
+    resolve_teacher_pool,
+)
 from posttrain.synth.difficulty import student_band
 from posttrain.synth.domains.math.verification import check_math_answer
 from posttrain.synth.log import log
@@ -31,6 +37,20 @@ def roles_with_teacher(roles: RoleClients, spec: ModelSpec, client: Completer) -
         specs["answer"] = spec
         clients["answer"] = client
     return replace(roles, specs=specs, clients=clients)
+
+
+def resolve_teacher_roles(
+    roles: RoleClients, cfg: SynthConfig, factory: ClientFactory | None = None
+) -> list[tuple[ModelSpec, RoleClients]]:
+    """``(teacher, roles bound to it)`` for every teacher a seed is solved by: each fan-out teacher,
+    primary first, under ``limits.teacher_fanout``; otherwise only the configured reasoning role."""
+    if not cfg.limits.teacher_fanout:
+        return [(roles.specs["reasoning"], roles)]
+    factory = factory or default_client_factory
+    return [
+        (spec, roles if spec.name == roles.specs["reasoning"].name else roles_with_teacher(roles, spec, factory(spec, None)))
+        for spec in resolve_fanout_teachers(cfg)
+    ]
 
 
 def critic_revise_assistant(
@@ -261,3 +281,43 @@ def _controller_meta(steps: list[dict[str, Any]]) -> dict[str, Any]:
         },
     }
 
+
+def gate_template_fanout(
+    roles: RoleClients,
+    *,
+    cfg: SynthConfig,
+    question: str,
+    gold: str,
+    domain: str = "",
+    factory: ClientFactory | None = None,
+) -> list[dict[str, Any]]:
+    """Every fan-out teacher solves ``question`` ``limits.samples`` times, each attempt through the
+    single-teacher gate (blind solve, gold check, judge, critic). Returns one attempt per call, in
+    teacher-pool order, with ``teacher`` and ``teacher_sample`` set. A teacher's gold mismatch reads
+    ``teacher_gold_mismatch``; ``source_gold_conflict`` stays only when no teacher matched the gold."""
+    single = replace(cfg.limits, teacher_fallback=False)
+    attempts: list[dict[str, Any]] = []
+    for spec, teacher_roles in resolve_teacher_roles(roles, cfg, factory):
+        teacher_cfg = replace(cfg, roles={**cfg.roles, "reasoning": spec.name}, limits=single)
+        for teacher_sample in range(max(1, cfg.limits.samples)):
+            log(f"fanout teacher={spec.name} teacher_sample={teacher_sample}")
+            assistant, teachers, phash, check, hinted, controller = gate_template_row(
+                teacher_roles, cfg=teacher_cfg, question=question, gold=gold, domain=domain, factory=factory
+            )
+            attempts.append(
+                {
+                    "teacher": spec.name,
+                    "teacher_sample": teacher_sample,
+                    "assistant": assistant,
+                    "teachers": teachers,
+                    "prompt_hash": phash,
+                    "check": check,
+                    "hinted": hinted,
+                    "controller": controller,
+                }
+            )
+    if any(a["check"].get("verdict") == "match" for a in attempts):
+        for a in attempts:
+            if a["check"].get("detail") == "source_gold_conflict":
+                a["check"] = {**a["check"], "detail": "teacher_gold_mismatch"}
+    return attempts

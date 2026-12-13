@@ -76,14 +76,49 @@ def _domain_tasks(domain: str, roles: list[str], tasks: list[str] | None) -> lis
     return catalog_tasks
 
 
+def resolve_task_limits(tasks: Sequence[str], limit: int = 0, limits: Mapping[str, int] | None = None) -> dict[str, int]:
+    """Per-task row caps. ``0`` means the whole task. A map must name every task exactly once."""
+    if limits is None:
+        if type(limit) is not int or limit < 0:
+            raise ValueError("limit must be a nonnegative integer")
+        return {task: limit for task in tasks}
+    if not isinstance(limits, Mapping) or not limits:
+        raise ValueError("limits must be a nonempty mapping of task name to nonnegative integer")
+    if set(limits) != set(tasks):
+        missing = sorted(set(tasks) - set(limits))
+        extra = sorted(set(limits) - set(tasks))
+        raise ValueError(
+            "limits must name every task exactly once"
+            + (f"; missing {missing}" if missing else "")
+            + (f"; unknown {extra}" if extra else "")
+        )
+    out = {}
+    for task, value in limits.items():
+        if type(value) is not int or value < 0:
+            raise ValueError(f"limits[{task!r}] must be a nonnegative integer")
+        out[task] = value
+    return out
+
+
+def summary_limit(task_limits: Mapping[str, int]) -> int:
+    """``0`` when every task is uncapped; otherwise the largest positive cap (marks the run limited)."""
+    positives = [value for value in task_limits.values() if value > 0]
+    return max(positives) if positives else 0
+
+
 def load_eval_spec(path: str | Path) -> dict:
     """Read a specification, normalize defaults and reject unknown or invalid fields.
 
     ``tasks`` defaults to the lm-eval tasks of ``domain``'s catalog eval benchmarks whose role
     is in ``roles`` (default: every role but ``stretch``); explicit ``tasks`` must hold every primary task.
+    ``limits`` caps each named task; its keys must be exactly the resolved task list. Tasks without
+    a map use ``limit`` (default 0, the whole task).
     """
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    allowed = {"name", "domain", "roles", "tasks", "seeds", "limit", "num_fewshot", "apply_chat_template", "batch_size"}
+    allowed = {
+        "name", "domain", "roles", "tasks", "seeds", "limit", "limits",
+        "num_fewshot", "apply_chat_template", "batch_size",
+    }
     if not isinstance(spec, dict) or set(spec) - allowed:
         raise ValueError("evaluation specification must be a mapping with supported fields only")
     for key in ("name", "domain", "seeds"):
@@ -113,6 +148,7 @@ def load_eval_spec(path: str | Path) -> dict:
         raise ValueError("seeds must be a nonempty list of nonnegative integers")
     if len(set(seeds)) != len(seeds):
         raise ValueError("seeds must be unique")
+    raw_limits = spec.pop("limits", None) if "limits" in spec else None
     result = {"limit": 0, "num_fewshot": 0, "apply_chat_template": True, "batch_size": "auto", **spec}
     for key in ("limit", "num_fewshot"):
         if type(result[key]) is not int or result[key] < 0:
@@ -126,6 +162,8 @@ def load_eval_spec(path: str | Path) -> dict:
     result["tasks"] = _domain_tasks(spec["domain"], roles, tasks)
     if not result["tasks"]:
         raise ValueError(f"domain {spec['domain']!r} has no lm-eval task for roles {roles}")
+    result["limits"] = resolve_task_limits(result["tasks"], result["limit"], raw_limits)
+    result["limit"] = summary_limit(result["limits"])
     return result
 
 

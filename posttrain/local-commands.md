@@ -85,6 +85,28 @@ Use `--no-publish` for a local generation run. Pin `--revision` when you need re
 rows. Outputs go to `datasets/out/synth/<domain>/train.jsonl` and `sidecar.jsonl`; train the
 generated SFT rows with `bash local-commands.sh train --jsonl <path> --steps <N>`.
 
+### Compare teachers on the same seeds
+
+`--teacher-fanout` asks every `--teacher-pool` member to solve every seed `--samples` times. Each
+attempt goes through the same gold check, judge (verdict plus a 1–5 `score`) and critic as a
+normal run. It lands in the sidecar with `teacher`, `teacher_sample` and, when the provider sends
+one, the model's reasoning trace in `thinking`. The judge must sit outside the pool, or the run
+refuses to start. `--rerun-known` re-solves seeds the local or Hub dataset already holds. With
+publishing on, the new attempts are appended to the Hub sidecar next to the old ones, keyed by
+teacher. A writer run overwrites its output folder, so give comparison runs their own `--out-root`.
+
+```bash
+bash local-commands.sh synth assessment --domain cyber_assessment \
+  --teacher-fanout --rerun-known --teacher-pool deepseek-v4-flash,kimi-k3.1-pro \
+  --judge-model glm-5.4 --samples 2 --n 50 --no-publish \
+  --out-root posttrain/datasets/out/synth-fanout
+```
+
+`teacher_compare.jsonl` holds one row per seed: per teacher, the gold matches, judge passes and
+scores, each attempt's `Final:` answer, and whether all teachers agree. The run summary prints
+the totals for each teacher. Attempts where teachers disagree feed `grpo_offline` and `kto`. A
+seed stays out of every export only when no teacher matched its gold (`source_gold_conflict`).
+
 ## 3. Run a training test
 
 Defaults: `minicpm5-1b`, QLoRA, 200 training rows, 384 tokens, batch 1, held-out loss before and after.

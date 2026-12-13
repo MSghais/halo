@@ -41,7 +41,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.baselines import BaselineCache, sample_fingerprint  # noqa: E402
 from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_benchmarks  # noqa: E402
-from posttrain.experiments import COMPOSITE_LM_CLASSES, lm_eval_model_name  # noqa: E402
+from posttrain.experiments import (  # noqa: E402
+    COMPOSITE_LM_CLASSES,
+    lm_eval_model_name,
+    resolve_task_limits,
+    summary_limit,
+)
 from posttrain.hub.tasks.cyber.metrics import paired_metrics  # noqa: E402
 from posttrain.launch import RUNS_REMOTE, read_trackio_series  # noqa: E402
 from posttrain.layout import (  # noqa: E402
@@ -300,9 +305,29 @@ def _summarize(res: dict) -> dict:
 # ---------------------------------------------------------------- remote
 
 
+def _merge_eval_results(parts: list[dict]) -> dict:
+    """Combine lm-eval result dicts from one call per limit group."""
+    if not parts:
+        return {}
+    if len(parts) == 1:
+        return parts[0]
+    merged = {
+        "results": {},
+        "n-samples": {},
+        "samples": {},
+        "configs": {},
+        "versions": {},
+    }
+    for part in parts:
+        for key in ("results", "n-samples", "samples", "configs", "versions"):
+            merged[key].update(part.get(key) or {})
+    return merged
+
+
 def _score_tasks(
     lm_eval, margs, model_revision, tokenizer, tokenizer_revision, missing, bench_map,
     batch_size, num_fewshot, limit, apply_chat_template, seed, cache,
+    task_limits: dict[str, int] | None = None,
 ):
     model_args = {k: v for k, v in margs.items() if k != "kind"}
     model_args.update({"dtype": "bfloat16", "trust_remote_code": False})
@@ -344,29 +369,39 @@ def _score_tasks(
         _ensure_composite_lm(model_name)
         model_args["backend"] = "causal"
 
+    limits = resolve_task_limits(missing, limit, task_limits)
+    groups: dict[int, list[str]] = {}
+    for task in missing:
+        groups.setdefault(limits[task], []).append(task)
+
     with tempfile.TemporaryDirectory() as scratch:
         prefix = None
         if cache and cache.responses:
             prefix = str(Path(scratch) / "baseline")
             cache.seed_responses(prefix)
-        return lm_eval.simple_evaluate(
-            use_cache=prefix,
-            model=model_name,
-            model_args=model_args,
-            tasks=missing,
-            task_manager=task_manager,
-            num_fewshot=None if num_fewshot < 0 else num_fewshot,
-            batch_size=batch_size,
-            limit=limit or None,
-            log_samples=True,
-            apply_chat_template=apply_chat_template,
-            fewshot_as_multiturn=apply_chat_template and num_fewshot != 0,
-            random_seed=seed,
-            numpy_random_seed=seed,
-            torch_random_seed=seed,
-            fewshot_random_seed=seed,
-            confirm_run_unsafe_code=unsafe,
-        )
+        parts = []
+        for group_limit, group_tasks in groups.items():
+            parts.append(
+                lm_eval.simple_evaluate(
+                    use_cache=prefix,
+                    model=model_name,
+                    model_args=model_args,
+                    tasks=group_tasks,
+                    task_manager=task_manager,
+                    num_fewshot=None if num_fewshot < 0 else num_fewshot,
+                    batch_size=batch_size,
+                    limit=group_limit or None,
+                    log_samples=True,
+                    apply_chat_template=apply_chat_template,
+                    fewshot_as_multiturn=apply_chat_template and num_fewshot != 0,
+                    random_seed=seed,
+                    numpy_random_seed=seed,
+                    torch_random_seed=seed,
+                    fewshot_random_seed=seed,
+                    confirm_run_unsafe_code=unsafe,
+                )
+            )
+        return _merge_eval_results(parts)
 
 
 def _evaluate(
@@ -376,6 +411,7 @@ def _evaluate(
     label: str = "",
     num_fewshot: int = -1,
     limit: int = 0,
+    task_limits: dict | None = None,
     batch_size: str = "auto",
     apply_chat_template: bool = True,
     base_model: str = "",
@@ -417,6 +453,8 @@ def _evaluate(
             print(f"skip {reason}")
     if not task_list:
         raise ValueError("no lm-eval tasks: pass --tasks or run on a composed config")
+    limits = resolve_task_limits(task_list, limit, task_limits)
+    limit = summary_limit(limits)
     judged = judged_tasks(task_list, bench_map)
     judge_model = None
     if judged:
@@ -437,6 +475,7 @@ def _evaluate(
         settings = {
             "model": model, "model_revision": model_revision, "tokenizer": tokenizer,
             "tokenizer_revision": tokenizer_revision, "tasks": task_list, "limit": limit,
+            "task_limits": limits,
             "num_fewshot": num_fewshot, "batch_size": batch_size, "apply_chat_template": apply_chat_template,
             "seed": seed, "lm_eval_version": getattr(lm_eval, "__version__", None), "halo_image": TRACK.halo_image,
             "judge_model": judge_model,
@@ -457,6 +496,7 @@ def _evaluate(
     res = _score_tasks(
         lm_eval, margs, model_revision, tokenizer, tokenizer_revision, missing, bench_map,
         batch_size, num_fewshot, limit, apply_chat_template, seed, cache,
+        task_limits={task: limits[task] for task in missing},
     ) if missing else {}
     elapsed = time.monotonic() - t0
 
@@ -489,6 +529,7 @@ def _evaluate(
         "judge_model": judge_model,
         "tasks_requested": task_list,
         "limit": limit or None,
+        "task_limits": limits,
         "apply_chat_template": apply_chat_template,
         "num_fewshot_override": None if num_fewshot < 0 else num_fewshot,
         "seed": seed,

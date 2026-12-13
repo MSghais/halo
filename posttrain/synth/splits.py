@@ -48,6 +48,7 @@ DOMAIN_LABELS = {
 # Answer types a program can compare against the gold.
 CHECKABLE = frozenset({"numeric", "short_text", "mcq", "python_literal", "span"})
 MIN_CONFIDENCE = 0.6
+CLASSIFY_ATTEMPTS = 3
 RELABEL_CONFIDENCE = 0.8
 TEMPLATE_SHARE = 0.8
 MANIFEST = "manifest.json"
@@ -83,15 +84,25 @@ def _prompt_text(train_row: Mapping[str, Any]) -> str:
     return "\n\n".join(m["content"] for m in _prompt_messages(train_row))
 
 
-def classify_row(client: Completer, prompt: str) -> dict[str, Any]:
-    """The classifier's verdict on one prompt. Raises ValueError on a label outside ``LABELS``."""
-    text = client.complete(CLASSIFY_PROMPT + prompt[:6000], temperature=0.0, max_tokens=1024,
-                           response_format={"type": "json_object"}, reasoning_effort="low")
+def _parse_verdict(text: str) -> dict[str, Any] | None:
     start, end = text.find("{"), text.rfind("}")
-    verdict = json.loads(text[start:end + 1])
-    if verdict.get("domain") not in LABELS:
-        raise ValueError(f"classifier returned an unknown domain: {verdict!r}")
-    return verdict
+    try:
+        verdict = json.loads(text[start:end + 1]) if 0 <= start < end else None
+    except json.JSONDecodeError:
+        return None
+    return verdict if isinstance(verdict, dict) and verdict.get("domain") in LABELS else None
+
+
+def classify_row(client: Completer, prompt: str) -> dict[str, Any]:
+    """The classifier's verdict on one prompt. A reply that is not a JSON verdict over ``LABELS`` is
+    asked again; raises ValueError after ``CLASSIFY_ATTEMPTS`` such replies."""
+    for _ in range(CLASSIFY_ATTEMPTS):
+        text = client.complete(CLASSIFY_PROMPT + prompt[:6000], temperature=0.0, max_tokens=1024,
+                               response_format={"type": "json_object"}, reasoning_effort="low")
+        verdict = _parse_verdict(text)
+        if verdict is not None:
+            return verdict
+    raise ValueError(f"classifier gave no JSON verdict with a known domain in {CLASSIFY_ATTEMPTS} tries; last reply: {text[:200]!r}")
 
 
 def _judge_ok(side: Mapping[str, Any]) -> bool | None:

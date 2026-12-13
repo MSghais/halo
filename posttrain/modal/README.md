@@ -49,21 +49,25 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset full --m
 # Two-stage SFT then DPO (needs datasets/out/synth/insurance/dpo.jsonl):
 bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
 
-# Override a preset's limits and steps:
+# Override a preset's train caps and steps (eval suite stays the preset's):
 bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
-  --train-limit 1000 --heldout-limit 100 --eval-limit 200 --steps 100
+  --train-limit 1000 --heldout-limit 100 --steps 100
 ```
 
-| Preset | Kind | Training row cap | Held-out loss row cap | Task eval cap | Training steps |
+| Preset | Kind | Training row cap | Held-out loss row cap | Eval suite | Training steps |
 | --- | --- | --- | --- | --- | --- |
-| `smoke` | budget | 16 | all | 5 | 10 |
-| `pilot` | budget | all | all | all | 20 |
-| `full` | budget | all | all | all | recipe budget (`--steps 0`) |
-| `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
+| `smoke` | budget | 16 | all | 5 rows per task | 10 |
+| `pilot` | budget | all | all | compare (per-task caps) | 20 |
+| `full` | budget | all | all | final (whole set) | recipe budget (`--steps 0`) |
+| `sft-dpo` | stack | all | all | compare | recipe budget per stage (SFT → DPO) |
 
 Qwen4 cyber stacks live in [`tracks/qwen/presets/cyber.yaml`](../tracks/qwen/presets/cyber.yaml)
-(`sft-kto`, `sft-grpo`). The domain `eval_spec` stays `cyber.yaml` so smoke and pilot stay small.
-A reported run passes `--student qwen4-35b-a3b` and `--eval-spec tracks/qwen/evals/cyber-heldout.yaml`.
+(`sft-kto`, `sft-grpo`). Inkling cyber has the same `sft-grpo` stack in
+[`tracks/inkling/presets/cyber.yaml`](../tracks/inkling/presets/cyber.yaml), student
+`inkling2-mini`, LoRA on the text-tower attention. Smoke uses a 5-row suite; pilot and the
+stacks use [`cyber-compare.yaml`](../tracks/qwen/evals/cyber-compare.yaml) (cheap generation
+on `cti_rcm`, 200-row caps on the large MCQs). Publish with `--preset full` or
+`--eval-spec tracks/qwen/evals/cyber-heldout.yaml`.
 Stage 2 reads `datasets/out/synth/cyber/kto.jsonl` or `grpo_offline.jsonl`, written by
 `python -m posttrain.synth.export --domain cyber` from the `cyber_*` sidecars. Phase 1 is
 single-stage SFT (Heimdall plus `--synth-data-used train`). An API teacher writes those synth
@@ -71,12 +75,12 @@ answers through `posttrain/synth`; record its model id and licence on the datase
 a full generation. The Nebius registry default is `deepseek-ai/DeepSeek-V3`.
 
 ```bash
-# Phase 1 — Qwen4 SFT on cyber (Heimdall + synth train mix), heldout eval:
+# Phase 1 — Qwen4 SFT on cyber (Heimdall + synth train mix), compare eval:
 bash posttrain/modal-commands.sh experiment \
   --track qwen --student qwen4-35b-a3b \
   --domain cyber --method sft --adapter lora --data catalog \
   --synth-data-used train \
-  --eval-spec tracks/qwen/evals/cyber-heldout.yaml
+  --preset pilot
 
 # Phase 2 smoke — about 10 steps per method on B200 before a stack:
 bash posttrain/modal-commands.sh train \
@@ -86,7 +90,10 @@ bash posttrain/modal-commands.sh train \
   --track qwen --student qwen4-35b-a3b --domain cyber \
   --method grpo/offline --data synth --steps 10 --no-hf-push
 
-# Full stacks after smokes pass:
+# Full stacks after smokes pass (compare suite; override for the publishable set):
+bash posttrain/modal-commands.sh experiment \
+  --track qwen --student qwen4-35b-a3b --domain cyber \
+  --preset sft-kto
 bash posttrain/modal-commands.sh experiment \
   --track qwen --student qwen4-35b-a3b --domain cyber \
   --preset sft-kto --eval-spec tracks/qwen/evals/cyber-heldout.yaml
@@ -98,11 +105,12 @@ Budget presets append `-smoke`, `-pilot` or `-full`, as in `qwen4-35b-a3b-cyber-
 The experiment tag and `--split-preset` leave the name unchanged. A stack scores the pinned base, the
 first-stage checkpoint and the final standalone export on the same eval. It publishes that
 final export in one repo whose name and card record both stages. Explicit flags override
-preset values in either argument order. Budget presets select the domain eval spec and require
-SFT/catalog. Stack presets own methods, data and per-stage steps. You can edit the YAML to
-change the budgets. `full` means all available data; it does not generate data or establish
-final submission readiness. The selected eval spec still controls the tasks and seeds unless
-`--eval-tasks` / `--eval-limit` override them.
+preset values in either argument order. Budget presets select the domain eval suite and require
+SFT/catalog. Stack presets own methods, data and per-stage steps; they use the compare suite
+unless `--eval-spec` overrides. You can edit the YAML to change the budgets. `full` means all
+available data; it does not generate data or establish final submission readiness. The selected
+eval suite still controls the tasks, seeds and per-task caps unless `--eval-tasks` /
+`--eval-limit` override them (one `--eval-limit` replaces every task's cap).
 
 Recipe knobs shared with local (`--lr`, `--lora-r`, `--lora-alpha`, `--max-length`, `--epochs`,
 `--seed`) patch the composed YAML through `scripts/patch_recipe.py`. `train` gets an automatic
