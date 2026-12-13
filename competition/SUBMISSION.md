@@ -9,7 +9,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: mistralai/Ministral-3-8B-Instruct-2512-BF16
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
-- Best-use tracks: none yet
+- Best-use tracks: modal, openrouter, nebius
 - Team lead: @MSghais
 - Branch of the public fork that holds the final code: work
 
