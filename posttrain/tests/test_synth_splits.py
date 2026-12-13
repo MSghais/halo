@@ -5,15 +5,17 @@ from pathlib import Path
 
 import yaml
 
-from posttrain.synth.export import write_jsonl
+from posttrain.synth.export import read_jsonl, write_jsonl
 from posttrain.synth.splits import (
     MANIFEST,
     _read_local,
     assign_roles,
     build_split_files,
     classify_row,
+    isolate_from_published,
     load_kept_rows,
     publish_splits,
+    stage_domain,
     write_local,
 )
 
@@ -159,6 +161,51 @@ class SplitsTest(unittest.TestCase):
             write_jsonl(Path(tmp) / "finance/sidecar.jsonl", [{**side, "kept": False}])
             with self.assertRaisesRegex(ValueError, "no kept sidecar"):
                 load_kept_rows(Path(tmp), ["finance"])
+
+
+def held_row(rid, domain, question, url):
+    return {"id": rid, "synth_domain": domain, "messages": [{"role": "user", "content": question}], "gold": "42",
+            "source_group": f"group:{rid}", "source_url": url, "train_policy": "never", "split": "test"}
+
+
+class PublishedIsolationTest(unittest.TestCase):
+    def test_new_rows_stay_apart_from_the_published_subset(self):
+        fresh = row("fresh", "finance", "Compute the payback period of a 900 outlay returning 300 a year.",
+                    source={"url": "https://a.example/fresh"})
+        reused = row("reused", "finance", "Price a zero coupon bond paying 1000 in three years at 4 percent.",
+                     source={"url": "https://a.example/old-eval"})
+        published_sidecar = [{"id": "p1", "kept": True, "question": "Find the duration of a level annuity over ten years.",
+                              "source": {"url": "https://a.example/pub-train"}}]
+        published_eval = [held_row("e0", "finance", "State the effective annual rate of 12 percent compounded monthly.",
+                                   "https://a.example/old-eval")]
+        clean = held_row("h1", "finance", "Compute the internal rate of return of cash flows minus 100 then 60 then 60.",
+                         "https://a.example/new-eval")
+        leaked = held_row("h2", "finance", "Value a perpetuity of 50 a year discounted at 5 percent.",
+                          "https://a.example/pub-train")
+        train, held, reasons = isolate_from_published(
+            [fresh, reused], [clean, leaked], published_sidecar=published_sidecar, published_eval=published_eval)
+        self.assertEqual([t["id"] for t, _ in train], ["fresh"])
+        self.assertEqual([h["id"] for h in held], ["h1"])
+        self.assertEqual(reasons, {"train_source_group_overlap": 1, "eval_source_group_overlap": 1})
+
+    def test_staged_sidecar_holds_no_eval_attempt(self):
+        kept_train, kept_side = row("a", "finance", "Compute the NPV of 100 at 5% for 2 years.")
+        eval_train, eval_side = row("b", "finance", "Compute the future value of 200 at 3% for 4 years.")
+        rejected_eval = {**eval_side, "kept": False, "sample": 1}
+        never_kept = {**row("c", "finance", "Compute the yield of a bond priced at 950.")[1], "kept": False}
+        with tempfile.TemporaryDirectory() as tmp:
+            root, dest = Path(tmp) / "out", Path(tmp) / "stage"
+            write_jsonl(root / "finance/train.jsonl", [kept_train, eval_train])
+            write_jsonl(root / "finance/sidecar.jsonl", [kept_side, eval_side, rejected_eval, never_kept])
+            held = [held_row("b", "finance", "Compute the future value of 200 at 3% for 4 years.", "")]
+            got = stage_domain("finance", root, {"a": "train", "b": "eval"}, held, dest,
+                               published_sidecar=[], published_eval=[])
+            self.assertEqual((got["train"], got["eval"]), (1, 1))
+            self.assertEqual([r["id"] for r in read_jsonl(dest / "finance/train.jsonl")], ["a"])
+            self.assertEqual({r["id"] for r in read_jsonl(dest / "finance/sidecar.jsonl")}, {"a", "c"})
+            self.assertEqual([r["id"] for r in read_jsonl(dest / "finance/eval.jsonl")], ["b"])
+            with self.assertRaisesRegex(ValueError, "scored ids differ"):
+                stage_domain("finance", root, {"a": "train"}, [], dest, published_sidecar=[], published_eval=[])
 
 
 if __name__ == "__main__":

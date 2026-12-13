@@ -149,6 +149,14 @@ def _sidecar_meta(config: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _data_source(sidecar: dict) -> str | None:
+    """Hub repo suffix telling synth-only and HF + synth runs apart; None for a catalog-only run."""
+    if sidecar.get("data") == "synth":
+        return "synth-only"
+    mix = sidecar.get("synth_mix")
+    return f"hf-synth-{mix}" if mix and mix != "none" else None
+
+
 def _parse_overrides(overrides: str | None) -> list[str]:
     if not overrides:
         return []
@@ -749,6 +757,7 @@ def remote_launch(
         "config_snapshot": str(snapshot),
         "data_selection": data_selection,
         "synth_mix": synth_mix or sidecar.get("synth_mix"),
+        "data_source": _data_source(sidecar),
         "tokenization_cache": token_cache,
         "sweep_lrs": sweep_lrs or None,
         "launched_config": launched_config,

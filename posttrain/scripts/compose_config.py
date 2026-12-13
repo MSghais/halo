@@ -101,6 +101,18 @@ SYNTH_EXPORT_METHODS = {
 
 # Chat methods that may take --data synth → train.jsonl.
 MESSAGE_SYNTH_METHODS = frozenset({"sft", "teacher-distill"})
+# Recipe-backed students (Qwen4) train SFT from the recipe file. Stage-two methods
+# start from the track template and keep these model settings from that recipe.
+_RECIPE_STAGE2_METHODS = frozenset({"kto", "grpo/offline"})
+_RECIPE_MODEL_KEYS = (
+    "text_only_model",
+    "tokenizer_subfolder",
+    "attn_implementation",
+    "moe_balancing",
+    "lora_r",
+    "lora_alpha",
+    "lora_target_modules",
+)
 DATA_SOURCES = ("catalog", "synth")
 # Add the domain's synth train.jsonl to the catalog mix: ``train`` keeps synth rows out of the
 # held-out split (Modal folds them into train), ``train-eval`` splits them like every source.
@@ -352,11 +364,7 @@ def compose_payload(
     dom = _require_domain(catalog, domain_id)
     export_name = SYNTH_EXPORT_METHODS.get(method)
     if export_name is not None:
-        if data == "synth":
-            raise ValueError(
-                f"--data synth is only for sft / teacher-distill; "
-                f"{method} already uses datasets/out/synth/<domain>/{export_name}.jsonl"
-            )
+        # catalog and synth both name the method export. Stacks pass data: synth.
         halo_dataset = resolve_synth_export(domain_id, export_name)
     elif data == "synth":
         if method not in MESSAGE_SYNTH_METHODS:
@@ -409,23 +417,38 @@ def compose_payload(
         raise ValueError("--teacher is only valid with --method teacher-distill")
 
     stem = stem_for(student_id, domain_id, method, teacher_id, adapter, synth_mix)
-    if recipe := student.get("sft_lora_recipe"):
-        if (method, adapter) != ("sft", "lora"):
-            raise ValueError(f"{student_id} supports only --method sft --adapter lora")
-        cfg = yaml.safe_load((REPO_ROOT / recipe).read_text(encoding="utf-8"))
-        if cfg["model_name_or_path"] != student["model_name_or_path"]:
-            raise ValueError(f"{recipe} does not match {student_id}")
-        # Keep the workshop schedule and one conversation per row for small samples.
-        cfg.update(
-            packing=False,
-            max_length=2048,
-            per_device_eval_batch_size=4,
-            gradient_accumulation_steps=4,
-            warmup_steps=2,
-            eval_strategy="epoch",
-            eval_on_start=True,
-        )
-        cfg.pop("eval_steps", None)
+    if recipe_path := student.get("sft_lora_recipe"):
+        recipe = yaml.safe_load((REPO_ROOT / recipe_path).read_text(encoding="utf-8"))
+        if recipe["model_name_or_path"] != student["model_name_or_path"]:
+            raise ValueError(f"{recipe_path} does not match {student_id}")
+        if (method, adapter) == ("sft", "lora"):
+            cfg = recipe
+            # Keep the workshop schedule and one conversation per row for small samples.
+            cfg.update(
+                packing=False,
+                max_length=2048,
+                per_device_eval_batch_size=4,
+                gradient_accumulation_steps=4,
+                warmup_steps=2,
+                eval_strategy="epoch",
+                eval_on_start=True,
+            )
+            cfg.pop("eval_steps", None)
+        elif method in _RECIPE_STAGE2_METHODS and adapter == "lora":
+            try:
+                cfg = load_template(method, track)
+            except FileNotFoundError as exc:
+                raise ValueError(
+                    f"track {track.name!r} has no template for method {method!r}: {exc}"
+                ) from exc
+            for key in _RECIPE_MODEL_KEYS:
+                if key in recipe:
+                    cfg[key] = recipe[key]
+        else:
+            raise ValueError(
+                f"{student_id} supports only --method sft --adapter lora, "
+                "or kto / grpo/offline with --adapter lora"
+            )
     else:
         try:
             cfg = load_template(method, track)

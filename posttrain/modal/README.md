@@ -61,6 +61,37 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
 | `full` | budget | all | all | all | recipe budget (`--steps 0`) |
 | `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
 
+Qwen4 cyber stacks live in [`tracks/qwen/presets/cyber.yaml`](../tracks/qwen/presets/cyber.yaml)
+(`sft-kto`, `sft-grpo`). The domain `eval_spec` stays `cyber.yaml` so smoke and pilot stay small.
+A reported run passes `--student qwen4-35b-a3b` and `--eval-spec tracks/qwen/evals/cyber-heldout.yaml`.
+Stage 2 reads `datasets/out/synth/cyber/kto.jsonl` or `grpo_offline.jsonl`, written by
+`python -m posttrain.synth.export --domain cyber` from the `cyber_*` sidecars. Phase 1 is
+single-stage SFT (Heimdall plus `--synth-data-used train`). An API teacher writes those synth
+answers through `posttrain/synth`; record its model id and licence on the dataset card before
+a full generation. The Nebius registry default is `deepseek-ai/DeepSeek-V3`.
+
+```bash
+# Phase 1 — Qwen4 SFT on cyber (Heimdall + synth train mix), heldout eval:
+bash posttrain/modal-commands.sh experiment \
+  --track qwen --student qwen4-35b-a3b \
+  --domain cyber --method sft --adapter lora --data catalog \
+  --synth-data-used train \
+  --eval-spec tracks/qwen/evals/cyber-heldout.yaml
+
+# Phase 2 smoke — about 10 steps per method on B200 before a stack:
+bash posttrain/modal-commands.sh train \
+  --track qwen --student qwen4-35b-a3b --domain cyber \
+  --method kto --data synth --steps 10 --no-hf-push
+bash posttrain/modal-commands.sh train \
+  --track qwen --student qwen4-35b-a3b --domain cyber \
+  --method grpo/offline --data synth --steps 10 --no-hf-push
+
+# Full stacks after smokes pass:
+bash posttrain/modal-commands.sh experiment \
+  --track qwen --student qwen4-35b-a3b --domain cyber \
+  --preset sft-kto --eval-spec tracks/qwen/evals/cyber-heldout.yaml
+```
+
 `--adapter` and `--mode` are the same flag (default `lora`); Modal writes `--adapter` into the
 composed recipe and the Hub repo name (`<student>-<domain>-<method>-<adapter>`).
 Budget presets append `-smoke`, `-pilot` or `-full`, as in `qwen4-35b-a3b-cyber-sft-lora-pilot`.

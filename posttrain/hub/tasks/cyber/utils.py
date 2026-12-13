@@ -7,6 +7,11 @@ Columns were read from the Hub datasets-server on 2026-12-02.
 LETTERS = ["A", "B", "C", "D"]
 
 
+def _letter_index(value: object) -> int:
+    """Map a Hub answer letter to 0..3. CTI-Bench stores some GT values in lowercase."""
+    return LETTERS.index(str(value).strip().upper())
+
+
 def _mc_prompt(question: str, options: list[str]) -> str:
     lines = [f"Question: {question.strip()}"]
     lines += [f"{letter}. {str(opt).strip()}" for letter, opt in zip(LETTERS, options)]
@@ -20,7 +25,7 @@ def secqa_text(doc: dict) -> str:
 
 
 def secqa_target(doc: dict) -> int:
-    return LETTERS.index(doc["Answer"].strip())
+    return _letter_index(doc["Answer"])
 
 
 # AI4Sec/cti-bench cti-mcq — Question, "Option A".."Option D", GT (letter)
@@ -29,7 +34,7 @@ def cti_mcq_text(doc: dict) -> str:
 
 
 def cti_mcq_target(doc: dict) -> int:
-    return LETTERS.index(doc["GT"].strip())
+    return _letter_index(doc["GT"])
 
 
 # tihanyin/CyberMetric-*.json — {"questions": [{question, answers{A..D}, solution}]}
@@ -38,4 +43,4 @@ def cybermetric_text(doc: dict) -> str:
 
 
 def cybermetric_target(doc: dict) -> int:
-    return LETTERS.index(doc["solution"].strip())
+    return _letter_index(doc["solution"])

@@ -82,8 +82,8 @@ Preset is a row/step budget (or a method stack), not LoRA vs full; --adapter / -
 selects the training mode. Trackio logging follows the apps' defaults. Trained checkpoints
 are pushed to Hugging Face by default (HALO_HF_PUSH=1); pass --no-hf-push to skip.
 For SFT / teacher-distill with --data catalog, a domain that is not halo_ready is converted
-with datasets/prepare.py first. DPO, grpo/offline, and --data synth skip prepare and require
-the matching file under datasets/out/synth/<domain>/. A stack preset owns methods, data and
+with datasets/prepare.py first. DPO, KTO, grpo/offline, and --data synth skip prepare and
+require the matching file under datasets/out/synth/<domain>/. A stack preset owns methods, data and
 per-stage steps; --method / --data / --steps are refused with it. Extra options after -- go
 to the app (e.g. --resume ID). Install with `uv sync` in posttrain/ and authenticate with Modal.
 EOF
@@ -410,9 +410,6 @@ case "$synth_used" in
     fi ;;
   *) fail "unsupported --synth-data-used: $synth_used (expected none, only, train, or train-eval)" ;;
 esac
-if [[ "$data" == synth && ( "$method" == dpo || "$method" == grpo/offline ) ]]; then
-  fail "--data synth is only for sft / teacher-distill; $method already uses its synth export"
-fi
 export POSTTRAIN_TRACK="$track"
 export POSTTRAIN_STUDENT="$student"
 export HALO_HF_PUSH="$hf_push"
