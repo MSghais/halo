@@ -300,6 +300,8 @@ class ExperimentRunnerTests(unittest.TestCase):
         self.assertFalse(spawn.call_args.kwargs["push_settings"]["push"])
         self.assertEqual(spawn.call_args.kwargs["train_limit"], extra.get("train_limit", ""))
         self.assertEqual(spawn.call_args.kwargs["heldout_limit"], extra.get("heldout_limit", ""))
+        for name in ("train_limit", "heldout_limit"):
+            self.assertEqual(parser.remote.call_args.kwargs[name], spawn.call_args.kwargs[name])
         expected_limit = {"full": 0, "7": 7}.get(extra.get("eval_limit"), 50)
         self.assertEqual(snapshots[0]["eval_limit"], expected_limit)
         self.assertEqual(parser.remote.call_args.args[2], expect_trackio)

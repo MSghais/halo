@@ -37,6 +37,7 @@ are not claims.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -368,14 +369,31 @@ def _halo_parser_dataclasses(method: str):
     )
 
 
+def _split_cache_dir(source, method, test_size, ratio, fields, seed, limits) -> Path | None:
+    # Only immutable local inputs are safe to reuse. A Hub name can change between runs.
+    paths = [source] if isinstance(source, str) else source
+    if isinstance(paths, list) and paths and all(
+        isinstance(path, str) and path.endswith(".jsonl") and Path(path).is_file() for path in paths
+    ):
+        hashes = []
+        for path in paths:
+            with Path(path).open("rb") as stream:
+                hashes.append(hashlib.file_digest(stream, "sha256").hexdigest())
+        inputs = [1, TRACK.halo_image, method, source, hashes, test_size, ratio, fields, seed, limits]
+        key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+        return Path(RUNS_PATH) / "dataset-splits" / key
+    return None
+
+
 def _materialize_row_limits(
-    snapshot: Path, run_dir: Path, method: str, train_limit: str, heldout_limit: str,
+    snapshot: Path, run_dir: Path | None, method: str, train_limit: str, heldout_limit: str,
 ) -> dict | None:
-    """Freeze native Halo splits with deterministic row caps and rewrite the launch snapshot."""
+    """Warm capped local splits on CPU when run_dir is None, or bind them to a training snapshot."""
     if not train_limit and not heldout_limit:
         return None
     from halo.data.sources.loading import load_datasets_auto  # noqa: PLC0415 — supplied by the Halo image
 
+    started = time.monotonic()
     limits = {
         "train": parse_row_limit(train_limit) if train_limit else 0,
         "test": parse_row_limit(heldout_limit) if heldout_limit else 0,
@@ -388,31 +406,61 @@ def _materialize_row_limits(
     if test_size is None or not 0 < test_size < 1:
         raise ValueError("row limits require 0 < test_size < 1 in the recipe to create a disjoint held-out split")
     os.chdir(REPO_ROOT)
-    datasets, preprocessed = load_datasets_auto(
-        source, test_size,
-        values.get("dataset_ratio", getattr(args_class, "dataset_ratio", None)),
-        conversation_field=values.get("conversation_field", getattr(args_class, "conversation_field", None)),
-        template_columns={
+    ratio = values.get("dataset_ratio", getattr(args_class, "dataset_ratio", None))
+    fields = {
+        "conversation_field": values.get("conversation_field", getattr(args_class, "conversation_field", None)),
+        "template_columns": {
             key: values.get(key, getattr(args_class, key, None))
             for key in ("tools_field", "reasoning_effort_field")
         },
-    )
-    if preprocessed:
-        raise ValueError("row limits require raw datasets; subset before preprocessing a tokenized dataset")
-    before = {split: len(datasets[split]) for split in limits}
-    for split, limit in limits.items():
-        if limit and limit < len(datasets[split]):
-            datasets[split] = datasets[split].shuffle(seed=values.get("seed", 42)).select(range(limit))
-    destination = run_dir / "dataset"
-    datasets.save_to_disk(str(destination))
-    values["dataset"] = str(destination)
-    values["test_size"] = None
-    values["dataset_ratio"] = None
-    yaml.dump(values, snapshot)
+    }
+    seed = values.get("seed", 42)
+    cache = _split_cache_dir(source, method, test_size, ratio, fields, seed, limits)
+    if cache is None and run_dir is None:
+        return None
+
+    manifest = cache / "ready.json" if cache else None
+    hit = manifest is not None and manifest.is_file()
+    if hit:
+        selection = json.loads(manifest.read_text())
+        if not (Path(selection["path"]) / "dataset_dict.json").is_file():
+            raise FileNotFoundError(f"Incomplete cached dataset at {selection['path']}")
+    else:
+        if cache:
+            cache.mkdir(parents=True, exist_ok=True)
+            # Concurrent builders write distinct datasets. Publish only after all shards are visible.
+            destination = Path(tempfile.mkdtemp(dir=cache))
+        else:
+            destination = run_dir / "dataset"
+        datasets, preprocessed = load_datasets_auto(source, test_size, ratio, **fields)
+        if preprocessed:
+            raise ValueError("row limits require raw datasets; subset before preprocessing a tokenized dataset")
+        before = {split: len(datasets[split]) for split in limits}
+        for split, limit in limits.items():
+            if limit and limit < len(datasets[split]):
+                datasets[split] = datasets[split].shuffle(seed=seed).select(range(limit))
+        datasets.save_to_disk(str(destination))
+        selection = {
+            "available": before, "selected": {split: len(datasets[split]) for split in limits},
+            "path": str(destination),
+        }
+        if manifest:
+            runs_vol.commit()
+            temporary = destination.with_suffix(".json")
+            temporary.write_text(json.dumps(selection))
+            temporary.replace(manifest)
+            runs_vol.commit()
+    status = "hit" if hit else "miss" if cache else "uncached"
+    elapsed = time.monotonic() - started
+    print(f"Dataset split cache {status} in {elapsed:.2f}s: {selection['path']}")
+    if run_dir is not None:
+        values["dataset"] = selection["path"]
+        values["test_size"] = None
+        values["dataset_ratio"] = None
+        yaml.dump(values, snapshot)
     return {
         "source": source, "requested": {"train": train_limit or "full", "test": heldout_limit or "full"},
-        "available": before, "selected": {split: len(datasets[split]) for split in limits},
-        "path": str(destination),
+        **selection, "cache": status, "seconds": elapsed,
     }
 
 
@@ -463,6 +511,9 @@ def remote_parse_config(
         raise RuntimeError(
             f"HaloArgumentParser FAILED for method={method!r} config={config_remote}:\n{exc}"
         ) from exc
+    if config_text and (train_limit or heldout_limit):
+        runs_vol.reload()
+        _materialize_row_limits(Path(config_remote), None, method, train_limit, heldout_limit)
     objs = list(parsed if isinstance(parsed, (list, tuple)) else [parsed])
     kinds = [type(obj).__name__ for obj in objs]
     tracking = []

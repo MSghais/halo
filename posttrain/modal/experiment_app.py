@@ -362,7 +362,9 @@ def _run_stack(
             frozen = _dump_yaml(training)
             sys.stdout.write(
                 halo_app.remote_parse_config.remote(
-                    item["method"], item["config"], trackio, frozen
+                    item["method"], item["config"], trackio, frozen,
+                    train_limit=train_limit if stage == "all" else "",
+                    heldout_limit=heldout_limit if stage == "all" else "",
                 )
                 + "\n"
             )
@@ -643,7 +645,11 @@ def run(
         training = _freeze_stage(original, max_steps=max_steps, pin_revision=True)
         frozen = _dump_yaml(training)
         sys.stdout.write(
-            halo_app.remote_parse_config.remote(method, request["config"], trackio, frozen) + "\n"
+            halo_app.remote_parse_config.remote(
+                method, request["config"], trackio, frozen,
+                train_limit=train_limit if stage == "all" else "",
+                heldout_limit=heldout_limit if stage == "all" else "",
+            ) + "\n"
         )
         state = {
             "schema": "halo-experiment/v1",

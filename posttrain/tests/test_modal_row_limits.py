@@ -89,6 +89,44 @@ class ModalRowLimitTests(unittest.TestCase):
         finally:
             os.chdir(original_dir)
 
+    def test_cpu_warmup_and_training_share_only_matching_local_splits(self):
+        loader = types.ModuleType("halo.data.sources.loading")
+        native = DatasetDict({
+            "train": Dataset.from_dict({"id": list(range(20))}),
+            "test": Dataset.from_dict({"id": [20, 21]}),
+        })
+        loader.load_datasets_auto = Mock(side_effect=lambda *args, **kwargs: (DatasetDict(native), False))
+        self.addCleanup(os.chdir, Path.cwd())
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            sys.modules, {"halo.data.sources.loading": loader}
+        ), patch.object(self.launcher, "_halo_parser_dataclasses", return_value=(object,)), patch.object(
+            self.launcher, "RUNS_PATH", tmp
+        ):
+            root = Path(tmp)
+            data = root / "data.jsonl"
+            data.write_text("{}")
+            snapshot = root / "config.yaml"
+            config = f"dataset: [{data}]\ntest_size: 0.1\nseed: 9\n"
+            snapshot.write_text(config)
+            prepare = self.launcher._materialize_row_limits
+            warm = prepare(snapshot, None, "sft", "5", "1")
+            self.assertEqual(warm["cache"], "miss")
+            self.assertEqual(snapshot.read_text(), config)
+            snapshot.write_text(config + "learning_rate: 0.0001\n")
+            hit = prepare(snapshot, root, "sft", "5", "1")
+            self.assertEqual(hit["cache"], "hit")
+            self.assertEqual(hit["path"], warm["path"])
+            self.assertEqual(YAML(typ="safe").load(snapshot)["dataset"], hit["path"])
+            expected = list(native["train"].shuffle(seed=9)["id"][:5])
+            self.assertEqual(list(load_from_disk(hit["path"])["train"]["id"]), expected)
+            loader.load_datasets_auto.assert_called_once()
+            snapshot.write_text(config.replace("seed: 9", "seed: 8"))
+            self.assertEqual(prepare(snapshot, None, "sft", "5", "1")["cache"], "miss")
+            snapshot.write_text(config)
+            self.assertEqual(prepare(snapshot, None, "sft", "6", "1")["cache"], "miss")
+            data.write_text("{}\n{}")
+            self.assertEqual(prepare(snapshot, None, "sft", "5", "1")["cache"], "miss")
+
     def test_omitted_limits_do_not_load_or_rewrite_data(self):
         self.assertIsNone(self.launcher._materialize_row_limits(Path("missing"), Path("missing"), "sft", "", ""))
 
