@@ -1,0 +1,18 @@
+# Student / teacher registry for compose_config.py.
+# role: track = Gemma post-training submission path.
+# Instruct students use the Hub chat template (chat_template: null). E2B and E4B keep
+# the stock template; do not pin jinja-templates/gemma4/gemma4-chat.jinja (that channel
+# fix is for 26B-A4B and 31B only).
+version: 1
+
+students:
+  # Primary track student — dense Gemma 4 E2B, proven on one H100 LoRA
+  # (posttrain/tracks/mistral/configs/path_smoke_gemma4_lora.yaml plumbing).
+  gemma4-e2b-it:
+    model_name_or_path: google/gemma-4-E2B-it
+    tokenizer_family: gemma4-e2b-it
+    role: track
+    chat_template: null
+    assistant_message_template: "<|turn>model\n"
+
+teachers: {}

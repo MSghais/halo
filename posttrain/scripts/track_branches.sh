@@ -34,9 +34,8 @@ Usage: bash posttrain/scripts/track_branches.sh <command> [branch]
 A short name gemma means the branch ft-gemma. Pass ft-hf in full for Qwen
 (a short name qwen would create ft-qwen).
 
-sync keeps this branch's competition/submission.yaml and competition/SUBMISSION.md
-when both sides changed them. When only work changed them, sync takes work's copies.
-land always keeps work's copies.
+sync always keeps this branch's competition/submission.yaml and
+competition/SUBMISSION.md. land always keeps work's copies.
 
 The script commits the merge. It does not pull, rebase, or push.
 After sync:  git push origin ft-gemma
@@ -66,47 +65,22 @@ require_local_branch() {
   git show-ref --verify --quiet "refs/heads/$1" || die "local branch $1 does not exist"
 }
 
-blob() {
-  git rev-parse "$1:$2" 2>/dev/null || echo missing
-}
-
-# True when this file should be restored from the branch we are on.
-# mode "always": land into work. mode "both": sync, and only when the two
-# sides both changed the file or the merge conflicted on it.
-keep_ours() {
-  local file="$1" base="$2" incoming="$3" mode="$4"
-  local ours theirs base_blob
-  if [[ "$mode" == always ]]; then
-    return 0
-  fi
-  if git ls-files -u -- "$file" | grep -q .; then
-    return 0
-  fi
-  ours="$(blob HEAD "$file")"
-  theirs="$(blob "$incoming" "$file")"
-  base_blob="$(blob "$base" "$file")"
-  [[ "$ours" != "$base_blob" && "$theirs" != "$base_blob" && "$ours" != "$theirs" ]]
-}
-
 merge_keeping_identity() {
-  local incoming="$1" mode="$2"
-  local base merge_rc merge_head file others current
+  local incoming="$1"
+  local merge_rc merge_head file others current
   require_local_branch "$incoming"
   if git merge-base --is-ancestor "$incoming" HEAD; then
     echo "$(git branch --show-current) already contains $incoming ($(git rev-parse --short "$incoming"))."
     return 0
   fi
-  base="$(git merge-base HEAD "$incoming")"
   merge_rc=0
   git merge --no-ff --no-commit --no-edit "$incoming" || merge_rc=$?
   merge_head="$(git rev-parse --git-path MERGE_HEAD)"
   [[ -f "$merge_head" ]] || die "merge of $incoming failed (exit $merge_rc) and did not start"
 
   for file in "${IDENTITY[@]}"; do
-    if keep_ours "$file" "$base" "$incoming" "$mode"; then
-      git checkout ORIG_HEAD -- "$file"
-      git add -- "$file"
-    fi
+    git checkout ORIG_HEAD -- "$file"
+    git add -- "$file"
   done
 
   others="$(git diff --name-only --diff-filter=U || true)"
@@ -174,7 +148,7 @@ cmd_sync() {
   require_local_branch "$WORK"
   require_local_branch "$name"
   git switch "$name"
-  merge_keeping_identity "$WORK" both
+  merge_keeping_identity "$WORK"
   echo "Push when you want the App to record it: git push origin $name"
 }
 
@@ -185,7 +159,7 @@ cmd_land() {
   require_local_branch "$WORK"
   require_local_branch "$name"
   git switch "$WORK"
-  merge_keeping_identity "$name" always
+  merge_keeping_identity "$name"
   echo "Push when you want the App to record it: git push origin $WORK"
   echo "Then sync the other track branches."
 }

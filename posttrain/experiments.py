@@ -25,15 +25,15 @@ _TASK_SETTINGS = ("n", "n_original", "num_fewshot", "version", "parent", "subtas
 _OPTIONAL_SETTINGS = ("model_revision", "tokenizer", "tokenizer_revision")
 
 
-def lm_eval_model_name(model_type: str | None) -> str:
-    """lm-eval registry name for a transformers ``model_type``.
+COMPOSITE_LM_CLASSES = {
+    "mistral3": "Mistral3ForConditionalGeneration",
+    "inkling2_loop": "Inkling2LoopForConditionalGeneration",
+}
 
-    ``mistral3`` is the Ministral composite. ``AutoModelForCausalLM`` rejects
-    that config; the ``mistral3`` backend loads ``Mistral3ForConditionalGeneration``.
-    """
-    if model_type == "mistral3":
-        return "mistral3"
-    return "hf"
+
+def lm_eval_model_name(model_type: str | None) -> str:
+    """Select a conditional generation backend for composite text evaluations."""
+    return model_type if model_type in COMPOSITE_LM_CLASSES else "hf"
 
 
 def _domain_tasks(domain: str, roles: list[str], tasks: list[str] | None) -> list[str]:
