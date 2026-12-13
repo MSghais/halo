@@ -158,13 +158,20 @@ skipped. Explicit `tasks` must hold every primary task of the domain, and a doma
 primary benchmark maps to no task is refused. For a full evaluation, use `limit: 0` and
 three distinct seeds. That alone does not establish submission readiness.
 
-The baseline stage reuses a base model's scores: `remote_evaluate` caches every baseline
-at a pinned commit under `/runs/baselines/<model>/cache/<key>.json`, the key covering the
-model and tokenizer revisions, tasks, `limit`, `num_fewshot`, `batch_size`, chat template,
-seed, lm-eval version, image and the evaluator's code and `hub/tasks/` files. A later
-experiment with the same settings reads it (`cache.hit: true` in its baseline result)
-instead of evaluating again; `--rerun-baseline` forces a fresh evaluation. The training
-step always runs, and so does the trained evaluation.
+Before training, the experiment checks the runs volume on CPU for each pinned baseline
+task and seed. It verifies the summary, sample counts, fingerprints and file checksums.
+A complete hit skips the GPU. A partial hit evaluates only missing tasks and combines
+the scores and samples in the requested run. See `cache.sources` and `cache.evaluated`
+in the baseline result. Training and trained evaluation still run.
+
+The index lives under `/runs/baselines/<model>/cache/v2/<task-key>/<limit>.json`.
+The key covers model and tokenizer revisions, seed, batch size, few-shot and template
+settings, image, lm-eval version, judge model for judged tasks, and the task's local
+definition, templates, functions and data. Bump the protocol in `posttrain/baselines.py`
+when changing shared loading or scoring behavior. For a different limit, lm-eval
+can replay matching deterministic text requests and recompute metrics over the requested
+examples. A different limit still allocates a GPU. Use `--rerun-baseline` on a new
+experiment to refresh results, including after an unpinned upstream dataset changes.
 
 The SFT recipes split `test_size` off the training data and evaluate it with
 `eval_on_start: true`, so step 0 is the base model's held-out loss. The training result

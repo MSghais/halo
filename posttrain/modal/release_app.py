@@ -23,7 +23,6 @@ claim until the track's POSTTRAINING.md freeze table is filled.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -40,8 +39,9 @@ import modal
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from posttrain.baselines import BaselineCache, sample_fingerprint  # noqa: E402
 from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_benchmarks  # noqa: E402
-from posttrain.experiments import baseline_cache_key, lm_eval_model_name  # noqa: E402
+from posttrain.experiments import lm_eval_model_name  # noqa: E402
 from posttrain.launch import RUNS_REMOTE, read_trackio_series  # noqa: E402
 from posttrain.layout import (  # noqa: E402
     CONTAINER_MOUNT_IGNORE,
@@ -97,15 +97,6 @@ _SKIP_UPLOAD = ("optimizer.pt", "scheduler.pt", "rng_state", ".env", "run.log")
 
 
 # ---------------------------------------------------------------- helpers
-
-
-def _evaluator_files() -> dict[str, bytes]:
-    """The code and custom task files a score depends on, keyed by a location-free name."""
-    files = {"release_app.py": Path(__file__).read_bytes(), "experiments.py": (POSTTRAIN_DIR / "experiments.py").read_bytes()}
-    for path in (HUB_DIR / "tasks").rglob("*"):
-        if path.is_file() and "__pycache__" not in path.parts:
-            files[str(path.relative_to(HUB_DIR))] = path.read_bytes()
-    return files
 
 
 def _find_model_dir(output: Path) -> Path:
@@ -276,6 +267,71 @@ def _summarize(res: dict) -> dict:
 # ---------------------------------------------------------------- remote
 
 
+def _score_tasks(
+    lm_eval, margs, model_revision, tokenizer, tokenizer_revision, missing, bench_map,
+    batch_size, num_fewshot, limit, apply_chat_template, seed, cache,
+):
+    model_args = {k: v for k, v in margs.items() if k != "kind"}
+    model_args.update({"dtype": "bfloat16", "trust_remote_code": False})
+    if model_revision:
+        model_args["revision"] = model_revision
+    if tokenizer:
+        model_args["tokenizer"] = tokenizer
+    if tokenizer_revision and tokenizer_revision != model_revision:
+        raise ValueError("tokenizer_revision must match model_revision for the shared HF evaluator")
+
+    unsafe = any(
+        (bench_map.get(b) or {}).get("unsafe_code")
+        for b in missing
+    )
+    if unsafe:
+        os.environ["HF_ALLOW_CODE_EVAL"] = "1"
+
+    # Custom task YAMLs (hub/tasks/**) beside lm-eval's built-ins.
+    from lm_eval.tasks import TaskManager
+
+    task_manager = TaskManager(include_path=str(HUB_DIR / "tasks"))
+
+    from transformers import AutoConfig  # noqa: PLC0415 — supplied by the eval image
+
+    config = AutoConfig.from_pretrained(
+        model_args["pretrained"],
+        revision=model_args.get("revision") or "main",
+        trust_remote_code=False,
+    )
+    model_name = lm_eval_model_name(getattr(config, "model_type", None))
+    if config.model_type == "qwen4_moe":
+        model_name = _qwen4_evaluator(model_args, batch_size)
+        model_args = None
+    elif model_name == "mistral3":
+        _ensure_mistral3_lm()
+        model_args["backend"] = "causal"
+
+    with tempfile.TemporaryDirectory() as scratch:
+        prefix = None
+        if cache and cache.responses:
+            prefix = str(Path(scratch) / "baseline")
+            cache.seed_responses(prefix)
+        return lm_eval.simple_evaluate(
+            use_cache=prefix,
+            model=model_name,
+            model_args=model_args,
+            tasks=missing,
+            task_manager=task_manager,
+            num_fewshot=None if num_fewshot < 0 else num_fewshot,
+            batch_size=batch_size,
+            limit=limit or None,
+            log_samples=True,
+            apply_chat_template=apply_chat_template,
+            fewshot_as_multiturn=apply_chat_template and num_fewshot != 0,
+            random_seed=seed,
+            numpy_random_seed=seed,
+            torch_random_seed=seed,
+            fewshot_random_seed=seed,
+            confirm_run_unsafe_code=unsafe,
+        )
+
+
 def _evaluate(
     run_id: str = "",
     model: str = "",
@@ -339,7 +395,7 @@ def _evaluate(
                 f"secret `llm-judge` must configure the judge: {err}"
             ) from err
 
-    cache_path = None
+    cache = None
     if model and re.fullmatch(r"[0-9a-f]{40}", model_revision or ""):
         settings = {
             "model": model, "model_revision": model_revision, "tokenizer": tokenizer,
@@ -348,77 +404,29 @@ def _evaluate(
             "seed": seed, "lm_eval_version": getattr(lm_eval, "__version__", None), "halo_image": TRACK.halo_image,
             "judge_model": judge_model,
         }
-        cache_path = out_root.parent / "cache" / f"{baseline_cache_key(settings, _evaluator_files())}.json"
-        if reuse_baseline and cache_path.is_file():
-            cached = json.loads(cache_path.read_text())
-            print(f"baseline cache hit: {cache_path.name} (evaluated as {cached['label']})")
-            return {**cached, "cache": {"hit": True, "key": cache_path.stem}}
+        cache = BaselineCache(out_root.parent, settings, judged)
+        if reuse_baseline:
+            cache.lookup()
     elif model:
         print(f"baseline not cached: revision {model_revision or 'main'!r} is not a pinned commit")
 
-    if cache_only:
+    missing = cache.missing if cache else task_list
+    if cache_only and missing:
         return None
 
     margs = _model_args(model_dir, model or None, base_model)
-    model_args = {k: v for k, v in margs.items() if k != "kind"}
-    model_args.update({"dtype": "bfloat16", "trust_remote_code": False})
-    if model_revision:
-        model_args["revision"] = model_revision
-    if tokenizer:
-        model_args["tokenizer"] = tokenizer
-    if tokenizer_revision and tokenizer_revision != model_revision:
-        raise ValueError("tokenizer_revision must match model_revision for the shared HF evaluator")
-
-    unsafe = any(
-        (bench_map.get(b) or {}).get("unsafe_code")
-        for b in task_list
-    )
-    if unsafe:
-        os.environ["HF_ALLOW_CODE_EVAL"] = "1"
-
-    # Custom task YAMLs (hub/tasks/**) beside lm-eval's built-ins.
-    from lm_eval.tasks import TaskManager
-
-    task_manager = TaskManager(include_path=str(HUB_DIR / "tasks"))
-
-    from transformers import AutoConfig  # noqa: PLC0415 — supplied by the eval image
-
-    config = AutoConfig.from_pretrained(
-        model_args["pretrained"],
-        revision=model_args.get("revision") or "main",
-        trust_remote_code=False,
-    )
-    model_name = lm_eval_model_name(getattr(config, "model_type", None))
-    if config.model_type == "qwen4_moe":
-        model_name = _qwen4_evaluator(model_args, batch_size)
-        model_args = None
-    elif model_name == "mistral3":
-        _ensure_mistral3_lm()
-        model_args["backend"] = "causal"
-
     started = datetime.now(timezone.utc)
-    t0 = time.time()
-    res = lm_eval.simple_evaluate(
-        model=model_name,
-        model_args=model_args,
-        tasks=task_list,
-        task_manager=task_manager,
-        num_fewshot=None if num_fewshot < 0 else num_fewshot,
-        batch_size=batch_size,
-        limit=limit or None,
-        log_samples=True,
-        apply_chat_template=apply_chat_template,
-        fewshot_as_multiturn=apply_chat_template and num_fewshot != 0,
-        random_seed=seed,
-        numpy_random_seed=seed,
-        torch_random_seed=seed,
-        fewshot_random_seed=seed,
-        confirm_run_unsafe_code=unsafe,
-    )
-    elapsed = time.time() - t0
+    t0 = time.monotonic()
+    res = _score_tasks(
+        lm_eval, margs, model_revision, tokenizer, tokenizer_revision, missing, bench_map,
+        batch_size, num_fewshot, limit, apply_chat_template, seed, cache,
+    ) if missing else {}
+    elapsed = time.monotonic() - t0
 
     label = label or started.strftime("%Y%m%dT%H%M%SZ")
     out_dir = out_root / _slug(label)
+    if cache:
+        out_dir = out_root / f"{_slug(label)}-{started:%Y%m%d%H%M%S%f}"
     out_dir.mkdir(parents=True, exist_ok=True)
     for task, rows in (res.get("samples") or {}).items():
         with (out_dir / f"samples_{_slug(task)}.jsonl").open("w") as f:
@@ -435,10 +443,7 @@ def _evaluate(
         "tokenizer": tokenizer,
         "tokenizer_revision": tokenizer_revision,
         "sample_fingerprints": {
-            task: hashlib.sha256(json.dumps(sorted(
-                [[str(row.get(key, "")) for key in ("doc_id", "doc_hash", "prompt_hash", "target_hash")]
-                 for row in rows]
-            ), sort_keys=True).encode()).hexdigest()
+            task: sample_fingerprint(rows)
             for task, rows in (res.get("samples") or {}).items()
         },
         "harness": "lm-eval",
@@ -455,15 +460,16 @@ def _evaluate(
         "claim": False,
         "tasks": _summarize(res),
     }
+    if cache:
+        summary["batch_size"] = batch_size
+        cache.merge(summary, out_dir)
     (out_dir / "results.json").write_text(json.dumps(summary, indent=2, default=str) + "\n")
+    if cache:
+        cache.save(out_dir, missing)
     runs_vol.commit()
-    hf_cache_vol.commit()
+    if missing:
+        hf_cache_vol.commit()
     summary["path"] = str(out_dir)
-    if cache_path is not None:
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps(summary, indent=2, default=str) + "\n")
-        runs_vol.commit()
-        summary["cache"] = {"hit": False, "key": cache_path.stem}
     return summary
 
 
