@@ -11,33 +11,27 @@ update this file in the same commit as the manifest, and state no number here th
 - Reference row (optimization tracks): n/a
 - Best-use tracks: none yet
 - Team lead: @MSghais
-- Branch of the public fork that holds the final code: work
+- Planned public fork branch: ft-mistral
 
 ## What changed and why
 
-Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Mistral
-files under `posttrain/tracks/mistral/`): catalog-driven Halo SFT configs for Ministral 3, with
-paste-ready mixes for `general` and `math`, plus French regulated-document packs. Training runs through Halo (`halo launch` / `torchrun`), not a separate trainer.
-Measured results are not filled yet.
+The Mistral recipes in posttrain/tracks/mistral/ use the shared dataset catalog to prepare domain mixes for Halo SFT.
 
 ## Result
 
-Not measured yet. Leave `result` empty in `competition/submission.yaml` until a before/after
-eval on a frozen task.
+No measured comparison yet.
 
 ## How to reproduce
 
-```bash
-# Filled when run.command is set after a measured eval.
-```
+The evaluation command is pending.
 
 ## What it builds on
 
-nothing
+No third-party work listed yet.
 
 ## Limits
 
-Path checks and domain iteration only so far. No prune/quantize claim. No final_review.
+The draft makes no claim about model quality.
 
 ## Acknowledgment
 
