@@ -95,3 +95,18 @@ No Halo run exists, so these are untested on a real checkpoint:
   Text tasks pass no images, so the forward runs the text tower. A finished Halo checkpoint
   has not been scored on this path yet.
 - That `pip install lm-eval` leaves the Halo image's torch / transformers versions unchanged.
+
+### Qwen defensive decision evaluation
+
+Select `tracks/qwen/evals/cyber-decisions.yaml` from posttrain for a matched
+base and adapter comparison. Keep the original five knowledge tasks separate
+from the three synthetic tasks. Each new task has 100 deterministic four-choice
+items with balanced answer positions, scored by letter log likelihood.
+
+- `cyber_access` combines tenant scope, roles, expiry and suspension.
+- `cyber_patch` ranks overdue tickets under a stated policy with exceptions.
+- `cyber_recovery` checks backup dependencies, integrity and the corruption cutoff.
+
+Report each task's accuracy and sample size. Use 100 for the per-task limit to
+cover all scenarios. Keep these cases out of training. A score measures decisions
+under the stated rules. It cannot establish performance in a live environment.

@@ -109,6 +109,24 @@ benchmarks:
     task_type: text-generation
 
   # ---------------- cyber (custom tasks: hub/tasks/cyber)
+  cyber_access:
+    display: Scoped access decisions (synthetic)
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  cyber_patch:
+    display: Patch deadline prioritization (synthetic)
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  cyber_recovery:
+    display: Backup chain recovery (synthetic)
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
   cti_mcq:
     display: CTI-Bench MCQ
     hf_dataset: AI4Sec/cti-bench
