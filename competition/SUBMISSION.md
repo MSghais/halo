@@ -42,6 +42,12 @@ Halo Gemma 4 path-smoke and the shared posttrain workshop.
 
 Draft publish fields only. 26B-A4B is a later, larger model for this track, not this branch's student. No final_review.
 
+
+## Writeup and post
+
+- Writeup: https://huggingface.co/spaces/MSGEncrypted/halo-post-training-writeup
+- X post: https://x.com/MSG_Encrypted/status/2132217318566453589
+
 ## Acknowledgment
 
 - Rules read and accepted by: @MSghais, 2026-12-05
