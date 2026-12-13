@@ -31,8 +31,9 @@ repo. Local env vars:
                                    or halo-<run id> when those are missing)
     HALO_HF_PUBLIC=1               create the repo public (default 0)
 
-Runs the Halo the image holds, not the checkout's halo/. Logs / meta.json under /runs
-are not claims.
+Runs the Halo the image holds, not the checkout's halo/. Training stdout/stderr is the
+function's own stdout (terminal, ``modal app logs``, Modal Logs tab) and the same bytes
+under ``/runs/<run id>/run.log``. Logs / meta.json under /runs are not claims.
 """
 
 from __future__ import annotations
@@ -67,6 +68,7 @@ from posttrain.launch import (  # noqa: E402
     hub_repo_name,
     publish_trackio_run,
     resolve_arm,
+    run_logged,
     trackio_run_name,
     write_trackio_config,
 )
@@ -783,25 +785,15 @@ def remote_launch(
     _write_meta(run_dir, meta)
 
     t0 = time.time()
-    with log_path.open("w", encoding="utf-8") as log_f:
-        log_f.write(f"$ {' '.join(shlex.quote(c) for c in cmd)}\n\n")
-        log_f.flush()
-        proc = subprocess.run(
-            cmd,
-            check=False,
-            stdout=log_f,
-            stderr=subprocess.STDOUT,
-            text=True,
-            cwd=REPO_ROOT,
-            env=env,
-        )
+    log_path.write_text(f"$ {' '.join(shlex.quote(c) for c in cmd)}\n\n", encoding="utf-8")
+    exit_code = run_logged(cmd, log_path, cwd=REPO_ROOT, env=env)
     elapsed = time.time() - t0
 
     meta.update(
         {
             "finished_at": datetime.now(timezone.utc).isoformat(),
             "elapsed_sec": round(elapsed, 2),
-            "exit_code": proc.returncode,
+            "exit_code": exit_code,
             "log_path": str(log_path),
         }
     )
@@ -810,7 +802,7 @@ def remote_launch(
     runs_vol.commit()
     hf_cache_vol.commit()
 
-    if proc.returncode != 0:
+    if exit_code != 0:
         tail = ""
         try:
             text = log_path.read_text(encoding="utf-8", errors="replace")
@@ -818,7 +810,7 @@ def remote_launch(
         except OSError:
             pass
         raise RuntimeError(
-            f"halo launch failed ({proc.returncode}); see {log_path}\n{tail}"
+            f"halo launch failed ({exit_code}); see {log_path}\n{tail}"
         )
 
     if trackio and tracking:
