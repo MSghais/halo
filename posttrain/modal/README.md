@@ -611,3 +611,32 @@ modal run modal/halo_app.py::dry_run \
 modal run modal/halo_app.py::launch \
   --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
 ```
+
+## Repeated Qwen4 trials
+
+The shell wrapper mounts the JSONL inputs named by the composed recipes. Experiment
+baselines with a pinned revision check the runs volume on CPU before scheduling
+evaluation. The evaluator source participates in the key, so changes to that file
+require a fresh baseline.
+
+For capped local JSONL experiments, the CPU parser prepares train and held-out
+splits. The GPU worker reuses matching splits and records the result in
+`meta.json` under `data_selection`. Pinned SFT runs on those splits give Halo's
+Arrow map cache a persistent directory under `hf-cache/datasets/halo-maps`.
+The `tokenization_cache` field records the directory. Halo decides reuse for
+each transform. A directory alone does not establish a cache hit.
+
+For exploratory learning-rate comparisons, run from the checkout root:
+
+```bash
+bash posttrain/modal-commands.sh train --track qwen --student qwen4-35b-a3b \
+  --domain cyber --adapter lora --split-preset smoke --steps 10 --tag lr-sweep \
+  --no-hf-push -- --report-to-none --sweep-lrs 5e-5,1e-4
+```
+
+This opt-in path uses one GPU, the image's Halo SFT helpers and trainer, and one
+loaded Qwen4 model. It restores the initial LoRA weights and buffers for each
+trial, checks frozen parameter versions, and creates a fresh trainer. Only the
+learning rate varies. Find adapters under `output/trial-NNN/` and the per-trial
+evaluation history in `output/trials.json` on the runs volume. Repeat the chosen
+setting with the standard experiment command for a matched evaluation.

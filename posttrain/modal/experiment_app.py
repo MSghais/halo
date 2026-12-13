@@ -165,6 +165,14 @@ def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -
         }
         if subject == "baseline":
             kwargs["reuse_baseline"] = reuse_baseline
+            if (reuse_baseline and key not in saved and not state.get("pending")
+                    and re.fullmatch(r"[0-9a-f]{40}", revision or "")):
+                cached = release_app.baseline_lookup_for(spec["tasks"]).remote(**kwargs)
+                if cached is not None:
+                    saved[key] = cached
+                    _save(root, state)
+                    results.append(cached)
+                    continue
         elif checkpoint_path:
             kwargs["checkpoint_path"] = checkpoint_path
         results.append(_call(root, state, key, release_app.evaluator_for(spec["tasks"]), **kwargs))

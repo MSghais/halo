@@ -127,6 +127,42 @@ class ModalRowLimitTests(unittest.TestCase):
             data.write_text("{}\n{}")
             self.assertEqual(prepare(snapshot, None, "sft", "5", "1")["cache"], "miss")
 
+    def test_token_cache_tracks_pinned_tokenizer_and_split_but_not_lr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / "recipe.yaml"
+            selection = {"cache": "hit", "path": "/runs/split/a"}
+            cache = self.launcher._tokenization_cache
+            config = "model_name_or_path: org/model\nmodel_revision: " + "a" * 40 + "\n"
+            snapshot.write_text(config)
+            first = cache(snapshot, selection)
+            self.assertTrue(first.startswith("/root/.cache/huggingface/datasets/halo-maps/"))
+            snapshot.write_text(config + "learning_rate: 0.1\n")
+            self.assertEqual(cache(snapshot, selection), first)
+            self.assertNotEqual(cache(snapshot, dict(selection, path="b")), first)
+            snapshot.write_text(config + "tokenizer_subfolder: compat\n")
+            self.assertNotEqual(cache(snapshot, selection), first)
+            snapshot.write_text(config.replace("a" * 40, "main"))
+            self.assertIsNone(cache(snapshot, selection))
+
+    def test_mount_selects_only_declared_data_across_stages(self):
+        from posttrain import layout
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(layout, "REPO_ROOT", Path(tmp)), patch.object(
+            layout, "DATASETS_DIR", Path(tmp) / "posttrain/datasets"
+        ):
+            out = layout.DATASETS_DIR / "out"
+            out.mkdir(parents=True)
+            track = Mock()
+            track.config_path.side_effect = lambda name: Path(tmp) / name
+            for name in ("sft", "dpo", "unrelated"):
+                (out / f"{name}.jsonl").touch()
+                (Path(tmp) / name).write_text(f"dataset: [posttrain/datasets/out/{name}.jsonl]")
+            files = layout.training_files(track, "sft:dpo:")
+            self.assertEqual(files, [out / "dpo.jsonl", out / "sft.jsonl"])
+            (Path(tmp) / "sft").write_text("dataset: posttrain/datasets/out/../private.jsonl")
+            with self.assertRaises(ValueError):
+                layout.training_files(track, "sft")
+
     def test_omitted_limits_do_not_load_or_rewrite_data(self):
         self.assertIsNone(self.launcher._materialize_row_limits(Path("missing"), Path("missing"), "sft", "", ""))
 

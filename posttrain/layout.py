@@ -75,6 +75,22 @@ class Track:
         raise FileNotFoundError(f"missing config {config!r} under {checkout_relative(self.configs_dir)}/")
 
 
+def training_files(track: Track, configs: str) -> list[Path]:
+    """The selected generated data files, including both stages of a stack."""
+    files = set()
+    for config in filter(None, configs.split(":")):
+        recipe = yaml.safe_load(track.config_path(config).read_text())
+        sources = recipe.get("dataset", [])
+        for source in [sources] if isinstance(sources, str) else sources:
+            if not isinstance(source, str) or not source.startswith("posttrain/datasets/out/"):
+                continue
+            path = (REPO_ROOT / source).resolve()
+            if not path.is_relative_to(DATASETS_DIR / "out") or not path.is_file() or path.suffix != ".jsonl":
+                raise ValueError(f"Expected a generated JSONL file under datasets/out: {source}")
+            files.add(path)
+    return sorted(files)
+
+
 def track_names() -> list[str]:
     return sorted(p.name for p in TRACKS_DIR.iterdir() if (p / "track.yaml").is_file())
 

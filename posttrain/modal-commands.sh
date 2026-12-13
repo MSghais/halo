@@ -500,6 +500,7 @@ if [[ "$command" == compose && ${#extra[@]} -gt 0 ]]; then
   fail "compose does not take app options"
 fi
 
+export POSTTRAIN_MOUNT_CONFIGS=""
 modal=(uv run modal run)
 if (( detached )) && [[ "$command" != parse ]]; then
   modal+=(--detach)
@@ -512,6 +513,7 @@ if [[ "$preset_kind" == stack ]]; then
     compose_one "${stage_methods[$i]}" "${stage_data[$i]}" "${stage_adapters[$i]}"
     stage_config="$(config_stem "${stage_methods[$i]}" "${stage_adapters[$i]}")"
     patch_composed "$stage_config" >/dev/null
+    POSTTRAIN_MOUNT_CONFIGS+="$stage_config:"
     (( i > 0 )) && stages_json+=","
     stages_json+=$(printf '{"config":"%s","method":"%s","max_steps":%s}' \
       "$stage_config" "${stage_methods[$i]}" "${stage_steps[$i]}")
@@ -532,6 +534,7 @@ patch_slug="$(patch_composed "$config")"
 variant="$(resolve_variant "$patch_slug")"
 [[ "$command" != compose ]] || exit 0
 
+POSTTRAIN_MOUNT_CONFIGS="$config"
 case "$command" in
   parse)
     run "${modal[@]}" modal/halo_app.py::parse_config --method "$method" --config "$config" \

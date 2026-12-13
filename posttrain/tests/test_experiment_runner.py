@@ -23,6 +23,7 @@ def load_runner():
     package = types.ModuleType("posttrain.modal")
     package.halo_app = Mock()
     package.release_app = Mock()
+    package.release_app.baseline_lookup_for.return_value.remote.return_value = None
     path = Path(__file__).resolve().parents[1] / "modal" / "experiment_app.py"
     spec = importlib.util.spec_from_file_location("experiment_runner_under_test", path)
     module = importlib.util.module_from_spec(spec)
@@ -159,6 +160,45 @@ class ExperimentRunnerTests(unittest.TestCase):
             self.assertEqual(before[1]["tokenizer_revision"], "pinned-sha")
             self.assertTrue(before[1]["reuse_baseline"])
             self.assertNotIn("reuse_baseline", after[1])
+
+    def test_cpu_baseline_hit_skips_gpu_and_preserves_resume(self):
+        state = {
+            "experiment_id": "cpu", "baseline_model": "org/model", "baseline_revision": "a" * 40,
+            "eval_spec": {"seeds": [13], "tasks": ["gsm8k"], "limit": 5, "num_fewshot": 0,
+                          "batch_size": "auto", "apply_chat_template": True},
+            "results": {},
+        }
+        root = Path("unused")
+        app = self.runner.release_app
+        hit = {"seed": 13, "cache": {"hit": True}}
+        with patch.object(app, "baseline_lookup_for") as lookup, patch.object(
+            app, "evaluator_for"
+        ) as gpu, patch.object(self.runner, "_save") as save:
+            lookup.return_value.remote.return_value = hit
+            self.assertEqual(self.runner._score(root, state, "baseline"), [hit])
+            gpu.assert_not_called()
+            save.assert_called_once_with(root, state)
+            self.assertEqual(self.runner._score(root, state, "baseline"), [hit])
+            lookup.return_value.remote.assert_called_once()
+            gpu.return_value.spawn.assert_not_called()
+
+    def test_cpu_baseline_miss_and_forced_rerun_use_gpu(self):
+        for reuse in (True, False):
+            state = {
+                "experiment_id": "cpu", "baseline_model": "org/model", "baseline_revision": "a" * 40,
+                "eval_spec": {"seeds": [13], "tasks": ["gsm8k"], "limit": 5, "num_fewshot": 0,
+                              "batch_size": "auto", "apply_chat_template": True},
+                "results": {},
+            }
+            with patch.object(self.runner.release_app, "baseline_lookup_for") as lookup, patch.object(
+                self.runner, "_call", return_value={"seed": 13}
+            ) as gpu:
+                lookup.return_value.remote.return_value = None
+                self.runner._score(Path("unused"), state, "baseline", reuse_baseline=reuse)
+                self.assertEqual(lookup.call_count, int(reuse))
+                gpu.assert_called_once()
+                if reuse:
+                    self.assertEqual(lookup.return_value.remote.call_args.kwargs, gpu.call_args.kwargs)
 
     def test_training_logs_to_trackio_unless_disabled(self):
         from posttrain.layout import load_track

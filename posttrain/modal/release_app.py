@@ -81,7 +81,7 @@ image = (
     .add_local_dir(
         str(POSTTRAIN_DIR),
         remote_path=f"{CONTAINER_REPO_ROOT}/posttrain",
-        ignore=CONTAINER_MOUNT_IGNORE,
+        ignore=(*CONTAINER_MOUNT_IGNORE, "datasets/out"),
     )
 )
 
@@ -270,7 +270,8 @@ def _evaluate(
     tokenizer_revision: str = "",
     reuse_baseline: bool = True,
     checkpoint_path: str = "",
-) -> dict:
+    cache_only: bool = False,
+) -> dict | None:
     """lm-eval one model. A baseline at a pinned commit is cached on the runs volume under a key of
     every setting and the evaluator's files, and returned from there when ``reuse_baseline``.
 
@@ -332,6 +333,9 @@ def _evaluate(
             return {**cached, "cache": {"hit": True, "key": cache_path.stem}}
     elif model:
         print(f"baseline not cached: revision {model_revision or 'main'!r} is not a pinned commit")
+
+    if cache_only:
+        return None
 
     margs = _model_args(model_dir, model or None, base_model)
     model_args = {k: v for k, v in margs.items() if k != "kind"}
@@ -459,6 +463,20 @@ def remote_evaluate(**kwargs) -> dict:
 def remote_evaluate_judged(**kwargs) -> dict:
     """``_evaluate`` with the `llm-judge` secret, for task lists holding a judged task."""
     return _evaluate(**kwargs)
+
+
+@app.function(volumes={RUNS_PATH: runs_vol})
+def lookup_baseline(**kwargs) -> dict | None:
+    return _evaluate(cache_only=True, **kwargs)
+
+
+@app.function(volumes={RUNS_PATH: runs_vol}, secrets=[_judge_secret])
+def lookup_judged_baseline(**kwargs) -> dict | None:
+    return _evaluate(cache_only=True, **kwargs)
+
+
+def baseline_lookup_for(task_names: list[str]) -> modal.Function:
+    return lookup_judged_baseline if judged_tasks(task_names, load_benchmarks()) else lookup_baseline
 
 
 def evaluator_for(task_names: list[str]) -> modal.Function:

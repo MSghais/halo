@@ -81,6 +81,7 @@ from posttrain.layout import (  # noqa: E402
     checkout_relative,
     load_track,
     run_config_path,
+    training_files,
 )
 from posttrain.limits import parse_row_limit  # noqa: E402
 from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint  # noqa: E402
@@ -97,6 +98,7 @@ runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=Tru
 # Start without clearing the NGC entrypoint (Halo #223 maintainer: it already execs args).
 # If a run exits after the banner only, switch to .entrypoint([]).
 # Trackio is not in the Halo image; Transformers 5.24 TrackioCallback needs it.
+mount_configs = os.environ.get("POSTTRAIN_MOUNT_CONFIGS")
 image = (
     modal.Image.from_registry(TRACK.halo_image)
     .pip_install("trackio>=0.21.1,<1")
@@ -113,9 +115,13 @@ image = (
     .add_local_dir(
         str(POSTTRAIN_DIR),
         remote_path=f"{CONTAINER_REPO_ROOT}/posttrain",
-        ignore=CONTAINER_MOUNT_IGNORE,
+        ignore=(*CONTAINER_MOUNT_IGNORE, "datasets/out") if mount_configs else CONTAINER_MOUNT_IGNORE,
     )
 )
+
+if mount_configs:
+    for local_path in training_files(TRACK, mount_configs):
+        image = image.add_local_file(str(local_path), remote_path=f"{CONTAINER_REPO_ROOT}/{checkout_relative(local_path)}")
 
 app = modal.App(APP_NAME, image=image)
 
@@ -385,6 +391,22 @@ def _split_cache_dir(source, method, test_size, ratio, fields, seed, limits) -> 
     return None
 
 
+def _tokenization_cache(snapshot: Path, selection: dict | None) -> str | None:
+    """Namespace Halo's Arrow map cache by frozen split, image and pinned tokenizer."""
+    if not selection or selection["cache"] == "uncached":
+        return None
+    recipe = YAML(typ="safe").load(snapshot)
+    revision = recipe.get("model_revision")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision or ""):
+        return None
+    identity = [
+        TRACK.halo_image, selection["path"], recipe["model_name_or_path"], revision,
+        recipe.get("tokenizer_subfolder"), recipe.get("max_length"), recipe.get("chat_template"),
+    ]
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    return f"{HF_CACHE_PATH}/datasets/halo-maps/{digest}"
+
+
 def _materialize_row_limits(
     snapshot: Path, run_dir: Path | None, method: str, train_limit: str, heldout_limit: str,
 ) -> dict | None:
@@ -576,6 +598,11 @@ def remote_launch(
     data_selection = _materialize_row_limits(snapshot, run_dir, method, train_limit, heldout_limit)
     launched_config = str(snapshot)
     env = dict(os.environ)
+    token_cache = _tokenization_cache(snapshot, data_selection) if method == "sft" and not overrides else None
+    if token_cache:
+        hf_cache_vol.reload()
+        env["HF_DATASETS_CACHE"] = token_cache
+        print(f"Halo tokenization cache: {token_cache}")
     tracking = None
     if trackio:
         launched = run_dir / "config.trackio.yaml"
@@ -614,6 +641,7 @@ def remote_launch(
         "config": config_rel,
         "config_snapshot": str(snapshot),
         "data_selection": data_selection,
+        "tokenization_cache": token_cache,
         "launched_config": launched_config,
         "trackio": tracking,
         "trackio_run": trackio_run if trackio else None,
