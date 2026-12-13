@@ -11,7 +11,7 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -39,6 +39,7 @@ DOMAIN_LABELS = {
 # Answer types a program can compare against the gold.
 CHECKABLE = frozenset({"numeric", "short_text", "mcq", "python_literal", "span"})
 MIN_CONFIDENCE = 0.6
+TEMPLATE_SHARE = 0.8
 MANIFEST = "manifest.json"
 SCORES = "scores.jsonl"
 CLASSIFY_PROMPT = """Classify one training prompt. Domains:
@@ -168,11 +169,11 @@ def assign_roles(
                         "source_group": group, "classifier": dict(verdict), **scores, "role": role,
                         "drop_reason": "" if role != "drop" else "not_train_ok"})
     by_domain = defaultdict(list)
-    for i, (train_row, side) in enumerate(pairs):
+    for i, (_, side) in enumerate(pairs):
         by_domain[side["domain"]].append(i)
     core = [""] * len(pairs)
     for indexes in by_domain.values():
-        for i, text in zip(indexes, _strip_shared_lines([_prompt_text(pairs[i][0]) for i in indexes]), strict=True):
+        for i, text in zip(indexes, _strip_template_lines([_prompt_text(pairs[i][0]) for i in indexes]), strict=True):
             core[i] = text
     held = [i for i, r in enumerate(records) if r["role"] == "eval"]
     if held:
@@ -217,7 +218,7 @@ def build_split_files(
                        if r["role"] != "drop" and (side.get("source") or {}).get("license")})
     manifest = {
         "version": 1, "eval_train_policy": "never", "classifier": classifier, "eval_fraction": eval_fraction,
-        "created_at": datetime.now(timezone.utc).isoformat(), "licenses": licenses,
+        "created_at": datetime.now(UTC).isoformat(), "licenses": licenses,
         "rows": {path: data.count(b"\n") for path, data in files.items()},
         "roles": {f"{label}:{role}": n for (label, role), n in sorted(Counter((r["label"], r["role"]) for r in records).items())},
         "sha256": {path: hashlib.sha256(data).hexdigest() for path, data in files.items()},
@@ -340,11 +341,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                                   eval_fraction=args.eval_fraction)
         write_local(files, args.dest)
         manifest = json.loads(files[MANIFEST])
-        print(json.dumps({"roles": manifest["roles"], "rows": manifest["rows"], "usage": client.usage}, indent=2))
+        sys.stdout.write(json.dumps({"roles": manifest["roles"], "rows": manifest["rows"], "usage": client.usage}, indent=2) + "\n")
         return 0
     api = HfApi()
     repo_id = args.repo or f"{api.whoami()['name']}/halo-synth-domains"
-    print(publish_splits(api, repo_id, _read_local(args.src), private=not args.public))
+    sys.stdout.write(publish_splits(api, repo_id, _read_local(args.src), private=not args.public) + "\n")
     return 0
 
 

@@ -23,11 +23,11 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --domain NAME               catalog domain (required for compose/parse/train/experiment/baseline)
   --method NAME               sft (default), dpo, kto, grpo/offline (alias: offline), teacher-distill
   --data SOURCE               catalog (default) or synth
-  --synth-data-used MODE      none (default), train or train-eval: add the domain's synth
-                              train.jsonl to the catalog (HF) mix. train: synth rows train only and
-                              held-out loss stays on catalog rows; train-eval: synth rows are split
-                              like every source, so held-out loss covers HF and synth (sft /
-                              teacher-distill with --data catalog; not with a stack preset)
+  --synth-data-used MODE      none (default), only, train or train-eval (sft / teacher-distill;
+                              not with --data synth or a stack preset). only: synth train.jsonl
+                              alone, held-out loss on synth rows (same as --data synth). train /
+                              train-eval add it to the catalog (HF) mix: train keeps held-out loss
+                              on catalog rows; train-eval splits synth like every source
   --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
                               for insurance, banking, admin, fr_regulated. Qwen and Inkling cyber support budget presets.
@@ -69,6 +69,7 @@ Examples:
   bash posttrain/modal-commands.sh train --domain math --lr 1e-4 --lora-r 8 --steps 10
   bash posttrain/modal-commands.sh experiment --domain math --eval-tasks gsm8k --steps 20
   bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
+  bash posttrain/modal-commands.sh experiment --domain cyber --synth-data-used only --steps 50
   bash posttrain/modal-commands.sh experiment --domain code --synth-data-used train --steps 50
   bash posttrain/modal-commands.sh train --domain code --synth-data-used train-eval --steps 50
   bash posttrain/modal-commands.sh experiment --domain math --steps 100 \
@@ -399,11 +400,15 @@ else
 fi
 case "$synth_used" in
   none) ;;
-  train|train-eval)
+  only|train|train-eval)
     [[ "$data" == catalog && ( "$method" == sft || "$method" == teacher-distill ) ]] ||
       fail "--synth-data-used $synth_used adds synth rows to the catalog mix; it needs --data catalog with sft or teacher-distill"
-    [[ "$command" != models && "$command" != domains ]] || fail "--synth-data-used applies to compose/parse/train/experiment/baseline" ;;
-  *) fail "unsupported --synth-data-used: $synth_used (expected none, train, or train-eval)" ;;
+    [[ "$command" != models && "$command" != domains ]] || fail "--synth-data-used applies to compose/parse/train/experiment/baseline"
+    if [[ "$synth_used" == only ]]; then
+      data=synth
+      synth_used=none
+    fi ;;
+  *) fail "unsupported --synth-data-used: $synth_used (expected none, only, train, or train-eval)" ;;
 esac
 if [[ "$data" == synth && ( "$method" == dpo || "$method" == grpo/offline ) ]]; then
   fail "--data synth is only for sft / teacher-distill; $method already uses its synth export"

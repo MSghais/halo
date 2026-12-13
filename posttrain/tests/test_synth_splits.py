@@ -134,7 +134,7 @@ class SplitsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed after scoring"):
                 _read_local(Path(tmp))
         self.assertTrue(hub.created[0][1]["private"])
-        ops = {getattr(op, "path_in_repo"): op for op in hub.commits[0]["operations"]}
+        ops = {op.path_in_repo: op for op in hub.commits[0]["operations"]}
         self.assertEqual(type(ops["train/stale.jsonl"]).__name__, "CommitOperationDelete")
         self.assertEqual(type(ops["eval/finance.jsonl"]).__name__, "CommitOperationAdd")
         readme = ops["README.md"].path_or_fileobj.decode()

@@ -224,7 +224,15 @@ for mode in train train-eval; do
   grep -q "generated/ministral3-8b-instruct__math__sft__lora__synth-$mode.yaml" "$TEST_DIR/synth-$mode"
   grep -q 'would require datasets/out/synth/math/train.jsonl' "$TEST_DIR/synth-$mode"
 done
-for refused in "--method dpo --synth-data-used train" "--data synth --synth-data-used train" \
+bash "$HELPER" experiment --domain math --synth-data-used only --dry-run > "$TEST_DIR/synth-only" 2>&1
+grep -q 'compose .*--data synth' "$TEST_DIR/synth-only"
+grep -q 'generated/ministral3-8b-instruct__math__sft__lora.yaml' "$TEST_DIR/synth-only"
+if grep -q -- '--synth-mix\|datasets/prepare.py' "$TEST_DIR/synth-only"; then
+  echo '--synth-data-used only composed a mix or ran prepare' >&2
+  exit 1
+fi
+for refused in "--synth-data-used only --method dpo" "--data synth --synth-data-used only" \
+  "--method dpo --synth-data-used train" "--data synth --synth-data-used train" \
   "--synth-data-used bogus" "--preset sft-dpo --synth-data-used train"; do
   # shellcheck disable=SC2086
   if bash "$HELPER" experiment --domain insurance $refused --dry-run > "$TEST_DIR/synth-refused" 2>&1; then
