@@ -5,19 +5,21 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: ft-mistral
-- Model: mistralai/Ministral-3-8B-Instruct-2512-BF16
+- Track: ft-hf
+- Model: Qwen/Qwen4-35B-A3B
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
 - Best-use tracks: none yet
 - Team lead: @MSghais
-- Branch of the public fork that holds the final code: work
+- Branch of the public fork that holds the final code: ft-hf
 
 ## What changed and why
 
-Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Mistral
-files under `posttrain/tracks/mistral/`): catalog-driven Halo SFT configs for Ministral 3, with
-paste-ready mixes for `general` and `math`, plus French regulated-document packs. Training runs through Halo (`halo launch` / `torchrun`), not a separate trainer.
+Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Qwen
+files under `posttrain/tracks/qwen/`): Halo LoRA SFT for `Qwen/Qwen4-35B-A3B` on the cyber
+catalog mix. That cyber run is the intended scored checkpoint. Code, code-plus-cyber, and
+science runs stay experiments on this branch. Training runs through Halo (`halo launch` /
+`torchrun`), not a separate trainer.
 Measured results are not filled yet.
 
 ## Result
@@ -38,6 +40,8 @@ nothing
 ## Limits
 
 Path checks and domain iteration only so far. No prune/quantize claim. No final_review.
+Code, code-plus-cyber, and science are not submitted; code and science have no Halo train
+file yet (`halo_ready: false`).
 
 ## Acknowledgment
 
