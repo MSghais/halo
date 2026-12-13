@@ -70,6 +70,40 @@ fi
 grep -q 'dpo.jsonl' "$TEST_DIR/dpo-missing"
 
 : > "$MODAL_COMMAND_TEST_LOG"
+mkdir -p "$ROOT/posttrain/datasets/out/synth/code"
+printf '%s\n' \
+  '{"id":"t","prompt":[{"role":"user","content":"q"}],"completion":[{"role":"assistant","content":"ok"}],"label":true}' \
+  '{"id":"f","prompt":[{"role":"user","content":"q"}],"completion":[{"role":"assistant","content":"bad"}],"label":false}' \
+  > "$ROOT/posttrain/datasets/out/synth/code/kto.jsonl"
+bash "$HELPER" train --domain code --method kto --steps 5 --dry-run > "$TEST_DIR/kto-preview"
+grep -q 'compose .*--method kto' "$TEST_DIR/kto-preview"
+grep -q 'halo_app.py::launch .*--method kto' "$TEST_DIR/kto-preview"
+grep -q 'generated/ministral3-8b-instruct__code__kto__lora.yaml' "$TEST_DIR/kto-preview"
+if grep -q 'datasets/prepare.py' "$TEST_DIR/kto-preview"; then
+  echo 'kto unexpectedly ran prepare' >&2
+  exit 1
+fi
+
+: > "$MODAL_COMMAND_TEST_LOG"
+bash "$HELPER" experiment --domain code --method kto --dry-run > "$TEST_DIR/kto-experiment"
+grep -q 'tracks/mistral/evals/code.yaml' "$TEST_DIR/kto-experiment"
+if grep -q 'eval-spec is required' "$TEST_DIR/kto-experiment"; then
+  echo 'code experiment required --eval-spec despite code.yaml' >&2
+  exit 1
+fi
+# Resolve the default eval spec the same way the helper does (dry-run only prints the check).
+PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" "$ROOT/posttrain/.venv/bin/python" -c '
+from posttrain.experiments import load_eval_spec
+spec = load_eval_spec("'"$ROOT"'/posttrain/tracks/mistral/evals/code.yaml")
+assert spec["domain"] == "code" and "humaneval" in spec["tasks"], spec
+print("evaluation tasks: " + ", ".join(spec["tasks"]))
+' > "$TEST_DIR/kto-eval-tasks"
+grep -q 'humaneval' "$TEST_DIR/kto-eval-tasks"
+bash "$HELPER" experiment --track qwen --student qwen3.5-9b --domain code --method kto --dry-run \
+  > "$TEST_DIR/kto-experiment-qwen"
+grep -q 'tracks/qwen/evals/code.yaml' "$TEST_DIR/kto-experiment-qwen"
+
+: > "$MODAL_COMMAND_TEST_LOG"
 printf '%s\n' '{"id":"g1","prompt":[{"role":"user","content":"1+1"}],"completions":[[{"role":"assistant","content":"2"}],[{"role":"assistant","content":"3"}]],"rewards":[1.0,0.0]}' \
   > "$ROOT/posttrain/datasets/out/synth/math/grpo_offline.jsonl"
 bash "$HELPER" train --domain math --method grpo/offline --steps 5 --dry-run > "$TEST_DIR/grpo-preview"

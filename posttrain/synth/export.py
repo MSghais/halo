@@ -15,7 +15,7 @@ from posttrain.synth.check import check_template_answer, gold_answer, is_checkab
 from posttrain.synth.log import log
 from posttrain.synth.writer import OUT_ROOT
 
-EXPORT_NAMES = ("dpo", "grpo_offline", "prompts", "traces", "enriched")
+EXPORT_NAMES = ("dpo", "grpo_offline", "kto", "prompts", "traces", "enriched")
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -183,6 +183,14 @@ def build_dpo_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
     return rows
 
 
+def _binary_label(attempt: Mapping[str, Any], verdict: str | None) -> bool:
+    """Program reward for one attempt: same rule as offline GRPO, as a bool."""
+    check = attempt.get("check") or {}
+    if verdict is None:
+        return bool(attempt.get("kept")) or bool(check.get("ok"))
+    return verdict == "match" and check.get("ok") is True
+
+
 def build_grpo_offline_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Offline GRPO: all samples for an id with binary rewards from the check gate."""
     rows: list[dict[str, Any]] = []
@@ -198,12 +206,7 @@ def build_grpo_offline_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[s
             if not text.strip():
                 continue
             completions.append(_assistant_turn(text))
-            check = attempt.get("check") or {}
-            if verdict is None:
-                ok = bool(attempt.get("kept")) or bool(check.get("ok"))
-            else:
-                ok = verdict == "match" and check.get("ok") is True
-            rewards.append(1.0 if ok else 0.0)
+            rewards.append(1.0 if _binary_label(attempt, verdict) else 0.0)
         # Size-1 groups have no GRPO learning signal.
         if len(completions) < 2:
             continue
@@ -216,6 +219,33 @@ def build_grpo_offline_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[s
         }
         row.update(_meta_from_side(head))
         rows.append(row)
+    return rows
+
+
+def build_kto_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """KTO: one unpaired {prompt, completion, label} per non-empty checked completion.
+
+    Uses the same program verdicts as offline GRPO and skips unverifiable ids. Size-1
+    groups are kept (KTO does not need a contrast pair).
+    """
+    rows: list[dict[str, Any]] = []
+    for rid, attempts in group_by_id(sidecar).items():
+        attempts = sorted(attempts, key=lambda a: int(a.get("sample") or 0))
+        verdicts = [_answer_verdict(a) for a in attempts]
+        if not attempts or "unverifiable" in verdicts:
+            continue
+        for attempt, verdict in zip(attempts, verdicts, strict=True):
+            text = str(attempt.get("assistant") or "")
+            if not text.strip():
+                continue
+            row = {
+                "id": rid,
+                "prompt": _user_prompt(attempt),
+                "completion": _assistant_turn(text),
+                "label": _binary_label(attempt, verdict),
+            }
+            row.update(_meta_from_side(attempt))
+            rows.append(row)
     return rows
 
 
@@ -429,6 +459,7 @@ def write_exports(
     builders = {
         "dpo": build_dpo_rows,
         "grpo_offline": build_grpo_offline_rows,
+        "kto": build_kto_rows,
         "prompts": build_prompts_rows,
         "traces": build_traces_rows,
     }
@@ -438,7 +469,14 @@ def write_exports(
         path = out_dir / f"{name}.jsonl"
         n = write_jsonl(path, built)
         summary["exports"][name] = {"path": str(path), "rows": n}
-        log(f"export {name}: {n} rows → {path}")
+        if name == "kto":
+            n_true = sum(1 for row in built if row.get("label") is True)
+            n_false = n - n_true
+            summary["exports"][name]["n_true"] = n_true
+            summary["exports"][name]["n_false"] = n_false
+            log(f"export kto: {n} rows (true={n_true} false={n_false}) → {path}")
+        else:
+            log(f"export {name}: {n} rows → {path}")
     enriched = build_enriched_rows(train, rows)
     enriched_path = out_dir / "enriched.jsonl"
     n_enriched = write_jsonl(enriched_path, enriched)

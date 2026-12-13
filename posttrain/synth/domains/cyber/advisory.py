@@ -179,7 +179,12 @@ def build_advisory_seeds(
     def stream(task: str) -> Iterator[dict[str, Any] | None]:
         queue = list(pairs)
         rng.shuffle(queue)
+        # CVEs sharing one advisory description would give near-duplicate questions; the release refuses them.
+        described: set[tuple[str, str]] = set()
         for advisory, vuln in queue:
+            if (advisory.url, vuln.description) in described:
+                continue
+            described.add((advisory.url, vuln.description))
             if task == "cvss_score":
                 yield cvss_score_seed(advisory, vuln, rng)
             else:

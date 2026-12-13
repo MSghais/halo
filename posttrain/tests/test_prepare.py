@@ -707,6 +707,194 @@ class ComposeOfflineGRPO(unittest.TestCase):
             self.assertIn("need ≥2", str(ctx.exception))
 
 
+class ComposeKTO(unittest.TestCase):
+    def _load_compose(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "compose_config_kto_under_test",
+            POSTTRAIN / "scripts" / "compose_config.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_kto_weights_and_single_label_refusal(self) -> None:
+        mod = self._load_compose()
+        self.assertEqual(mod.TEMPLATE_NAMES["kto"], "kto_base.yaml")
+        desirable, undesirable = mod.kto_label_weights(16, 1)
+        self.assertEqual(desirable, 1.0)
+        self.assertEqual(undesirable, 16.0)
+        ratio = desirable * 16 / (undesirable * 1)
+        self.assertGreaterEqual(ratio, mod.KTO_WEIGHT_RATIO_MIN)
+        self.assertLessEqual(ratio, mod.KTO_WEIGHT_RATIO_MAX)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            datasets_dir = Path(tmp)
+            out = datasets_dir / "out" / "synth" / "code"
+            out.mkdir(parents=True)
+            (out / "kto.jsonl").write_text(
+                json.dumps(
+                    {
+                        "id": "a",
+                        "prompt": [{"role": "user", "content": "q"}],
+                        "completion": [{"role": "assistant", "content": "a"}],
+                        "label": True,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(mod, "DATASETS_DIR", datasets_dir):
+                with self.assertRaises(ValueError) as ctx:
+                    mod.resolve_synth_export("code", "kto")
+            self.assertIn("single label", str(ctx.exception))
+
+    def test_kto_compose_sets_weights_from_counts(self) -> None:
+        mod = self._load_compose()
+        catalog = {
+            "domains": {
+                "code": {
+                    "halo_ready": False,
+                    "halo_dataset": None,
+                    "train_sources": [],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [],
+        }
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "mistral" / "configs"
+        track.name = "mistral"
+        with tempfile.TemporaryDirectory() as tmp:
+            datasets_dir = Path(tmp)
+            out = datasets_dir / "out" / "synth" / "code"
+            out.mkdir(parents=True)
+            rows = []
+            for i in range(16):
+                rows.append(
+                    json.dumps(
+                        {
+                            "id": f"t{i}",
+                            "prompt": [{"role": "user", "content": "q"}],
+                            "completion": [{"role": "assistant", "content": "ok"}],
+                            "label": True,
+                        }
+                    )
+                )
+            rows.append(
+                json.dumps(
+                    {
+                        "id": "f0",
+                        "prompt": [{"role": "user", "content": "q"}],
+                        "completion": [{"role": "assistant", "content": "bad"}],
+                        "label": False,
+                    }
+                )
+            )
+            (out / "kto.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+            with mock.patch.object(mod, "DATASETS_DIR", datasets_dir), mock.patch.object(
+                mod, "resolve_synth_export", return_value="posttrain/datasets/out/synth/code/kto.jsonl"
+            ), mock.patch.object(
+                mod,
+                "load_models",
+                return_value={
+                    "students": {
+                        "ministral3-8b-instruct": {
+                            "model_name_or_path": "mistralai/Ministral-3-8B-Instruct-2512",
+                            "tokenizer_family": "mistral",
+                        }
+                    }
+                },
+            ), mock.patch.object(mod, "domain_eval_benchmarks", return_value=[]), mock.patch.object(
+                mod, "rewrite_dataset_paths", side_effect=lambda value, track: value
+            ):
+                cfg, meta, stem = mod.compose_payload(
+                    method="kto",
+                    domain_id="code",
+                    student_id="ministral3-8b-instruct",
+                    teacher_id=None,
+                    catalog=catalog,
+                    track=track,
+                )
+        self.assertEqual(cfg["desirable_weight"], 1.0)
+        self.assertEqual(cfg["undesirable_weight"], 16.0)
+        self.assertEqual(cfg["per_device_train_batch_size"], 2)
+        self.assertEqual(cfg["loss_type"], "kto")
+        self.assertEqual(meta["kto_labels"], {"n_true": 16, "n_false": 1})
+        self.assertEqual(stem, "ministral3-8b-instruct__code__kto__lora")
+
+    def test_kto_refuses_missing_template_on_gemma(self) -> None:
+        mod = self._load_compose()
+        catalog = {
+            "domains": {
+                "code": {
+                    "halo_ready": False,
+                    "halo_dataset": None,
+                    "train_sources": [],
+                    "eval_benchmarks": [],
+                }
+            },
+            "entries": [],
+        }
+        track = mock.Mock()
+        track.configs_dir = POSTTRAIN / "tracks" / "gemma" / "configs"
+        track.name = "gemma"
+        with tempfile.TemporaryDirectory() as tmp:
+            datasets_dir = Path(tmp)
+            out = datasets_dir / "out" / "synth" / "code"
+            out.mkdir(parents=True)
+            (out / "kto.jsonl").write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "id": "t",
+                                "prompt": [{"role": "user", "content": "q"}],
+                                "completion": [{"role": "assistant", "content": "ok"}],
+                                "label": True,
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "id": "f",
+                                "prompt": [{"role": "user", "content": "q"}],
+                                "completion": [{"role": "assistant", "content": "bad"}],
+                                "label": False,
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(mod, "DATASETS_DIR", datasets_dir), mock.patch.object(
+                mod, "resolve_synth_export", return_value="posttrain/datasets/out/synth/code/kto.jsonl"
+            ), mock.patch.object(
+                mod,
+                "load_models",
+                return_value={
+                    "students": {
+                        "gemma4-e2b-it": {
+                            "model_name_or_path": "google/gemma-4-E2B-it",
+                            "tokenizer_family": "gemma4-e2b-it",
+                        }
+                    }
+                },
+            ), mock.patch.object(mod, "domain_eval_benchmarks", return_value=[]):
+                with self.assertRaises(ValueError) as ctx:
+                    mod.compose_payload(
+                        method="kto",
+                        domain_id="code",
+                        student_id="gemma4-e2b-it",
+                        teacher_id=None,
+                        catalog=catalog,
+                        track=track,
+                    )
+        self.assertIn("kto_base.yaml", str(ctx.exception))
+
+
 class ComposeTeacherDistill(unittest.TestCase):
     def _load_compose(self):
         import importlib.util

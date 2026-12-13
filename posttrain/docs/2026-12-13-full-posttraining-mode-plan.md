@@ -155,3 +155,135 @@ one day. The version that fits:
 - the per-stage card, with online GRPO and distillation listed as not run.
 
 Every number in the card comes from a run that can be pointed to; a missing eval stays empty.
+
+## Audit (added 2026-12-13, later the same day)
+
+The sections above stay as first written. This audit checks them, and the Cursor plan "Posttrain
+modes pipeline" built from them, against the code and the live sidecars. Where they disagree, this
+audit wins.
+
+KTO counts were recomputed from every `datasets/out/synth/*/sidecar.jsonl` with `_answer_verdict`
+and the reward rule of `build_grpo_offline_rows`, one row per non-empty completion, size-1 groups
+kept, unverifiable ids skipped. The `wc -l` counts in the synth table above predate later synth runs
+and no longer match the sidecars.
+
+### Claims that hold
+
+| Claim | Evidence |
+| --- | --- |
+| `_run_stack` is already the chain: exactly two stages, SFT or teacher-distill → DPO or offline GRPO, merge between | `modal/experiment_app.py` `_parse_stages`, `_run_stack` |
+| The runner writes `training-config-stage-<n>.yaml` and `comparison.json` keys `base_to_intermediate` / `intermediate_to_final` | `modal/experiment_app.py` (stage files; comparison keys) |
+| The card reads only the final `training-config.yaml` and joins stage names into one label | `scripts/build_model_card.py` `build` |
+| The `sft-dpo` preset exists | `tracks/mistral/presets/insurance.yaml` |
+| KTO needs per-device batch > 1; the Qwen recipe is the starting point | `agent-docs/training-methods/preference/kto.md`, `examples/preference/qwen3_5/kto-qwen3.5-9b-kto-mix-14k.yaml` |
+| Synth DPO is empty in every domain | every `dpo.jsonl` has 0 rows |
+| A domain with no lm-eval task is refused as an experiment | `experiments.py` `load_eval_spec` |
+| `cyber_*`, `chemistry` and `coding_python` are not catalog domains, so compose cannot see them | `datasets/catalogs/catalog.yaml` includes |
+| `cyber_vuln_dpo` needs a checker before conversion | `datasets/catalogs/cyber/entries.yaml` notes; the field is `halo_ready: false` (no `include_in_halo` field exists) |
+
+### Findings that change the plan
+
+**A1. Physics has no KTO data.** The "45 rows" came from `physics/grpo_offline.jsonl`, written
+Dec 9 by older code: 39 of its 45 rows are size-1 groups, which `build_grpo_offline_rows` now drops.
+The live `physics/sidecar.jsonl` holds one id and yields 0 KTO rows (`.prev_sidecar.jsonl` would give
+31 true / 10 false, but it is not the live file). `resolve_synth_export` also refuses that stale
+`grpo_offline.jsonl`, so a physics `grpo/offline` compose fails today.
+
+**A2. KTO rows live in cyber and code.**
+
+| Synth folder | Catalog domain | KTO true / false | lm-eval eval |
+| --- | --- | ---: | --- |
+| `cyber_cve` | no | 335 / 34 | — |
+| `cyber_controls` | no | 294 / 15 | — |
+| `cyber_advisory` | no | 188 / 36 | — |
+| `cyber_attack` | no | 148 / 57 | — |
+| `code` | yes | 98 / 6 | `humaneval`, `mbpp` |
+| `cyber` | yes | 0 / 0 (all ids unverifiable) | `cti_mcq`, `secqa_v2`, `cybermetric_2000`, … |
+| `general_worker` | yes | 8 / 8 | none (Harbor only) |
+| `coding_python` | no | 4 / 8 | — |
+| `chemistry` | no | 5 / 2 | — |
+| `physics` (live) | yes | 0 / 0 | yes |
+
+`code` is the only domain with rows, a catalog id and lm-eval tasks. Cyber has the most rows, but in
+subfolders compose cannot reach; using them means merging the `cyber_*` KTO rows into
+`synth/cyber/kto.jsonl`, as `scripts/cyber_mix.py` does for SFT. Cyber eval specs exist only on the
+`qwen` and `inkling` tracks (`tracks/qwen/evals/cyber*.yaml`); the manifest track is `ft-mistral`,
+which has none.
+
+**A3. Labels are lopsided.** `code` is about 16:1 and `cyber_cve` about 10:1 true to false. TRL's
+KTO guidance keeps `desirable_weight · n_true / (undesirable_weight · n_false)` between 1 and 4/3, so
+the Qwen recipe's fixed weights would be off by an order of magnitude. Compose sets the weights from
+the export's label counts, and the card shows the counts. At 98 / 6 the teacher nearly always passes,
+so expect a small effect on `code`.
+
+**A4. Self-distillation at `max_length: 2048` on OpenR1 would crash.** The text path tokenizes every
+row at prep and an over-length row raises; OpenR1 rows are long R1 traces, and Halo's own recipe uses
+`max_length: 16384`. `--train-limit` does not help, since the first rows are already long.
+Self-distillation is deferred until a length-filtered OpenR1 conversion exists.
+
+**A5. Test gap.** The KTO tests need a case where a size-1 checked group still yields a row: KTO does
+not need groups, which is why it gets more rows than GRPO here.
+
+### Revised Cursor plan
+
+```markdown
+---
+name: Posttrain modes pipeline
+overview: Add a KTO export and a KTO single-method mode on domains whose live sidecars yield rows, and make the existing two-stage experiment card describe every stage. Self-distillation, a third stage, SMPO and online GRPO are deferred.
+todos:
+  - id: pipeline-card
+    content: Render each existing stack stage and the two stored comparison blocks on the model card.
+    status: pending
+  - id: kto-export
+    content: Add build_kto_rows and kto.jsonl to synth export (one row per checked completion, size-1 groups included), with label counts in the export log.
+    status: pending
+  - id: kto-method
+    content: Wire KTO through Mistral and Qwen templates, compose_config (weights from label counts), halo_app parse_config, and modal-commands. First target domain is code (catalog domain, humaneval/mbpp).
+    status: pending
+  - id: kto-cyber
+    content: Optional. Merge cyber_* KTO rows into synth/cyber/kto.jsonl beside cyber_mix, and run on the qwen track, whose cyber eval specs exist.
+    status: pending
+  - id: self-distill-method
+    content: Deferred. OpenR1 rows exceed max_length 2048 and the self-distill prep raises on an over-length row; needs a length-filtered OpenR1 conversion first.
+    status: cancelled
+isProject: false
+---
+
+## Changes from the previous version
+- Self-distillation is deferred (A4): no template, no compose mapping, no parser branch.
+- The KTO target moves from physics to code (A1, A2).
+- KTO weights come from the export's label counts, not the Qwen recipe constants (A3).
+- Cyber KTO is optional and needs a merge into synth/cyber plus a track with a cyber eval spec (A2).
+- Order: card first (it improves the existing sft-dpo / sft-grpo runs), then KTO.
+
+## Pipeline card
+When more than one training-config-stage-<n>.yaml is present: one section per stage (method,
+adapter, the hyperparameters already listed for a single run, that stage's dataset table through
+describe_dataset); the results keep the base-versus-final table and add the stored
+base_to_intermediate and intermediate_to_final blocks with the same metric rules. A missing block
+stays absent. No new stage.json; meta.stages carries method and adapter, the stage YAML the rest.
+
+## KTO export
+build_kto_rows beside build_grpo_offline_rows: same verdicts, same skip on unverifiable, one row per
+non-empty completion, size-1 groups kept. Columns: prompt (the user turn), completion (one assistant
+turn), label (verdict == match and check.ok is True). Register in EXPORT_NAMES and the write_exports
+builders; log n_true / n_false.
+
+## KTO method
+Template from the track's dpo_base.yaml plus beta, loss_type: kto, per-device train and eval batch 2.
+Compose maps kto → kto in SYNTH_EXPORT_METHODS, refuses an empty file or one with a single label, and
+sets desirable_weight / undesirable_weight so desirable_weight·n_true / (undesirable_weight·n_false)
+lands in [1, 4/3]. Add the kto branch to _halo_parser_dataclasses (KTOScriptArguments + KTOConfig) and
+a prepare_method_data case in modal-commands.sh. Gemma and Inkling refuse kto with a message naming
+the missing template.
+Run: bash posttrain/modal-commands.sh experiment --method kto --domain code
+
+## Tests
+- build_kto_rows: a [0, 1] group gives two rows with those labels; a size-1 checked group gives one
+  row; an unverifiable group gives none; write_exports writes kto.jsonl.
+- Compose: kto resolves kto.jsonl, refuses an empty or single-label file, and sets weights inside
+  the band for a 16:1 fixture.
+- parse_config accepts kto and still rejects an unknown method (self-distill included).
+- Card fixture with two stage YAMLs and both comparison blocks renders two stage sections and both
+  deltas.
+```
