@@ -15,6 +15,8 @@ from typing import Any, Protocol
 from huggingface_hub.utils import RepositoryNotFoundError
 
 from posttrain.synth.config import PublishSettings, apply_cli_overrides, load_config
+from posttrain.synth.domains.admin import validate_admin_release
+from posttrain.synth.domains.insurance.release import validate_insurance_release
 from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports, write_jsonl
 from posttrain.synth.log import log
 from posttrain.synth.merge import merge_train_and_sidecar, write_merged_domain
@@ -734,6 +736,9 @@ def publish_domain(
     """
     if not settings.enabled:
         return {"status": "skipped", "reason": "publish.enabled is false"}
+    expected_mode = domain_spec(domain).get("mode")
+    if domain in {"insurance", "general_worker", "math", "cyber_controls"} and mode != expected_mode:
+        raise ValueError(f"{domain} requires --mode {expected_mode}")
     if mode != "template" and any(row.get("mode") == "template" for row in read_jsonl(sidecar_path)):
         raise ValueError("template sidecar rows require --mode template")
     env = env if env is not None else os.environ
@@ -774,6 +779,11 @@ def publish_domain(
             "merge": merge_info,
         }
     source_licenses = collect_source_licenses(sidecar_path)
+    resolve_card_license(source_licenses, allow_share_alike=settings.allow_share_alike)
+    if domain == "insurance":
+        validate_insurance_release(read_jsonl(train_path), read_jsonl(sidecar_path))
+    elif domain == "general_worker":
+        validate_admin_release(read_jsonl(train_path), read_jsonl(sidecar_path))
     if mode == "template" and not merge_info.get("merged"):
         checked = validate_template_release(domain, read_jsonl(train_path), read_jsonl(sidecar_path))
         write_jsonl(sidecar_path, checked)

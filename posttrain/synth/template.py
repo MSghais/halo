@@ -22,6 +22,7 @@ from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.controller import gate_template_row
 from posttrain.synth.decontam import EvalCorpus, check_question_contamination
+from posttrain.synth.domains.cyber.controls import check_control_explanation
 from posttrain.synth.domains.math.verification import incomplete_question
 from posttrain.synth.export import read_jsonl
 from posttrain.synth.lengths import TrainingTokenBudget
@@ -275,6 +276,8 @@ def generate_template(
             assistant, teachers, phash, check, hinted, controller = gate_template_row(
                 roles, cfg=cfg, question=question, gold=gold, domain=domain, factory=factory
             )
+            if domain == "cyber_controls" and check["ok"]:
+                check = check_control_explanation(question, assistant, check)
             if decontam is not None:
                 check["decontam"] = decontam
             if token_budget is not None:

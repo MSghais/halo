@@ -9,8 +9,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from posttrain.datasets.fr_regulated.build_examples import ABSENT_TOPICS, PERSONAS, parse_sections
+from posttrain.datasets.fr_regulated.build_examples import ABSENT_TOPICS, PERSONAS
 from posttrain.datasets.prepare import require_publishable_license
+from posttrain.synth.domains.insurance import evidence
 from posttrain.synth.meta import domain_spec, load_taxonomy, stamp_seed_meta
 from posttrain.websearch.sanitize import sanitize_markdown
 from posttrain.websearch.types import Page
@@ -193,19 +194,6 @@ def pages_conflict(pages: Sequence[Page]) -> bool:
     return bool(a and b and a.isdisjoint(b))
 
 
-def _topic_passage(text: str, topic: str, *, limit: int = 800) -> str:
-    body = (text or "").strip()
-    if not body:
-        return ""
-    needle = (topic or "").casefold()
-    lowered = body.casefold()
-    idx = lowered.find(needle) if needle else -1
-    if idx < 0:
-        return body[:limit]
-    start = max(0, idx - 120)
-    return body[start : start + limit].strip()
-
-
 def _stem_question(
     templates: Mapping[str, Any],
     *,
@@ -215,10 +203,11 @@ def _stem_question(
     topic: str,
     persona: str,
     seq: int,
+    excerpt: str,
 ) -> str:
     stems = templates.get(label_type) or [f"Question sur {topic} ({citation_id})"]
     stem = stems[seq % len(stems)]
-    absent = ABSENT_TOPICS.get(domain) or "un sujet hors extrait"
+    absent = evidence.absent_topic(excerpt, seq) if domain == "insurance" else ABSENT_TOPICS.get(domain, "un sujet hors extrait")
     return (
         stem.replace("{citation_id}", citation_id)
         .replace("{topic}", topic)
@@ -242,7 +231,7 @@ def _page_to_seed(
     body = sanitize_markdown(page.markdown or "")
     cid = f"WEB-{index + 1}"
     if label_type == "abstain":
-        passage = _topic_passage(body, topic) or body[:400] or "(aucun extrait utilisable)"
+        passage = evidence.web_passage(body, query) or "(aucun extrait utilisable)"
         excerpt = f"## {cid} — {page.title or 'page'}\n\n{passage}"
         support = ""
         personas = PERSONAS.get(domain) or ["agent"]
@@ -257,13 +246,13 @@ def _page_to_seed(
                 topic=topic,
                 persona=persona,
                 seq=index,
+                excerpt=excerpt,
             )
     else:
-        excerpt = f"## {cid} — {page.title or 'page'}\n\n{body}"
-        sections = parse_sections(excerpt)
-        support = sections[0]["span"] if sections else body.split("\n\n")[0][:400]
+        support = evidence.web_passage(body, query)
+        excerpt = f"## {cid} — {page.title or 'page'}\n\n{support}"
         persona = (PERSONAS.get(domain) or ["agent"])[0]
-        question = None
+        question = evidence.web_question(cid)
 
     seed = stamp_seed_meta(
         {

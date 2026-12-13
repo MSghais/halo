@@ -336,6 +336,7 @@ def run_grounded_chain(
     support_span: str,
     question: str | None,
     use_question_model: bool,
+    response_instruction: str = "",
 ) -> tuple[str, str, dict[str, dict[str, Any]], str]:
     """Question (optional) + assistant for a grounded seed. Returns question, assistant, teachers, hash."""
     teachers: dict[str, dict[str, Any]] = {}
@@ -369,6 +370,12 @@ def run_grounded_chain(
     elif label_type == "abstain":
         span_note = "Tu dois t'abstenir clairement faute d'information dans l'extrait."
 
+    if response_instruction:
+        span_note = response_instruction
+    document = f"Document:\n{excerpt}\n\nQuestion ({persona}): {q}"
+    if label_type == "answer" and support_span:
+        document += f"\n\nPassage justificatif:\n{support_span}"
+
     if split:
         reason_msgs = [
             {
@@ -382,7 +389,7 @@ def run_grounded_chain(
             },
             {
                 "role": "user",
-                "content": f"Document:\n{excerpt}\n\nQuestion ({persona}): {q}",
+                "content": document,
             },
         ]
         reasoning, teachers["reasoning"] = roles.call("reasoning", reason_msgs)
@@ -393,7 +400,7 @@ def run_grounded_chain(
                     "content": (
                         "À partir de l'extrait et du raisonnement, écris la réponse finale "
                         f"qui cite {citation_id}. Réponds uniquement par le texte de la réponse. "
-                        "Ne fabrique pas de citation absente du raisonnement."
+                        "Ne fabrique pas de citation absente du raisonnement. " + span_note
                     ),
                 },
                 {
@@ -423,7 +430,7 @@ def run_grounded_chain(
         },
         {
             "role": "user",
-            "content": f"Document:\n{excerpt}\n\nQuestion ({persona}): {q}",
+            "content": document,
         },
     ]
     text, teachers["reasoning"] = roles.call("reasoning", msgs)

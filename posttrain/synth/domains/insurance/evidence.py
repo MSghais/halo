@@ -71,3 +71,28 @@ def response_instruction(label: str, citation: str) -> str:
             "Précise brièvement quelle information manque, sans supposition ni résumé du contrat."
         )
     return "Refuse clairement la demande sans ajouter de décision, de donnée personnelle ni de procédure inventée."
+
+
+def web_question(citation: str) -> str:
+    """Supply an extractive task when a question teacher is not configured."""
+    return f"Quelles règles et conditions sont énoncées dans {citation} ? Cite les phrases pertinentes."
+
+
+def select_web_seeds(seeds: Sequence[dict[str, Any]], n: int) -> list[dict[str, Any]]:
+    """Reserve unsupported or duplicate slots for local documents."""
+    seen = set()
+    selected = []
+    abstentions = 0
+    for seed in seeds:
+        if not seed["source"].get("license"):
+            continue
+        if seed["label_type"] == "abstain":
+            if abstentions >= n // 5:
+                continue
+            abstentions += 1
+        passage = seed["excerpt"].partition("\n\n")[2].strip()
+        if not passage or passage == "(aucun extrait utilisable)" or passage in seen:
+            continue
+        seen.add(passage)
+        selected.append(seed)
+    return selected

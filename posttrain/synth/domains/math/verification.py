@@ -41,6 +41,27 @@ def _fraction(text: str) -> Fraction:
     return value / 100 if text.endswith("%") else value
 
 
+def _matrix(text: str) -> list[list[Fraction]] | None:
+    """Parse a rectangular rational array with an optional scalar multiplier."""
+    compact = re.sub(r"\s+", "", text).replace(r"\left(", "").replace(r"\right)", "")
+    compact = re.sub(r"\\begin\{array\}\{[clr]+\}", "[[", compact)
+    compact = compact.replace(r"\end{array}", "]]").replace("&", ",").replace("\\\\", "],[").replace(",[]]", "]")
+    match = re.fullmatch(rf"(?:\(?({_SCALAR})\)?\*?)?\[\[(.*?)\]\]", compact)
+    if not match:
+        return None
+    scale = match.group(1) or "1"
+    rows = [row.split(",") for row in match.group(2).split("],[")]
+    if len({len(row) for row in rows}) != 1 or any(
+        not re.fullmatch(_SCALAR, cell) for row in rows for cell in row
+    ):
+        return None
+    try:
+        multiplier = _fraction(scale)
+        return [[multiplier * _fraction(cell) for cell in row] for row in rows]
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
 def check_math_answer(assistant: str, gold: str, *, question: str) -> dict[str, Any]:
     """Require agreement of all scalar representations. Keep the symbolic gate for expressions."""
     check = check_template_answer(assistant, gold)
@@ -50,6 +71,14 @@ def check_math_answer(assistant: str, gold: str, *, question: str) -> dict[str, 
         return check
     reference = _plain(gold)
     final = _plain(check["final"])
+    matrix = _matrix(reference)
+    if matrix is not None:
+        ok = _matrix(final) == matrix
+        return {
+            **check, "ok": ok, "compare": "rational_matrix",
+            "verdict": "match" if ok else "mismatch",
+            "detail": "matrix_match" if ok else "matrix_mismatch",
+        }
     if not re.fullmatch(_SCALAR, reference):
         return check
     pair = _PAIR.fullmatch(final)
