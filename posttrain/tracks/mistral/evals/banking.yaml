@@ -7,4 +7,4 @@ seeds: [1234]
 limit: 0
 num_fewshot: 0
 apply_chat_template: true
-batch_size: auto
+batch_size: 32

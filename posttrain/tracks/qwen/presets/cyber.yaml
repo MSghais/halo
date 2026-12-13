@@ -4,3 +4,19 @@ presets:
   smoke: {steps: 10, train_limit: 32, heldout_limit: 8, eval_limit: 5}
   pilot: {steps: 100, train_limit: 128, heldout_limit: 16, eval_limit: 50}
   full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}
+  sft-kto:
+    adapter: lora
+    train_limit: full
+    heldout_limit: full
+    eval_limit: full
+    stages:
+      - {method: sft, data: catalog, steps: 0}
+      - {method: kto, data: synth, steps: 0}
+  sft-grpo:
+    adapter: lora
+    train_limit: full
+    heldout_limit: full
+    eval_limit: full
+    stages:
+      - {method: sft, data: catalog, steps: 0}
+      - {method: grpo/offline, data: synth, steps: 0}

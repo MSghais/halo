@@ -58,6 +58,7 @@ if str(DATASETS_DIR) not in sys.path:
     sys.path.insert(0, str(DATASETS_DIR))
 
 from catalog_lib import (  # noqa: E402
+    as_list,
     domain_eval_benchmarks,
     load_catalog,
     load_ready_sidecar,
@@ -65,9 +66,12 @@ from catalog_lib import (  # noqa: E402
     resolve_prepared_halo_dataset,
 )
 
-METHODS = ("sft", "teacher-distill", "dpo", "grpo/offline")
+METHODS = ("sft", "teacher-distill", "dpo", "kto", "grpo/offline")
 ADAPTERS = ("lora", "qlora", "full")
 FULL_FT_LEARNING_RATE = 1.0e-5
+# TRL KTO guidance: keep desirable_weight·n_true / (undesirable_weight·n_false) in [1, 4/3].
+KTO_WEIGHT_RATIO_MIN = 1.0
+KTO_WEIGHT_RATIO_MAX = 4.0 / 3.0
 _QUANT_KEYS = ("load_in_4bit", "load_in_8bit", "use_bnb_nested_quant")
 _LORA_KEYS = (
     "use_peft",
@@ -84,18 +88,35 @@ TEMPLATE_NAMES = {
     "sft": "sft_base.yaml",
     "teacher-distill": "distill_base.yaml",
     "dpo": "dpo_base.yaml",
+    "kto": "kto_base.yaml",
     "grpo/offline": "grpo_offline_base.yaml",
 }
 
 # Preference / offline methods that train on synth exports, not catalog chat mixes.
 SYNTH_EXPORT_METHODS = {
     "dpo": "dpo",
+    "kto": "kto",
     "grpo/offline": "grpo_offline",
 }
 
 # Chat methods that may take --data synth → train.jsonl.
 MESSAGE_SYNTH_METHODS = frozenset({"sft", "teacher-distill"})
+# Recipe-backed students (Qwen4) train SFT from the recipe file. Stage-two methods
+# start from the track template and keep these model settings from that recipe.
+_RECIPE_STAGE2_METHODS = frozenset({"kto", "grpo/offline"})
+_RECIPE_MODEL_KEYS = (
+    "text_only_model",
+    "tokenizer_subfolder",
+    "attn_implementation",
+    "moe_balancing",
+    "lora_r",
+    "lora_alpha",
+    "lora_target_modules",
+)
 DATA_SOURCES = ("catalog", "synth")
+# Add the domain's synth train.jsonl to the catalog mix: ``train`` keeps synth rows out of the
+# held-out split (Modal folds them into train), ``train-eval`` splits them like every source.
+SYNTH_MIXES = ("none", "train", "train-eval")
 
 
 def load_models(track: Track) -> dict:
@@ -112,11 +133,14 @@ def stem_for(
     method: str,
     teacher_id: str | None = None,
     adapter: str = "lora",
+    synth_mix: str = "none",
 ) -> str:
     parts = [student_id, domain, _method_slug(method)]
     if teacher_id:
         parts.append(teacher_id)
     parts.append(adapter)
+    if synth_mix != "none":
+        parts.append(f"synth-{synth_mix}")
     return "__".join(parts)
 
 
@@ -152,11 +176,29 @@ def load_template(method: str, track: Track) -> dict:
     return data
 
 
+def kto_label_weights(n_true: int, n_false: int) -> tuple[float, float]:
+    """Return ``(desirable_weight, undesirable_weight)`` so the label ratio lands in [1, 4/3]."""
+    if n_true < 1 or n_false < 1:
+        raise ValueError(
+            f"KTO needs both labels (true={n_true}, false={n_false}); "
+            "rebuild the export or pick another domain"
+        )
+    desirable = 1.0
+    undesirable = n_true / n_false
+    ratio = desirable * n_true / (undesirable * n_false)
+    if not (KTO_WEIGHT_RATIO_MIN <= ratio <= KTO_WEIGHT_RATIO_MAX):
+        raise ValueError(
+            f"KTO weight ratio {ratio} outside [{KTO_WEIGHT_RATIO_MIN}, {KTO_WEIGHT_RATIO_MAX}] "
+            f"for true={n_true} false={n_false}"
+        )
+    return desirable, undesirable
+
+
 def resolve_synth_export(domain_id: str, export_name: str) -> str:
     """Return the checkout-relative path of a non-empty synth method export.
 
     For ``grpo_offline``, every kept row must have at least two completions
-    (size-1 groups have no GRPO signal).
+    (size-1 groups have no GRPO signal). For ``kto``, both labels must appear.
     """
     path = DATASETS_DIR / "out" / "synth" / domain_id / f"{export_name}.jsonl"
     if not path.is_file():
@@ -165,6 +207,8 @@ def resolve_synth_export(domain_id: str, export_name: str) -> str:
             f"run: python -m posttrain.synth.export --domain {domain_id}"
         )
     n_rows = 0
+    n_true = 0
+    n_false = 0
     with path.open(encoding="utf-8") as handle:
         for line in handle:
             text = line.strip()
@@ -186,12 +230,48 @@ def resolve_synth_export(domain_id: str, export_name: str) -> str:
                         f"grpo_offline row {row.get('id')!r}: "
                         f"len(rewards)={len(rewards)} != len(completions)={len(completions)}"
                     )
+            elif export_name == "kto":
+                row = json.loads(text)
+                label = row.get("label")
+                if label is True:
+                    n_true += 1
+                elif label is False:
+                    n_false += 1
+                else:
+                    raise ValueError(
+                        f"kto row {row.get('id')!r} needs a bool label; got {label!r}"
+                    )
     if n_rows == 0:
         raise ValueError(
             f"empty synth export for domain {domain_id!r}: {path}; "
             f"run: python -m posttrain.synth.export --domain {domain_id}"
         )
+    if export_name == "kto" and (n_true < 1 or n_false < 1):
+        raise ValueError(
+            f"kto export for domain {domain_id!r} has a single label "
+            f"(true={n_true}, false={n_false}); need both. "
+            f"Rebuild: python -m posttrain.synth.export --domain {domain_id}"
+        )
     return checkout_relative(path)
+
+
+def count_kto_labels(path: Path) -> tuple[int, int]:
+    """Return ``(n_true, n_false)`` for a KTO JSONL file."""
+    n_true = 0
+    n_false = 0
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            text = line.strip()
+            if not text:
+                continue
+            label = json.loads(text).get("label")
+            if label is True:
+                n_true += 1
+            elif label is False:
+                n_false += 1
+            else:
+                raise ValueError(f"kto row needs a bool label; got {label!r}")
+    return n_true, n_false
 
 
 def resolve_checkout_path(raw: str | None, track: Track) -> str | None:
@@ -265,6 +345,7 @@ def compose_payload(
     track: Track,
     data: str = "catalog",
     adapter: str = "lora",
+    synth_mix: str = "none",
 ) -> tuple[dict, dict, str]:
     if method not in METHODS:
         raise ValueError(f"unsupported method: {method}; expected {METHODS}")
@@ -272,15 +353,18 @@ def compose_payload(
         raise ValueError(f"unsupported data source: {data!r}; expected {DATA_SOURCES}")
     if adapter not in ADAPTERS:
         raise ValueError(f"unsupported adapter: {adapter!r}; expected {ADAPTERS}")
+    if synth_mix not in SYNTH_MIXES:
+        raise ValueError(f"unsupported synth mix: {synth_mix!r}; expected {SYNTH_MIXES}")
+    if synth_mix != "none" and (data != "catalog" or method not in MESSAGE_SYNTH_METHODS):
+        raise ValueError(
+            f"--synth-mix {synth_mix} adds synth rows to a catalog mix; "
+            f"it needs --data catalog and one of {sorted(MESSAGE_SYNTH_METHODS)}"
+        )
 
     dom = _require_domain(catalog, domain_id)
     export_name = SYNTH_EXPORT_METHODS.get(method)
     if export_name is not None:
-        if data == "synth":
-            raise ValueError(
-                f"--data synth is only for sft / teacher-distill; "
-                f"{method} already uses datasets/out/synth/<domain>/{export_name}.jsonl"
-            )
+        # catalog and synth both name the method export. Stacks pass data: synth.
         halo_dataset = resolve_synth_export(domain_id, export_name)
     elif data == "synth":
         if method not in MESSAGE_SYNTH_METHODS:
@@ -310,6 +394,10 @@ def compose_payload(
             )
     if not halo_dataset:
         raise ValueError(f"domain {domain_id!r} has empty resolved halo_dataset")
+    synth_dataset = None
+    if synth_mix != "none":
+        synth_dataset = resolve_synth_export(domain_id, "train")
+        halo_dataset = [*as_list(halo_dataset), synth_dataset]
 
     models = load_models(track)
     student = _require_student(models, student_id)
@@ -328,26 +416,46 @@ def compose_payload(
     elif teacher_id:
         raise ValueError("--teacher is only valid with --method teacher-distill")
 
-    stem = stem_for(student_id, domain_id, method, teacher_id, adapter)
-    if recipe := student.get("sft_lora_recipe"):
-        if (method, adapter) != ("sft", "lora"):
-            raise ValueError(f"{student_id} supports only --method sft --adapter lora")
-        cfg = yaml.safe_load((REPO_ROOT / recipe).read_text(encoding="utf-8"))
-        if cfg["model_name_or_path"] != student["model_name_or_path"]:
-            raise ValueError(f"{recipe} does not match {student_id}")
-        # Keep the workshop schedule and one conversation per row for small samples.
-        cfg.update(
-            packing=False,
-            max_length=2048,
-            per_device_eval_batch_size=4,
-            gradient_accumulation_steps=4,
-            warmup_steps=2,
-            eval_strategy="epoch",
-            eval_on_start=True,
-        )
-        cfg.pop("eval_steps", None)
+    stem = stem_for(student_id, domain_id, method, teacher_id, adapter, synth_mix)
+    if recipe_path := student.get("sft_lora_recipe"):
+        recipe = yaml.safe_load((REPO_ROOT / recipe_path).read_text(encoding="utf-8"))
+        if recipe["model_name_or_path"] != student["model_name_or_path"]:
+            raise ValueError(f"{recipe_path} does not match {student_id}")
+        if (method, adapter) == ("sft", "lora"):
+            cfg = recipe
+            # Keep the workshop schedule and one conversation per row for small samples.
+            cfg.update(
+                packing=False,
+                max_length=2048,
+                per_device_eval_batch_size=4,
+                gradient_accumulation_steps=4,
+                warmup_steps=2,
+                eval_strategy="epoch",
+                eval_on_start=True,
+            )
+            cfg.pop("eval_steps", None)
+        elif method in _RECIPE_STAGE2_METHODS and adapter == "lora":
+            try:
+                cfg = load_template(method, track)
+            except FileNotFoundError as exc:
+                raise ValueError(
+                    f"track {track.name!r} has no template for method {method!r}: {exc}"
+                ) from exc
+            for key in _RECIPE_MODEL_KEYS:
+                if key in recipe:
+                    cfg[key] = recipe[key]
+        else:
+            raise ValueError(
+                f"{student_id} supports only --method sft --adapter lora, "
+                "or kto / grpo/offline with --adapter lora"
+            )
     else:
-        cfg = load_template(method, track)
+        try:
+            cfg = load_template(method, track)
+        except FileNotFoundError as exc:
+            raise ValueError(
+                f"track {track.name!r} has no template for method {method!r}: {exc}"
+            ) from exc
     apply_adapter(cfg, method=method, adapter=adapter)
     cfg["model_name_or_path"] = student["model_name_or_path"]
     cfg["dataset"] = rewrite_dataset_paths(halo_dataset, track)
@@ -355,6 +463,14 @@ def compose_payload(
         cfg["conversation_field"] = cfg.get("conversation_field") or "messages"
     else:
         cfg.pop("conversation_field", None)
+    kto_counts = None
+    if method == "kto":
+        kto_path = DATASETS_DIR / "out" / "synth" / domain_id / "kto.jsonl"
+        n_true, n_false = count_kto_labels(kto_path)
+        desirable, undesirable = kto_label_weights(n_true, n_false)
+        cfg["desirable_weight"] = desirable
+        cfg["undesirable_weight"] = undesirable
+        kto_counts = {"n_true": n_true, "n_false": n_false}
     cfg["output_dir"] = f"checkpoints/{stem}"
     cfg["run_name"] = stem
     cfg["report_to"] = "none"
@@ -370,6 +486,8 @@ def compose_payload(
 
     if teacher is not None:
         cfg["teacher_model"] = teacher["model_name_or_path"]
+    if synth_mix == "train" and not 0 < (cfg.get("test_size") or 0) < 1:
+        raise ValueError("--synth-mix train needs 0 < test_size < 1 in the recipe for the catalog held-out split")
 
     evals = domain_eval_benchmarks(catalog, domain_id)
     meta = {
@@ -380,6 +498,8 @@ def compose_payload(
         "method": method,
         "adapter": adapter,
         "data": data,
+        "synth_mix": synth_mix,
+        "synth_dataset": rewrite_dataset_paths(synth_dataset, track) if synth_dataset else None,
         "halo_dataset": cfg["dataset"],
         "eval_benchmarks": evals,
         "tokenizer_family": student.get("tokenizer_family"),
@@ -394,6 +514,8 @@ def compose_payload(
             "(train_policy: never). report_to is none."
         ),
     }
+    if kto_counts is not None:
+        meta["kto_labels"] = kto_counts
     return cfg, meta, stem
 
 
@@ -549,6 +671,7 @@ def cmd_compose(args: argparse.Namespace) -> int:
             track=track,
             data=args.data,
             adapter=args.adapter,
+            synth_mix=args.synth_mix,
         )
     except (ValueError, FileNotFoundError) as e:
         print(e, file=sys.stderr)
@@ -664,6 +787,12 @@ def main(argv: list[str] | None = None) -> int:
         default="catalog",
         choices=DATA_SOURCES,
         help="catalog mix (default) or synth train.jsonl for sft / teacher-distill",
+    )
+    compose_p.add_argument(
+        "--synth-mix",
+        default="none",
+        choices=SYNTH_MIXES,
+        help="add synth train.jsonl to the catalog mix: train (training split only) or train-eval (both splits)",
     )
 
     matrix_p = sub.add_parser(

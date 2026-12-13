@@ -152,6 +152,14 @@ class SeedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_advisory_seeds(advisories, n=2, tasks=["exploit_steps"])
 
+    def test_builder_uses_one_cve_per_shared_description(self):
+        advisory = _advisory()
+        [vuln] = advisory.vulns
+        twin = replace(vuln, cve_id="CVE-2025-40756", cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                       cvss_score=9.8)
+        seeds = build_advisory_seeds([replace(advisory, vulns=(vuln, twin))], n=10, tasks=["cvss_score"])
+        self.assertEqual(len(seeds), 1)
+
 
 class FakeClient:
     def __init__(self, hits, pages):

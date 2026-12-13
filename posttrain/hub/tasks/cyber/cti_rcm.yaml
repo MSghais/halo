@@ -1,6 +1,7 @@
 # CTI-Bench RCM (AI4Sec/cti-bench, config cti-rcm): map a CVE description to its CWE.
 # n_test=1000. Generative; score = last "CWE-<n>" in the answer equals GT.
 # Uses the dataset's own Prompt column (asks for the CWE id on the last line).
+# Stops only when a completion starts inventing the next item; its CWEs would win the last-match filter.
 task: cti_rcm
 dataset_path: AI4Sec/cti-bench
 dataset_name: cti-rcm
@@ -9,7 +10,7 @@ output_type: generate_until
 doc_to_text: "{{Prompt.strip()}}"
 doc_to_target: "{{GT.strip()}}"
 generation_kwargs:
-  until: []
+  until: ["Analyze the following CVE", "CVE Description:"]
   max_gen_toks: 512
   do_sample: false
   temperature: 0.0
@@ -26,4 +27,4 @@ metric_list:
     higher_is_better: true
     ignore_case: true
 metadata:
-  version: 1.0
+  version: 1.1

@@ -5,8 +5,9 @@ version: 1
 aliases:
   cybersecurity: cyber
 
-# Cyber evals with a Hub prompt column. CyberMetric loads from JSON files the Hub loader
-# cannot read, and the UltraCyber holdouts are agent tasks with no prompt text.
+# Cyber evals with a Hub prompt column. cybermetric_2000 is reported by
+# tracks/qwen/evals/cyber-heldout.yaml. Scenario tasks (cyber_access and the rest)
+# are seeded generators, not n-gram checks. UltraCyber holdouts have no prompt text.
 _cyber_evals: &cyber_evals
   - cti_mcq
   - cti_rcm
@@ -14,6 +15,7 @@ _cyber_evals: &cyber_evals
   - secqa_v2
   - mmlu_computer_security
   - wmdp_cyber
+  - cybermetric_2000
 
 domains:
   cyber_assessment:

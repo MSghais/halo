@@ -52,6 +52,7 @@ METHOD_COLUMNS: dict[str, tuple[str, ...]] = {
     "teacher-distill": ("messages",),
     "dpo": ("prompt", "chosen", "rejected"),
     "smpo": ("chosen", "rejected"),
+    "kto": ("prompt", "completion", "label"),
     "grpo/offline": ("prompt", "completions", "rewards"),
     "offline": ("prompt", "completions", "rewards"),
 }
