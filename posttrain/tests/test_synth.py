@@ -221,7 +221,7 @@ class ConfigTests(unittest.TestCase):
         for name in (
             "deepseek-v4-flash",
             "glm-5.4",
-            "minimax-m3.1-flash",
+            "minimax-m3",
             "inkling-2-small",
             "kimi-k3.1-pro",
             "deepseek-v3",
@@ -254,7 +254,8 @@ class ConfigTests(unittest.TestCase):
     def test_decisions_default_to_openrouter_and_another_family(self):
         cfg = load_config()
         judge, label = cfg.decisions.calls["judge"], cfg.decisions.calls["label"]
-        self.assertEqual((judge.model, judge.provider), ("glm-5.4", "openrouter"))
+        self.assertEqual((judge.model, judge.provider), ("gpt-5.4-mini", "openrouter"))
+        self.assertNotIn(judge.model, cfg.roles["teacher_pool"])
         self.assertEqual((label.model, label.provider), ("gpt-oss-safeguard-20b", "openrouter"))
         self.assertNotEqual(judge.model, cfg.roles["all"])
         self.assertEqual(cfg.decisions.temperature, 0.0)
@@ -286,7 +287,7 @@ class ConfigTests(unittest.TestCase):
             return FakeCompleter([])
 
         roles = open_roles(load_config(), factory=factory)
-        self.assertIn(("glm-5.4", "openrouter"), opened)
+        self.assertIn(("gpt-5.4-mini", "openrouter"), opened)
         self.assertIn(("gpt-oss-safeguard-20b", "openrouter"), opened)
         self.assertEqual(set(roles.decision_clients), {"judge", "label"})
         opened.clear()
@@ -300,7 +301,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_teacher_pool_and_student_limits(self):
         cfg = load_config()
-        self.assertEqual(cfg.roles["teacher_pool"], ["deepseek-v4-flash", "glm-5.4"])
+        self.assertEqual(cfg.roles["teacher_pool"], ["deepseek-v4-flash", "kimi-k3.1-pro", "glm-5.4", "minimax-m3"])
         self.assertTrue(cfg.limits.teacher_fallback)
         self.assertTrue(cfg.limits.critic_revise)
         self.assertEqual(cfg.limits.student_model, "inkling-2-small")
@@ -716,7 +717,7 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(side[0]["check"]["judge"]["verdict"], "supported")
         self.assertFalse(side[1]["kept"])
         self.assertEqual(side[1]["check"]["detail"], "judge_rejected")
-        self.assertEqual(side[0]["teachers"]["judge"]["name"], "glm-5.4")
+        self.assertEqual(side[0]["teachers"]["judge"]["name"], "gpt-5.4-mini")
         # The writer never grades its own row, and the judge runs deterministic with a schema.
         self.assertEqual(len(writer.calls), 2)
         self.assertEqual(judge.kwargs[0]["temperature"], 0.0)

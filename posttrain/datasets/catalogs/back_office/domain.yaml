@@ -1,5 +1,5 @@
 sector: finance
-description: Finance + accounting + French admin mix for the Nemotron track
+description: 'Back-office mix: finance filings QA, accounting instruction and French admin open-book'
 source: finance, accounting and admin domains (their prepared JSONL)
 train_sources:
 - ref: finance_nemotron_document_grounded

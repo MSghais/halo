@@ -5,6 +5,7 @@ includes:
 - aa_intelligence_v5
 - accounting
 - admin
+- back_office
 - banking
 - biology
 - code
@@ -23,7 +24,6 @@ includes:
 - language
 - math
 - medicine
-- nemotron_mix
 - physics
 - privacy
 - reasoning

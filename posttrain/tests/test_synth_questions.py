@@ -53,7 +53,7 @@ class QuestionTests(unittest.TestCase):
                 self.assertIn("judge", result)
 
     def test_no_self_review(self):
-        cfg = apply_cli_overrides(load_config(), question_model="glm-5.4")
+        cfg = apply_cli_overrides(load_config(), question_model="gpt-5.4-mini")
         roles = open_roles(cfg, factory=lambda spec, provider: Mock())
         with self.assertRaisesRegex(ValueError, "distinct"):
             generate_question(roles, question=ORIGINAL, domain="math")

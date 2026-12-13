@@ -21,6 +21,7 @@ checked on CPU only.
 | `finance` | NVIDIA SEC-filing document-grounded QA, rows ≤ 4,000 chars (about 11% kept, all ≤ 2,048 tokens) | MMLU accounting, micro, macro + BoolQ | `prepare.py --domain finance` |
 | `accounting` | Finance-Instruct-500k, rows ≤ 6,000 chars, MMLU accounting/economics test items dropped | MMLU professional accounting + BoolQ | `prepare.py --domain accounting` |
 | `admin` | French public-administration open-book pack (local JSONL) | `admin_fr` | none |
+| `back_office` | finance + accounting + admin files above, concatenated (about 80% accounting) | finance MMLU slices, BoolQ, `admin_fr`, French guard | run the finance and accounting prepares first |
 | `general_worker` | synth workplace tool traces only (`--data synth`) | CoworkerBench (Harbor, `agent_eval_app.py`) | `python -m posttrain.synth.generate tool_trace --domain general_worker` |
 
 ## Commands
