@@ -21,8 +21,13 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --student ID | --model ID   track registry ID (default ministral3-8b-instruct on mistral)
   --adapter NAME | --mode NAME   lora (default), qlora, or full; Modal emits --adapter
   --domain NAME               catalog domain (required for compose/parse/train/experiment/baseline)
-  --method NAME               sft (default), dpo, grpo/offline (alias: offline), teacher-distill
+  --method NAME               sft (default), dpo, kto, grpo/offline (alias: offline), teacher-distill
   --data SOURCE               catalog (default) or synth
+  --synth-data-used MODE      none (default), only, train or train-eval (sft / teacher-distill;
+                              not with --data synth or a stack preset). only: synth train.jsonl
+                              alone, held-out loss on synth rows (same as --data synth). train /
+                              train-eval add it to the catalog (HF) mix: train keeps held-out loss
+                              on catalog rows; train-eval splits synth like every source
   --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
                               for insurance, banking, admin, fr_regulated. Qwen and Inkling cyber support budget presets.
@@ -64,6 +69,9 @@ Examples:
   bash posttrain/modal-commands.sh train --domain math --lr 1e-4 --lora-r 8 --steps 10
   bash posttrain/modal-commands.sh experiment --domain math --eval-tasks gsm8k --steps 20
   bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
+  bash posttrain/modal-commands.sh experiment --domain cyber --synth-data-used only --steps 50
+  bash posttrain/modal-commands.sh experiment --domain code --synth-data-used train --steps 50
+  bash posttrain/modal-commands.sh train --domain code --synth-data-used train-eval --steps 50
   bash posttrain/modal-commands.sh experiment --domain math --steps 100 \
     --train-limit 1000 --heldout-limit 100 --eval-limit 50
   bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
@@ -74,8 +82,8 @@ Preset is a row/step budget (or a method stack), not LoRA vs full; --adapter / -
 selects the training mode. Trackio logging follows the apps' defaults. Trained checkpoints
 are pushed to Hugging Face by default (HALO_HF_PUSH=1); pass --no-hf-push to skip.
 For SFT / teacher-distill with --data catalog, a domain that is not halo_ready is converted
-with datasets/prepare.py first. DPO, grpo/offline, and --data synth skip prepare and require
-the matching file under datasets/out/synth/<domain>/. A stack preset owns methods, data and
+with datasets/prepare.py first. DPO, KTO, grpo/offline, and --data synth skip prepare and
+require the matching file under datasets/out/synth/<domain>/. A stack preset owns methods, data and
 per-stage steps; --method / --data / --steps are refused with it. Extra options after -- go
 to the app (e.g. --resume ID). Install with `uv sync` in posttrain/ and authenticate with Modal.
 EOF
@@ -97,11 +105,12 @@ run() {
 }
 
 config_stem() {
-  local method_slug="${1//\//-}" adapter="$2"
+  local method_slug="${1//\//-}" adapter="$2" suffix=""
+  [[ "$synth_used" == none ]] || suffix="__synth-$synth_used"
   if [[ "$1" == teacher-distill ]]; then
-    printf 'generated/%s__%s__%s__%s__%s.yaml' "$student" "$domain" "$method_slug" "$teacher" "$adapter"
+    printf 'generated/%s__%s__%s__%s__%s%s.yaml' "$student" "$domain" "$method_slug" "$teacher" "$adapter" "$suffix"
   else
-    printf 'generated/%s__%s__%s__%s.yaml' "$student" "$domain" "$method_slug" "$adapter"
+    printf 'generated/%s__%s__%s__%s%s.yaml' "$student" "$domain" "$method_slug" "$adapter" "$suffix"
   fi
 }
 
@@ -125,12 +134,22 @@ prepare_method_data() {
         "datasets/out/synth/${domain}/dpo.jsonl" \
         "run: python -m posttrain.synth.export --domain $domain"
       ;;
+    kto)
+      require_synth_export \
+        "datasets/out/synth/${domain}/kto.jsonl" \
+        "run: python -m posttrain.synth.export --domain $domain"
+      ;;
     grpo/offline)
       require_synth_export \
         "datasets/out/synth/${domain}/grpo_offline.jsonl" \
         "run: python -m posttrain.synth.export --domain $domain"
       ;;
     *)
+      if [[ "$synth_used" != none ]]; then
+        require_synth_export \
+          "datasets/out/synth/${domain}/train.jsonl" \
+          "run synth generate for domain $domain"
+      fi
       if [[ "$data" == synth ]]; then
         require_synth_export \
           "datasets/out/synth/${domain}/train.jsonl" \
@@ -161,6 +180,7 @@ prepare_method_data() {
 compose_one() {
   local method="$1" data="$2" adapter="$3"
   local compose_args=(compose --method "$method" --student "$student" --domain "$domain" --data "$data" --adapter "$adapter")
+  [[ "$synth_used" == none ]] || compose_args+=(--synth-mix "$synth_used")
   if [[ -n "$teacher" ]]; then
     compose_args+=(--teacher "$teacher")
   fi
@@ -233,6 +253,7 @@ adapter=lora
 adapter_set=0
 teacher=""
 data=catalog
+synth_used=none
 steps=""
 preset=""
 split_preset=""
@@ -257,7 +278,7 @@ eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed)
+    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed|--synth-data-used)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
@@ -267,6 +288,7 @@ while (( $# )); do
         --adapter|--mode) adapter="$2"; adapter_set=1 ;;
         --teacher) teacher="$2" ;;
         --data) data="$2" ;;
+        --synth-data-used) synth_used="$2" ;;
         --steps) steps="$2" ;;
         --split-preset) split_preset="$2" ;;
         --preset) preset="$2" ;;
@@ -360,8 +382,8 @@ case "$method" in
   offline) method=grpo/offline ;;
 esac
 case "$method" in
-  sft|dpo|grpo/offline|teacher-distill) ;;
-  *) fail "unsupported method: $method (expected sft, dpo, grpo/offline, or teacher-distill)" ;;
+  sft|dpo|kto|grpo/offline|teacher-distill) ;;
+  *) fail "unsupported method: $method (expected sft, dpo, kto, grpo/offline, or teacher-distill)" ;;
 esac
 case "$adapter" in
   lora|qlora|full) ;;
@@ -376,9 +398,18 @@ if [[ "$method" == teacher-distill ]]; then
 else
   [[ -z "$teacher" ]] || fail "--teacher is only valid with --method teacher-distill"
 fi
-if [[ "$data" == synth && ( "$method" == dpo || "$method" == grpo/offline ) ]]; then
-  fail "--data synth is only for sft / teacher-distill; $method already uses its synth export"
-fi
+case "$synth_used" in
+  none) ;;
+  only|train|train-eval)
+    [[ "$data" == catalog && ( "$method" == sft || "$method" == teacher-distill ) ]] ||
+      fail "--synth-data-used $synth_used adds synth rows to the catalog mix; it needs --data catalog with sft or teacher-distill"
+    [[ "$command" != models && "$command" != domains ]] || fail "--synth-data-used applies to compose/parse/train/experiment/baseline"
+    if [[ "$synth_used" == only ]]; then
+      data=synth
+      synth_used=none
+    fi ;;
+  *) fail "unsupported --synth-data-used: $synth_used (expected none, only, train, or train-eval)" ;;
+esac
 export POSTTRAIN_TRACK="$track"
 export POSTTRAIN_STUDENT="$student"
 export HALO_HF_PUSH="$hf_push"
@@ -450,6 +481,7 @@ if [[ -n "$preset" ]]; then
       "$preset" "$track" "$domain" "$steps" "$train_limit" "$heldout_limit" "$eval_limit"
   elif [[ "$preset_kind" == stack ]]; then
     [[ -z "$steps" ]] || fail "stack presets own per-stage steps; omit --steps"
+    [[ "$synth_used" == none ]] || fail "stack presets own their data; omit --synth-data-used"
     if [[ "$method" != sft || "$data" != catalog ]]; then
       fail "stack presets own methods and data; omit --method / --data"
     fi

@@ -1,5 +1,6 @@
 """Push a synth domain dataset to the Hugging Face Hub: its own repo, or one subset folder of a
-family repo (``halo-synth-<family>/<subset>/``) whose card lists every subset."""
+family repo (``halo-synth-<family>/<subset>/``) whose card lists every subset. A held-out eval file
+rides beside the train file as its own ``test`` config, never in ``default``."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from posttrain.synth.domains.admin import validate_admin_release
 from posttrain.synth.domains.insurance.release import validate_insurance_release
 from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports, write_jsonl
 from posttrain.synth.log import log
-from posttrain.synth.merge import merge_train_and_sidecar, write_merged_domain
+from posttrain.synth.merge import merge_train_and_sidecar, user_fingerprint, write_merged_domain
 from posttrain.synth.meta import domain_spec
 from posttrain.synth.release import validate_template_release
 from posttrain.synth.writer import OUT_ROOT
@@ -187,6 +188,10 @@ class HubLayout:
             raise ValueError("only a family subset carries a meta.json")
         return f"{self.subset}/{SUBSET_META}"
 
+    @property
+    def eval(self) -> str:
+        return self.export("eval.jsonl")
+
     def export(self, filename: str) -> str:
         return f"{self.subset}/{filename}" if self.subset else f"data/{filename}"
 
@@ -320,6 +325,29 @@ def append_local_with_hub(
     }
 
 
+def merge_eval_rows(
+    existing: Sequence[Mapping[str, Any]], new: Sequence[Mapping[str, Any]], train: Sequence[Mapping[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Published eval rows plus the new ones whose id and prompt are not there yet. Raises when a row
+    lacks ``train_policy: never`` or its prompt is a training prompt."""
+    merged = [dict(row) for row in existing]
+    ids, prints = {str(row["id"]) for row in merged}, {user_fingerprint(row) for row in merged}
+    skipped = 0
+    for row in new:
+        if str(row["id"]) in ids or user_fingerprint(row) in prints:
+            skipped += 1
+            continue
+        merged.append(dict(row))
+        ids.add(str(row["id"]))
+        prints.add(user_fingerprint(row))
+    if any(row.get("train_policy") != "never" for row in merged):
+        raise ValueError("every eval row must carry train_policy: never; score it with `splits score`")
+    leaked = prints & {user_fingerprint(row) for row in train}
+    if leaked:
+        raise ValueError(f"{len(leaked)} eval prompts are also training prompts; isolate them with `splits publish-domains`")
+    return merged, {"kept_existing": len(existing), "appended": len(merged) - len(existing), "skipped_dupes": skipped}
+
+
 def list_export_configs(out_dir: Path, layout: HubLayout | None = None) -> list[dict[str, Any]]:
     """Non-empty method exports as Hub dataset configs (skip empties to protect the viewer)."""
     layout = layout or HubLayout("")
@@ -368,7 +396,7 @@ def list_hub_configs(
     return configs
 
 
-def _yaml_configs_block(export_configs: Sequence[Mapping[str, Any]]) -> str:
+def _yaml_configs_block(export_configs: Sequence[Mapping[str, Any]], *, eval_rows: int = 0) -> str:
     lines = [
         "configs:",
         "- config_name: default",
@@ -385,14 +413,21 @@ def _yaml_configs_block(export_configs: Sequence[Mapping[str, Any]]) -> str:
                 f"    path: {cfg['hub_path']}",
             ]
         )
+    if eval_rows:
+        lines.extend(["- config_name: eval", "  data_files:", "  - split: test", f"    path: {HubLayout('').eval}"])
     return "\n".join(lines) + "\n"
 
 
-def _files_section(export_configs: Sequence[Mapping[str, Any]]) -> str:
+def _files_section(export_configs: Sequence[Mapping[str, Any]], *, eval_rows: int = 0) -> str:
     lines = [
         "## Files\n",
         "- `data/train.jsonl` — SFT kept rows only (`id`, `messages`). Config `default`, split `train`.",
     ]
+    if eval_rows:
+        lines.append(
+            f"- `{HubLayout('').eval}` — held-out prompts with a program-checkable `gold` ({eval_rows} rows). "
+            "Config `eval`, split `test`. **Never train on these rows** (`train_policy: never`)."
+        )
     blurb = {
         "dpo": "offline preference (ODP) pairs for DPO/SMPO",
         "grpo_offline": "offline GRPO groups (`completions` + `rewards`)",
@@ -518,12 +553,13 @@ def dataset_card(
     licenses: Sequence[str] | None = None,
     card_license: str | None = None,
     license_name: str | None = None,
+    eval_rows: int = 0,
 ) -> str:
     teacher_list = ", ".join(f"`{t}`" for t in teachers) if teachers else "(none)"
     lang_block = "- en\n- fr\n" if domain in {"insurance", "banking", "health_docs", "admin", "utilities", "fr_regulated"} else "- en\n"
     pretty = f"Halo Synth {domain.replace('_', ' ').title()}"
     exports = list(export_configs or ())
-    configs_yaml = _yaml_configs_block(exports)
+    configs_yaml = _yaml_configs_block(exports, eval_rows=eval_rows)
     license_line = card_license or "apache-2.0"
     license_name_line = _license_name_line(license_name)
     present = list(licenses or [])
@@ -585,7 +621,7 @@ def dataset_card(
         f"| Teachers | {teacher_list} |\n"
         f"| Sources | {source_note} |\n"
         f"{license_note}\n"
-        f"{_files_section(exports)}\n"
+        f"{_files_section(exports, eval_rows=eval_rows)}\n"
         "## Load\n\n"
         "```python\n"
         "from datasets import load_dataset\n\n"
@@ -636,6 +672,8 @@ def family_card(
         entries += [(f"{name}_{c['name']}", str(c["hub_path"])) for c in meta.get("configs") or []]
         for config_name, path in entries:
             lines += [f"- config_name: {config_name}", "  data_files:", "  - split: train", f"    path: {path}"]
+        if meta.get("eval_rows"):
+            lines += [f"- config_name: {name}_eval", "  data_files:", "  - split: test", f"    path: {name}/eval.jsonl"]
     eval_lines, notes = evaluation_card(evaluation) if evaluation is not None else ([], "")
     lines.extend(eval_lines)
     total = sum(int(m.get("rows") or 0) for m in ordered)
@@ -646,8 +684,9 @@ def family_card(
     for meta in ordered:
         name = str(meta["subset"])
         configs = [name, *(f"{name}_{c['name']}" for c in meta.get("configs") or [])]
+        configs += [f"{name}_eval"] if meta.get("eval_rows") else []
         table.append(
-            f"| `{name}` | `{meta['domain']}` | {meta.get('rows', 0)} | "
+            f"| `{name}` | `{meta['domain']}` | {meta.get('rows', 0)} | {meta.get('eval_rows', 0)} | "
             + ", ".join(f"`{c}`" for c in configs)
             + f" | {meta.get('source_note') or ''} | "
             + ", ".join(f"`{x}`" for x in meta.get("licenses") or [])
@@ -671,10 +710,12 @@ def family_card(
         "Config `default` joins every subset's SFT rows (`id`, `messages`); `<subset>` is one subset's SFT rows "
         "and `<subset>_<export>` its other formats (`prompts` for online RL, `grpo_offline`, `enriched`, `sidecar`). "
         "Each row's `topic`, `task_type`, `difficulty` and `answer_type` are in `enriched` and `sidecar`.\n\n"
+        "`<subset>_eval` (split `test`) holds held-out prompts with a program-checkable `gold`: **never train on "
+        "them** (`train_policy: never`); no eval prompt shares a source or a near-duplicate prompt with a training row.\n\n"
         "Each subset publishes on its own and **appends**: a run pulls that subset's rows, dedupes and republishes it.\n\n"
         "## Subsets\n\n"
-        "| Subset | Domain | Kept SFT rows | Configs | Sources | Licences |\n"
-        "| --- | --- | --- | --- | --- | --- |\n"
+        "| Subset | Domain | Kept SFT rows | Eval rows | Configs | Sources | Licences |\n"
+        "| --- | --- | --- | --- | --- | --- | --- |\n"
         + "\n".join(table) + "\n\n"
         f"Teachers: {', '.join(f'`{t}`' for t in teachers) or '(none)'}. "
         f"Source licences: {', '.join(f'`{x}`' for x in licenses) or '(none)'}; each row records its own at `source.license`.\n\n"
@@ -728,8 +769,10 @@ def publish_domain(
     api: HubApi | None = None,
     env: Mapping[str, str] | None = None,
     download: Downloader | None = None,
+    eval_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Upload train, non-empty method exports, sidecar, and a multi-config dataset card.
+    """Upload train, non-empty method exports, sidecar, an optional eval file (appended like train
+    and refused if a prompt is also a training prompt), and a multi-config dataset card.
 
     When ``settings.append`` is true and the domain already has rows on the Hub, pulls its train
     and sidecar, dedupe-appends the local run, rebuilds exports, then uploads the union. A family
@@ -777,6 +820,12 @@ def publish_domain(
         merge_info = {"merged": False, "append": True, "created": True}
 
     rows = count_jsonl_rows(train_path)
+    eval_rows, eval_stats = 0, None
+    if eval_path is not None:
+        published = settings.append and repo_exists(api, repo_id)
+        hub_eval = pull_hub_jsonl(repo_id, layout.eval, download=dl) if published else []
+        merged_eval, eval_stats = merge_eval_rows(hub_eval, read_jsonl(eval_path), read_jsonl(train_path))
+        eval_rows = write_jsonl(eval_path, merged_eval)
     if rows < 1:
         return {
             "status": "skipped",
@@ -805,11 +854,14 @@ def publish_domain(
         # Data before the card, so the card never names a file the repo lacks.
         _upload(api, layout, train_path, layout.train, f"halo-synth {domain} train ({rows} rows)")
         uploaded_exports = _upload_exports(api, layout, domain, hub_configs, settings, sidecar_path)
+        if eval_rows:
+            _upload(api, layout, eval_path, layout.eval, f"halo-synth {domain} eval ({eval_rows} rows)")
         own = {
             "subset": layout.subset,
             "domain": domain,
             "mode": mode,
             "rows": rows,
+            "eval_rows": eval_rows,
             "teachers": sorted(teachers),
             "source_note": source_note,
             "licenses": source_licenses,
@@ -849,7 +901,10 @@ def publish_domain(
             licenses=source_licenses,
             card_license=card_license,
             license_name=resolve_license_name(source_licenses, card_license),
+            eval_rows=eval_rows,
         )
+        if eval_rows:
+            _upload(api, layout, eval_path, layout.eval, f"halo-synth {domain} eval ({eval_rows} rows)")
         _publish_card(api, layout, out_dir, card, card_license, source_licenses, domain)
         _upload(api, layout, train_path, layout.train, f"halo-synth {domain} train ({rows} rows)")
         uploaded_exports = _upload_exports(api, layout, domain, hub_configs, settings, sidecar_path)
@@ -861,6 +916,8 @@ def publish_domain(
         "url": f"https://huggingface.co/datasets/{repo_id}",
         "exports": uploaded_exports,
         "n_kept": rows,
+        "eval_rows": eval_rows,
+        "eval_merge": eval_stats,
         "merge": merge_info,
     }
 

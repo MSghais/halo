@@ -133,6 +133,103 @@ class ModelCardTests(unittest.TestCase):
         self.assertIn("base_model_relation: finetune", card)
         self.assertNotIn("AutoPeftModel", card)
 
+    def test_stack_card_renders_stages_and_intermediate_deltas(self):
+        run_id = "final"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run(root, run_id)
+            sft_data = root / "sft.jsonl"
+            dpo_data = root / "dpo.jsonl"
+            sft_data.write_text('{"messages": []}\n', encoding="utf-8")
+            dpo_data.write_text(
+                '{"prompt": [], "chosen": [], "rejected": []}\n'
+                '{"prompt": [], "chosen": [], "rejected": []}\n',
+                encoding="utf-8",
+            )
+            meta = json.loads((root / "meta.json").read_text())
+            meta.update({
+                "base_model": "org/base",
+                "base_revision": "a" * 40,
+                "method": "dpo",
+                "adapter": "lora",
+                "artifact_kind": "merged",
+                "stages": [
+                    {"method": "sft", "adapter": "lora"},
+                    {"method": "dpo", "adapter": "lora"},
+                ],
+            })
+            (root / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            (root / "training-config-stage-0.yaml").write_text(
+                "model_name_or_path: org/base\n"
+                "use_peft: true\n"
+                "learning_rate: 2.0e-4\n"
+                f"dataset:\n- {sft_data}\n",
+                encoding="utf-8",
+            )
+            (root / "training-config-stage-1.yaml").write_text(
+                "model_name_or_path: /runs/sft/merged\n"
+                "use_peft: true\n"
+                "learning_rate: 5.0e-6\n"
+                "beta: 0.1\n"
+                f"dataset:\n- {dpo_data}\n",
+                encoding="utf-8",
+            )
+            (root / "training-config.yaml").write_text(
+                (root / "training-config-stage-1.yaml").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            comparison = _comparison(run_id)
+            mid = {
+                "per_seed": [{"seed": 1234, "baseline": 0.25, "trained": 0.5, "delta": 0.25}],
+                "baseline_mean": 0.25,
+                "trained_mean": 0.5,
+                "delta_mean": 0.25,
+            }
+            final = {
+                "per_seed": [{"seed": 1234, "baseline": 0.5, "trained": 0.75, "delta": 0.25}],
+                "baseline_mean": 0.5,
+                "trained_mean": 0.75,
+                "delta_mean": 0.25,
+            }
+            block = {
+                "schema": "halo-comparison/v1",
+                "seeds": [1234],
+                "repeats": 1,
+                "limited": False,
+                "settings": comparison["settings"],
+                "tasks": {
+                    "insurance_fr": {
+                        **comparison["tasks"]["insurance_fr"],
+                        "metrics": {"accuracy,none": mid},
+                    }
+                },
+            }
+            comparison["base_to_intermediate"] = block
+            comparison["intermediate_to_final"] = {
+                **block,
+                "tasks": {
+                    "insurance_fr": {
+                        **comparison["tasks"]["insurance_fr"],
+                        "metrics": {"accuracy,none": final},
+                    }
+                },
+            }
+            (root / "comparison.json").write_text(json.dumps(comparison), encoding="utf-8")
+            card = build(_card_args(root))
+        self.assertIn("## Pipeline stages", card)
+        self.assertIn("### Stage 1: Supervised fine-tuning (LoRA)", card)
+        self.assertIn("### Stage 2: Direct preference optimization (LoRA)", card)
+        self.assertIn("sft.jsonl", card)
+        self.assertIn("dpo.jsonl", card)
+        self.assertIn("0.0002", card)
+        self.assertIn("5e-06", card)
+        self.assertIn("### Base → after stage 1", card)
+        self.assertIn("### After stage 1 → final", card)
+        self.assertIn("0.5000", card)
+        self.assertIn("+0.2500", card)
+        # Outer base→final table still present.
+        self.assertIn("0.7500", card)
+
     def test_local_dataset_records_rows_and_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "train.jsonl"
@@ -150,6 +247,19 @@ class ModelCardTests(unittest.TestCase):
             long_name = hub_repo_name(dict(meta, student_id="a" * 100))
             self.assertLessEqual(len(long_name), 96)
             self.assertTrue(long_name.endswith(f"-{preset}"))
+
+    def test_data_sources_separate_hub_repos(self):
+        meta = {"student_id": "ministral3-8b-instruct", "domain": "cyber", "method": "sft", "adapter": "lora"}
+        names = {
+            hub_repo_name(dict(meta, data_source=source, budget_preset="smoke"))
+            for source in (None, "synth-only", "hf-synth-train", "hf-synth-train-eval")
+        }
+        self.assertEqual(names, {
+            "ministral3-8b-instruct-cyber-sft-lora-smoke",
+            "ministral3-8b-instruct-cyber-sft-lora-synth-only-smoke",
+            "ministral3-8b-instruct-cyber-sft-lora-hf-synth-train-smoke",
+            "ministral3-8b-instruct-cyber-sft-lora-hf-synth-train-eval-smoke",
+        })
 
     def test_hub_slug_includes_method_and_adapter(self):
         self.assertEqual(

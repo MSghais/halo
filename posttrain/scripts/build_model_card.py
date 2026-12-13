@@ -83,6 +83,7 @@ HPARAM_KEYS = (
     "num_train_epochs", "max_steps", "per_device_train_batch_size",
     "gradient_accumulation_steps", "max_length", "packing", "optim", "weight_decay",
     "seed", "bf16", "temperature", "alpha", "kd_loss", "chunked_loss",
+    "beta", "loss_type", "desirable_weight", "undesirable_weight",
 )
 
 
@@ -312,10 +313,11 @@ def _pick_metric(task: str, row: dict, bench: dict) -> tuple[str, dict, bool]:
     raise ValueError(f"{task}: no numeric metric in results")
 
 
-def _load_comparison(path: Path, run_id: str) -> tuple[dict, dict, dict]:
-    """Adapt matched means to card rows, rejecting another run or incomplete repeats."""
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    if doc.get("schema") != "halo-comparison/v1" or doc.get("run_id") != run_id:
+def _validate_comparison_doc(doc: dict, *, run_id: str | None = None) -> None:
+    """Reject a malformed halo-comparison/v1 document. ``run_id`` binds the outer card comparison."""
+    if doc.get("schema") != "halo-comparison/v1":
+        raise ValueError("comparison must be halo-comparison/v1")
+    if run_id is not None and doc.get("run_id") != run_id:
         raise ValueError("comparison must be halo-comparison/v1 for this run_id")
     seeds = doc.get("seeds")
     if not isinstance(seeds, list) or not seeds or any(type(seed) is not int for seed in seeds):
@@ -331,8 +333,16 @@ def _load_comparison(path: Path, run_id: str) -> tuple[dict, dict, dict]:
         raise ValueError(f"comparison missing requested tasks: {sorted(missing)}")
     if type(doc.get("limited")) is not bool or doc["limited"] != bool(settings.get("limit")):
         raise ValueError("comparison limit metadata is inconsistent")
+
+
+def _load_comparison(path: Path, run_id: str) -> tuple[dict, dict, dict]:
+    """Adapt matched means to card rows, rejecting another run or incomplete repeats."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    _validate_comparison_doc(doc, run_id=run_id)
+    seeds = doc["seeds"]
+    settings = doc.get("settings") or {}
     runs, baselines = {}, {}
-    for task, row in tasks.items():
+    for task, row in doc["tasks"].items():
         if not row.get("metrics"):
             raise ValueError(f"comparison missing metrics for {task}")
         trained_metrics, baseline_metrics = {}, {}
@@ -358,6 +368,143 @@ def _load_comparison(path: Path, run_id: str) -> tuple[dict, dict, dict]:
         }
         baselines[task] = {"metrics": baseline_metrics}
     return runs, baselines, doc
+
+
+def _adapter_label(adapter: str) -> str:
+    return {"lora": "LoRA", "qlora": "QLoRA", "full": "full fine-tune"}.get(adapter, adapter)
+
+
+def _method_label(method: str, adapter: str) -> str:
+    names = {
+        "sft": "Supervised fine-tuning",
+        "teacher-distill": "Teacher distillation",
+        "dpo": "Direct preference optimization",
+        "preference/dpo": "Direct preference optimization",
+        "kto": "Kahneman–Tversky optimization",
+        "grpo/offline": "Offline GRPO",
+        "offline": "Offline GRPO",
+    }
+    return f"{names.get(method, method)} ({_adapter_label(adapter)})"
+
+
+def _hparams_from_config(cfg: dict, *, max_steps: object | None = None) -> list[tuple[str, object]]:
+    hparams = [
+        (k, ", ".join(map(str, cfg[k])) if isinstance(cfg[k], list) else cfg[k])
+        for k in HPARAM_KEYS
+        if k in cfg
+    ]
+    if max_steps and "max_steps" not in cfg:
+        hparams.append(("max_steps (CLI)", max_steps))
+    return hparams
+
+
+def _datasets_from_config(cfg: dict) -> list[dict]:
+    datasets_raw = cfg.get("dataset") or []
+    if isinstance(datasets_raw, str):
+        datasets_raw = [datasets_raw]
+    return [describe_dataset(d) for d in datasets_raw]
+
+
+def _load_pipeline_stages(run_dir: Path, meta: dict) -> list[dict]:
+    """One section per ``training-config-stage-<n>.yaml`` when a stack left more than one."""
+    paths = sorted(
+        run_dir.glob("training-config-stage-*.yaml"),
+        key=lambda path: path.name,
+    )
+    if len(paths) < 2:
+        return []
+    stage_meta = meta.get("stages") if isinstance(meta.get("stages"), list) else []
+    sections = []
+    for index, path in enumerate(paths):
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if not isinstance(cfg, dict):
+            raise ValueError(f"{path.name} must be a mapping")
+        record = stage_meta[index] if index < len(stage_meta) and isinstance(stage_meta[index], dict) else {}
+        method = str(record.get("method") or meta.get("method") or "sft")
+        adapter = str(
+            record.get("adapter")
+            or adapter_from_config(record.get("config") if isinstance(record.get("config"), dict) else cfg)
+        )
+        sections.append({
+            "index": index + 1,
+            "method": method,
+            "adapter": adapter,
+            "method_label": _method_label(method, adapter),
+            "datasets": _datasets_from_config(cfg),
+            "hparams": _hparams_from_config(cfg),
+        })
+    return sections
+
+
+def _comparison_eval_rows(
+    doc: dict,
+    by_task: dict[str, tuple[str, dict]],
+    *,
+    before_name: str,
+    after_name: str,
+) -> list[dict]:
+    """Table rows for one comparison block (base→final or a stored intermediate)."""
+    _validate_comparison_doc(doc)
+    rows = []
+    for task in sorted(doc["tasks"]):
+        row = doc["tasks"][task]
+        if row.get("parent"):
+            continue
+        _bid, spec = by_task.get(task, (task, {}))
+        metrics = row.get("metrics") or {}
+        want = spec.get("metric")
+        scored = []
+        if want and want in metrics:
+            scored.append((want, metrics[want], False))
+        for name, scores in metrics.items():
+            if name == want:
+                continue
+            if isinstance(scores.get("trained_mean"), (int, float)):
+                scored.append((name, scores, False))
+            elif isinstance((scores or {}).get("value"), (int, float)):
+                scored.append((name, scores, True))
+        for metric, scores, auto in scored:
+            trained = scores.get("trained_mean")
+            baseline = scores.get("baseline_mean")
+            if trained is None and isinstance(scores.get("value"), (int, float)):
+                continue
+            delta = "—"
+            if isinstance(trained, (int, float)) and isinstance(baseline, (int, float)):
+                delta = f"{trained - baseline:+.4f}"
+            rows.append({
+                "display": spec.get("display", task),
+                "split": spec.get("split", "—"),
+                "n": row.get("n") if row.get("n") is not None else "—",
+                "shots": row.get("num_fewshot") if row.get("num_fewshot") is not None else "—",
+                "metric": metric,
+                "auto": auto,
+                "value": _fmt({"value": trained}) + (" (limit)" if doc["limited"] else ""),
+                "baseline": _fmt({"value": baseline}),
+                "delta": delta,
+                "before_name": before_name,
+                "after_name": after_name,
+            })
+    return rows
+
+
+def _stage_comparison_blocks(comparison: dict | None, by_task: dict) -> list[dict]:
+    """Render stored base→intermediate and intermediate→final blocks when present."""
+    if not comparison:
+        return []
+    blocks = []
+    for key, title, before_name, after_name in (
+        ("base_to_intermediate", "Base → after stage 1", "Base", "After stage 1"),
+        ("intermediate_to_final", "After stage 1 → final", "After stage 1", "Final"),
+    ):
+        nested = comparison.get(key)
+        if not isinstance(nested, dict) or nested.get("schema") != "halo-comparison/v1":
+            continue
+        rows = _comparison_eval_rows(
+            nested, by_task, before_name=before_name, after_name=after_name,
+        )
+        if rows:
+            blocks.append({"title": title, "rows": rows, "before_name": before_name, "after_name": after_name})
+    return blocks
 
 
 def _fmt(v: dict | None) -> str:
@@ -398,10 +545,8 @@ def build(args: argparse.Namespace) -> str:
     adapter = str(meta.get("adapter") or "").strip() or adapter_from_config(cfg)
     artifact_kind = meta.get("artifact_kind")
     is_adapter = artifact_kind is None and adapter in {"lora", "qlora"}
-    datasets_raw = cfg.get("dataset") or []
-    if isinstance(datasets_raw, str):
-        datasets_raw = [datasets_raw]
-    datasets = [describe_dataset(d) for d in datasets_raw]
+    datasets = _datasets_from_config(cfg)
+    pipeline_stages = _load_pipeline_stages(run_dir, meta)
 
     benchmarks = yaml.safe_load((HUB_DIR / "benchmarks.yaml").read_text()).get("benchmarks", {})
     by_task = _task_to_bench(benchmarks)
@@ -528,13 +673,7 @@ def build(args: argparse.Namespace) -> str:
         "modal run modal/release_app.py::evaluate --run-id <run_id>",
     ])
 
-    hparams = [
-        (k, ", ".join(map(str, cfg[k])) if isinstance(cfg[k], list) else cfg[k])
-        for k in HPARAM_KEYS
-        if k in cfg
-    ]
-    if meta.get("max_steps") and "max_steps" not in cfg:
-        hparams.append(("max_steps (CLI)", meta["max_steps"]))
+    hparams = _hparams_from_config(cfg, max_steps=meta.get("max_steps"))
 
     elapsed = meta.get("elapsed_sec")
     heldout = None
@@ -551,15 +690,7 @@ def build(args: argparse.Namespace) -> str:
         }
     weights_bytes = getattr(args, "weights_bytes", None)
     status_label, status_note = STATUSES[args.status]
-    adapter_label = {"lora": "LoRA", "qlora": "QLoRA", "full": "full fine-tune"}.get(adapter, adapter)
-    method_label = {
-        "sft": "Supervised fine-tuning",
-        "teacher-distill": "Teacher distillation",
-        "dpo": "Direct preference optimization",
-        "preference/dpo": "Direct preference optimization",
-        "grpo/offline": "Offline GRPO",
-        "offline": "Offline GRPO",
-    }.get(method, method) + f" ({adapter_label})"
+    method_label = _method_label(method, adapter)
     stages = meta.get("stages")
     if isinstance(stages, list) and len(stages) > 1:
         stage_bits = []
@@ -567,10 +698,10 @@ def build(args: argparse.Namespace) -> str:
             stage_method = stage.get("method", "?")
             stage_adapter = stage.get("adapter") or adapter_from_config(stage.get("config") or {})
             stage_bits.append(
-                f"{stage_method} ("
-                f"{({'lora': 'LoRA', 'qlora': 'QLoRA', 'full': 'full fine-tune'}).get(stage_adapter, stage_adapter)})"
+                f"{stage_method} ({_adapter_label(stage_adapter)})"
             )
         method_label = " → ".join(stage_bits)
+    stage_comparisons = _stage_comparison_blocks(comparison, by_task)
 
     env = Environment(
         loader=FileSystemLoader(str(HUB_DIR)), undefined=StrictUndefined,
@@ -609,6 +740,8 @@ def build(args: argparse.Namespace) -> str:
         usage_snippet=usage,
         datasets=datasets,
         hparams=hparams,
+        pipeline_stages=pipeline_stages,
+        stage_comparisons=stage_comparisons,
         hardware=f"{meta.get('nproc', 1)}× NVIDIA H100 80GB (Modal)",
         wall_clock=f"{elapsed / 3600:.2f} h" if isinstance(elapsed, (int, float)) else "—",
         max_steps=meta.get("max_steps") or cfg.get("max_steps") or "— (full epochs)",

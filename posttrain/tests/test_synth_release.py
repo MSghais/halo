@@ -90,6 +90,16 @@ class TemplateReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "gold-conditioned"):
             validate_template_release("physics", [train], [side, extra], corpus=build_corpus())
 
+    def test_attempts_the_filter_removed_are_not_certified_unless_still_in_train(self):
+        train, side = build_rows()
+        _, removed = build_rows("near-dup", "A different source question.")
+        removed["check"]["student"] = {"keep_band": False}
+        removed["check"].pop("judge")
+        validate_template_release("physics", [train], [side, removed], corpus=build_corpus())
+        side["check"]["student"] = {"keep_band": False}
+        with self.assertRaisesRegex(ValueError, "student difficulty"):
+            validate_template_release("physics", [train], [side, removed], corpus=build_corpus())
+
     def test_fixture_and_capped_corpora_cannot_certify_publication(self):
         train, side = build_rows()
         for corpus in [build_eval_corpus("physics", injected=[("test", " ".join(f"independent{i}" for i in range(20)))]), replace(build_corpus(), complete=False)]:

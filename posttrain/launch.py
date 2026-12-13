@@ -102,7 +102,7 @@ def hub_repo_name(meta: dict, *, config: dict | None = None, stages: Sequence[di
 
     Pass ``config`` for a single-stage run, or ``stages`` as ordered
     ``{method, config|adapter}`` dicts for a chain. Without a method, the slug
-    stays ``<student>-<domain>``. Budget presets append their name.
+    stays ``<student>-<domain>``. A synth data source, then a budget preset, append their names.
     """
     student = str(meta.get("student_id") or "").strip()
     domain = str(meta.get("domain") or "").strip()
@@ -123,10 +123,11 @@ def hub_repo_name(meta: dict, *, config: dict | None = None, stages: Sequence[di
             adapter = str(meta.get("adapter") or "").strip() or adapter_from_config(config)
             parts.extend([_method_slug(method), adapter])
     name = hub_slug(*parts)
-    if preset := meta.get("budget_preset"):
-        suffix = "-" + hub_slug(preset)
+    suffixes = [str(meta[key]) for key in ("data_source", "budget_preset") if meta.get(key)]
+    if suffixes:
+        suffix = "-" + hub_slug(*suffixes)
         if len(suffix) >= 96:
-            raise ValueError("budget preset leaves no room for a Hub repo name")
+            raise ValueError("data source and budget preset leave no room for a Hub repo name")
         name = name[:96 - len(suffix)].rstrip("-._") + suffix
     return name
 

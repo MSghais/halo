@@ -10,6 +10,7 @@
 | [`../datasets/convert.py`](../datasets/convert.py) | alpaca / MetaMath / GSM8K / medicine MCQ → messages JSONL. |
 | [`../datasets/prepare.py`](../datasets/prepare.py) | Convert a non-ready domain, drop eval overlap, publish Hub datasets. |
 | [`build_model_card.py`](build_model_card.py) | Run meta + config + eval JSON → Hub `README.md` with `model-index` ([`../hub/README.md`](../hub/README.md)). |
+| [`select_rows.py`](select_rows.py) | Freeze the eval rows that separate reference models (`select`), then score base vs tuned on all rows and on each selection side by side (`compare`). CPU only, reads saved `samples_*.jsonl`. |
 | [`track_branches.sh`](track_branches.sh) | Create `ft-*` branches and merge them with `work` without mixing competition manifests. |
 | *(prune — not yet)* | Deterministic depth prune only after path check passes. |
 
