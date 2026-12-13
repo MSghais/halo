@@ -101,6 +101,9 @@ SYNTH_EXPORT_METHODS = {
 
 # Chat methods that may take --data synth → train.jsonl.
 MESSAGE_SYNTH_METHODS = frozenset({"sft", "teacher-distill"})
+# Halo's parser accepts assistant_message_template only on conversation-render
+# configs. DPO, KTO and offline GRPO reject the key as unused.
+CONVERSATION_RENDER_METHODS = frozenset({"sft", "teacher-distill"})
 # Recipe-backed students (Qwen4) train SFT from the recipe file. Stage-two methods
 # start from the track template and keep these model settings from that recipe.
 _RECIPE_STAGE2_METHODS = frozenset({"kto", "grpo/offline"})
@@ -480,9 +483,12 @@ def compose_payload(
         cfg["chat_template"] = resolve_checkout_path(chat_template, track)
     else:
         cfg.pop("chat_template", None)
-    assistant = student.get("assistant_message_template")
-    if assistant:
-        cfg["assistant_message_template"] = assistant
+    if method in CONVERSATION_RENDER_METHODS:
+        assistant = student.get("assistant_message_template")
+        if assistant:
+            cfg["assistant_message_template"] = assistant
+    else:
+        cfg.pop("assistant_message_template", None)
 
     if teacher is not None:
         cfg["teacher_model"] = teacher["model_name_or_path"]

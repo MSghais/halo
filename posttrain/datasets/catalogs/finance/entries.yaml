@@ -47,15 +47,16 @@ entries:
     convert:
       kind: messages
       column: messages
-      max_total_chars: 6000
+      max_total_chars: 4000
     train_policy: ok
     halo_dataset: null
   eval: null
   notes: 'One 1 GB JSONL of 10-K / 10-Q excerpt + question -> short answer, every row
     answerable, tagged by metadata.question_type (retrieval, numerical and ratio
     analysis, adjustments, trends, beat-or-miss, risk factors, projections). User turns
-    run 1k-13k chars; max_total_chars 6000 keeps about a quarter of a 1,780-row head
-    sample, short enough for max_length 2048. assistant.reasoning_content is dropped.
+    run 1k-13k chars, and filing tables tokenize near 2 chars a token, so
+    max_total_chars 4000 keeps rows under max_length 2048: about 11% of a 1,780-row
+    head sample. assistant.reasoning_content is dropped.
     OpenMDW-1.1 is permissive; keep the attribution in any published card.
 
     '

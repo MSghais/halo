@@ -79,6 +79,8 @@ limits:
   sample_all: false
   judge: true
   teacher_fallback: true   # try next teacher_pool member once on blind gold mismatch
+  teacher_fanout: false    # every teacher_pool member solves every seed `samples` times (needs a judge outside the pool)
+  rerun_known: false       # solve seeds already in the local or Hub dataset again
   critic_revise: true      # one revise after judge_rejected, then re-judge
   student_model: inkling-2-small
   score_student: false     # when true, generate runs pass@k and drops extremes

@@ -204,10 +204,14 @@ def read_events(path: Path) -> list[dict]:
 
 
 def heldout_bucket(name: str, frac: float) -> bool:
-    """Deterministic per-file held-out assignment (stable across runs and machines)."""
+    """Deterministic per-file held-out assignment (stable across runs and machines).
+
+    Salted so it is independent of the unsalted path hash ``resolve_hub_files`` orders by:
+    with one hash, a first-n sample would be exactly the files this puts in held-out.
+    """
     if frac <= 0:
         return False
-    h = int(hashlib.sha256(name.encode("utf-8")).hexdigest()[:8], 16)
+    h = int(hashlib.sha256(f"heldout:{name}".encode()).hexdigest()[:8], 16)
     return (h / 0xFFFFFFFF) < frac
 
 

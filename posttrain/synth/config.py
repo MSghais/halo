@@ -71,6 +71,8 @@ class Limits:
     judge: bool = True
     teacher_fallback: bool = True
     independent_teacher: str | None = None
+    teacher_fanout: bool = False  # every teacher_pool member solves every seed, ``samples`` times each
+    rerun_known: bool = False  # solve seeds already in the local or Hub dataset again
     critic_revise: bool = True
     student_model: str = "inkling-2-small"
     score_student: bool = False
@@ -262,6 +264,8 @@ def load_config(path: Path = CONFIG_FILE) -> SynthConfig:
             sample_all=bool(lim.get("sample_all", False)),
             judge=bool(lim.get("judge", True)),
             teacher_fallback=bool(lim.get("teacher_fallback", True)),
+            teacher_fanout=bool(lim.get("teacher_fanout", False)),
+            rerun_known=bool(lim.get("rerun_known", False)),
             critic_revise=bool(lim.get("critic_revise", True)),
             student_model=student,
             score_student=bool(lim.get("score_student", False)),
@@ -326,6 +330,27 @@ def resolve_independent_teacher(cfg: SynthConfig) -> ModelSpec | None:
     return second
 
 
+def resolve_fanout_teachers(cfg: SynthConfig) -> list[ModelSpec]:
+    """The teachers a fan-out run asks on every seed: the whole pool, primary first. Raises when
+    the pool has one member, or when the judge is one of the teachers it grades."""
+    pool = resolve_teacher_pool(cfg)
+    if len(pool) < 2:
+        raise ValueError("teacher_fanout needs at least two teachers: set roles.teacher_pool or --teacher-pool")
+    if cfg.limits.independent_teacher:
+        raise ValueError("teacher_fanout and independent_teacher are separate modes; pick one")
+    if not cfg.limits.judge:
+        raise ValueError("teacher_fanout compares teachers through the judge; drop --no-judge")
+    judge = cfg.model(cfg.decisions.calls["judge"].model)
+    judge_ids = {judge.name, judge.model, *judge.served.values()}
+    graded = [spec.name for spec in pool if judge_ids & {spec.name, spec.model, *spec.served.values()}]
+    if graded:
+        raise ValueError(
+            f"judge {judge.name!r} is also a fan-out teacher ({graded}) and would grade its own answers; "
+            "pass --judge-model with a model outside --teacher-pool"
+        )
+    return pool
+
+
 def resolve_decisions(cfg: SynthConfig) -> dict[str, tuple[ModelSpec, str]]:
     """Decision name -> (model spec, provider to call it through)."""
     return {name: (cfg.model(call.model), call.provider) for name, call in cfg.decisions.calls.items()}
@@ -355,6 +380,8 @@ def apply_cli_overrides(
     no_judge: bool = False,
     teacher_pool: list[str] | None = None,
     no_teacher_fallback: bool = False,
+    teacher_fanout: bool | None = None,
+    rerun_known: bool | None = None,
     no_critic_revise: bool = False,
     student_model: str | None = None,
     score_student: bool | None = None,
@@ -408,6 +435,10 @@ def apply_cli_overrides(
         lim = replace_fields(lim, judge=False)
     if no_teacher_fallback:
         lim = replace_fields(lim, teacher_fallback=False)
+    if teacher_fanout is not None:
+        lim = replace_fields(lim, teacher_fanout=teacher_fanout)
+    if rerun_known is not None:
+        lim = replace_fields(lim, rerun_known=rerun_known)
     if no_critic_revise:
         lim = replace_fields(lim, critic_revise=False)
     if student_model is not None:
@@ -438,14 +469,19 @@ def teacher_record(
     text: str,
     provider: str | None = None,
     model: str | None = None,
+    thinking: str = "",
 ) -> dict[str, Any]:
-    """One sidecar teacher entry. ``name`` is canonical; ``provider``/``model`` are the live call."""
+    """One sidecar teacher entry. ``name`` is canonical; ``provider``/``model`` are the live call;
+    ``thinking`` is the provider's separate reasoning trace, kept only when it sent one."""
     live_provider = provider or spec.provider
     live_model = model or spec.model
-    return {
+    record = {
         "name": spec.name,
         "provider": live_provider,
         "model": live_model,
         "temperature": temperature,
         "text": text,
     }
+    if thinking:
+        record["thinking"] = thinking
+    return record

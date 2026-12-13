@@ -6,10 +6,11 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from posttrain.datasets.fr_regulated.verify import ALLOWED_LABELS
 from posttrain.providers import ChatClient, resolve_endpoint
+from posttrain.providers.client import ChatReply
 from posttrain.synth.check import assemble_assistant, extract_final, parse_json_verdict
 from posttrain.synth.config import (
     Decisions,
@@ -23,6 +24,7 @@ from posttrain.synth.config import (
 from posttrain.synth.log import log
 
 JUDGE_VERDICTS = ("supported", "unsupported")
+JUDGE_SCORES = (1, 2, 3, 4, 5)
 
 
 class Completer(Protocol):
@@ -37,6 +39,21 @@ class Completer(Protocol):
     ) -> str: ...
 
 
+@runtime_checkable
+class ReplyCompleter(Protocol):
+    """A completer that also returns the provider's separate reasoning trace."""
+
+    def complete_reply(
+        self,
+        prompt: str | list[dict],
+        *,
+        response_format: dict | None = None,
+        reasoning_effort: str = "",
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> ChatReply: ...
+
+
 ClientFactory = Callable[[ModelSpec, str | None], Completer]
 
 
@@ -47,12 +64,18 @@ def default_client_factory(spec: ModelSpec, provider: str | None = None) -> Chat
     return ChatClient(endpoint)
 
 
-def _verdict_format(name: str, key: str, values: tuple[str, ...]) -> dict[str, Any]:
-    """A strict JSON-schema response_format: ``{key: one of values, "reason": str}``."""
+def _verdict_format(
+    name: str, key: str, values: tuple[str, ...], *, scored: bool = False
+) -> dict[str, Any]:
+    """A strict JSON-schema response_format: ``{key: one of values, "reason": str}``, plus an
+    integer ``score`` in JUDGE_SCORES when ``scored``."""
+    properties: dict[str, Any] = {key: {"type": "string", "enum": list(values)}, "reason": {"type": "string"}}
+    if scored:
+        properties["score"] = {"type": "integer", "enum": list(JUDGE_SCORES)}
     schema = {
         "type": "object",
-        "properties": {key: {"type": "string", "enum": list(values)}, "reason": {"type": "string"}},
-        "required": [key, "reason"],
+        "properties": properties,
+        "required": list(properties),
         "additionalProperties": False,
     }
     return {"type": "json_schema", "json_schema": {"name": name, "strict": True, "schema": schema}}
@@ -88,16 +111,19 @@ class RoleClients:
     def call(self, role: str, messages: list[dict]) -> tuple[str, dict[str, Any]]:
         client = self.clients[role]
         spec = self.specs[role]
-        text = client.complete(
-            messages, temperature=self.temperature, max_tokens=self.max_tokens
-        )
+        thinking = ""
+        if isinstance(client, ReplyCompleter):
+            reply = client.complete_reply(messages, temperature=self.temperature, max_tokens=self.max_tokens)
+            text, thinking = reply.text, reply.thinking
+        else:
+            text = client.complete(messages, temperature=self.temperature, max_tokens=self.max_tokens)
         provider, served = _live_provider_model(client, spec)
         preview = (text or "").replace("\n", "\\n")
         if len(preview) > 160:
             preview = preview[:160] + "…"
         log(
             f"role={role} name={spec.name} provider={provider} model={served} "
-            f"chars={len(text or '')} preview={preview!r}"
+            f"chars={len(text or '')} thinking_chars={len(thinking)} preview={preview!r}"
         )
         return text, teacher_record(
             spec,
@@ -105,6 +131,7 @@ class RoleClients:
             text=text,
             provider=provider,
             model=served,
+            thinking=thinking,
         )
 
     def decide(
@@ -258,8 +285,9 @@ def judge_reasoning_supports_final(
     question: str,
     assistant: str,
 ) -> dict[str, Any]:
-    """The ``judge`` decision: do the worked steps support the Final: line? A reply that is not
-    the requested JSON counts as a rejection."""
+    """The ``judge`` decision: do the worked steps support the Final: line, and how good is the
+    solution on a 1-5 scale (``score``, None when missing)? A reply that is not the requested JSON
+    counts as a rejection; the score never decides the verdict."""
     final = extract_final(assistant) or ""
     msgs = [
         {
@@ -269,7 +297,10 @@ def judge_reasoning_supports_final(
                 "each step follows from the question and the previous steps and they reach the "
                 "Final answer. Verdict unsupported if a step is wrong, a constant or value is "
                 "invented to force the result, or the steps reach a different answer. "
-                'Reply with JSON: {"verdict": "supported" | "unsupported", "reason": "<one sentence>"}.'
+                "Score the solution from 1 to 5: 1 wrong or unsupported, 2 major gaps, 3 correct "
+                "but thin or padded, 4 correct and clear, 5 correct, complete and concise. "
+                'Reply with JSON: {"verdict": "supported" | "unsupported", "reason": "<one sentence>", '
+                '"score": <1-5>}.'
             ),
         },
         {
@@ -277,12 +308,16 @@ def judge_reasoning_supports_final(
             "content": f"Question:\n{question}\n\nAssistant:\n{assistant}\n\nFinal: {final}",
         },
     ]
-    verdict, teacher = roles.decide("judge", msgs, _verdict_format("judge", "verdict", JUDGE_VERDICTS))
+    verdict, teacher = roles.decide(
+        "judge", msgs, _verdict_format("judge", "verdict", JUDGE_VERDICTS, scored=True)
+    )
     value = (verdict or {}).get("verdict")
+    score = (verdict or {}).get("score")
     return {
         "method": "llm_judge",
         "ok": value == "supported",
         "verdict": value,
+        "score": score if type(score) is int and score in JUDGE_SCORES else None,
         "detail": str((verdict or {}).get("reason") or "unparsable judge reply")[:200],
         "teacher": teacher,
     }

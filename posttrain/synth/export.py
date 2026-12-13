@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from posttrain.datasets.fr_regulated.build_examples import make_messages
-from posttrain.synth.check import check_template_answer, gold_answer, is_checkable_answer
+from posttrain.synth.check import check_template_answer, extract_final, gold_answer, is_checkable_answer, normalize_answer
 from posttrain.synth.log import log
 from posttrain.synth.writer import OUT_ROOT
 
-EXPORT_NAMES = ("dpo", "grpo_offline", "kto", "prompts", "traces", "enriched")
+EXPORT_NAMES = ("dpo", "grpo_offline", "kto", "prompts", "traces", "teacher_compare", "enriched")
 
 # Catalog cyber's sidecar is unverifiable. Checked preference rows live in these folders.
 CYBER_PREFERENCE_DOMAINS = ("cyber_cve", "cyber_controls", "cyber_advisory", "cyber_attack")
@@ -434,6 +434,56 @@ def build_enriched_rows(
     return rows
 
 
+def _teacher_stats(attempts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    checks = [a.get("check") or {} for a in attempts]
+    scores = [c["judge"]["score"] for c in checks if isinstance((c.get("judge") or {}).get("score"), int)]
+    return {
+        "attempts": len(attempts),
+        "gold_match": sum(1 for c in checks if c.get("verdict") == "match"),
+        "judge_supported": sum(1 for c in checks if (c.get("judge") or {}).get("ok") is True),
+        "kept": sum(1 for a in attempts if a.get("kept")),
+        "mean_judge_score": round(sum(scores) / len(scores), 3) if scores else None,
+    }
+
+
+def build_teacher_compare_rows(sidecar: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """One row per fan-out seed: per-teacher gold matches, judge verdicts and scores, each
+    attempt's Final: answer, and whether every teacher's attempts reached the same answer."""
+    rows: list[dict[str, Any]] = []
+    for rid, attempts in group_by_id(a for a in sidecar if a.get("teacher")).items():
+        by_teacher: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for attempt in sorted(attempts, key=lambda a: int(a.get("sample") or 0)):
+            by_teacher[str(attempt["teacher"])].append(attempt)
+        teachers = {}
+        for name, mine in by_teacher.items():
+            teachers[name] = {
+                **_teacher_stats(mine),
+                "finals": [extract_final(str(a.get("assistant") or "")) for a in mine],
+                "judge_scores": [((a.get("check") or {}).get("judge") or {}).get("score") for a in mine],
+            }
+        finals = {normalize_answer(f) for t in teachers.values() for f in t["finals"] if f}
+        head = attempts[0]
+        row = {
+            "id": rid,
+            "question": head.get("question") or "",
+            "gold": head.get("gold"),
+            "teachers": teachers,
+            "agreement": len(finals) == 1 and all(None not in t["finals"] for t in teachers.values()),
+        }
+        row.update(_meta_from_side(head))
+        rows.append(row)
+    return rows
+
+
+def summarize_teachers(sidecar: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Per-teacher totals over every fan-out attempt in ``sidecar``."""
+    by_teacher: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for attempt in sidecar:
+        if attempt.get("teacher"):
+            by_teacher[str(attempt["teacher"])].append(attempt)
+    return {name: _teacher_stats(attempts) for name, attempts in sorted(by_teacher.items())}
+
+
 def write_exports(
     out_dir: Path,
     *,
@@ -465,6 +515,7 @@ def write_exports(
         "kto": build_kto_rows,
         "prompts": build_prompts_rows,
         "traces": build_traces_rows,
+        "teacher_compare": build_teacher_compare_rows,
     }
     summary: dict[str, Any] = {"exports": {}}
     for name, build in builders.items():
@@ -478,6 +529,10 @@ def write_exports(
             summary["exports"][name]["n_true"] = n_true
             summary["exports"][name]["n_false"] = n_false
             log(f"export kto: {n} rows (true={n_true} false={n_false}) → {path}")
+        elif name == "teacher_compare":
+            totals = summarize_teachers(rows)
+            summary["exports"][name]["teachers"] = totals
+            log(f"export teacher_compare: {n} seeds → {path}; teachers={totals}")
         else:
             log(f"export {name}: {n} rows → {path}")
     enriched = build_enriched_rows(train, rows)
