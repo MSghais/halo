@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from posttrain.datasets.finance_filings import split_rows
-from posttrain.hub.tasks.finance.utils import normalize_answer, process_results
+from posttrain.hub.tasks.finance.utils import answer_kind, extract_answer, normalize_answer, process_results
 
 
 def _row(doc_id: str, question_type: str, gold: str, *, prose: bool = False) -> dict:
@@ -43,6 +43,58 @@ class NormalizeAndScoreTests(unittest.TestCase):
     def test_whitespace_and_casefold(self):
         gold = {"answer": "Net Income"}
         self.assertEqual(process_results(gold, ["  net   income  "])["accuracy"], 1.0)
+
+
+class TrainedOutputScoreTests(unittest.TestCase):
+    """The prompt asks for reasoning then ``Answer:``; only the answer line is scored."""
+
+    def _score(self, gold: str, prediction: str) -> dict:
+        return process_results({"answer": gold}, [prediction])
+
+    def test_reasoning_then_answer_line_scores_the_answer(self):
+        result = self._score("$0", "The sanction threshold is the same in both cases.\nAnswer: $0")
+        self.assertEqual(result["accuracy"], 1.0)
+        self.assertEqual(result["answer_found"], 1.0)
+
+    def test_wrong_answer_after_reasoning_that_mentions_the_gold_fails(self):
+        self.assertEqual(self._score("$0", "Not $0 here.\nAnswer: $300,000")["accuracy"], 0.0)
+
+    def test_last_answer_line_wins_and_thinking_is_dropped(self):
+        prediction = "<think>Answer: 7 maybe</think>Working.\nAnswer: 5\nAnswer: 3"
+        self.assertEqual(self._score("3", prediction)["accuracy"], 1.0)
+        self.assertEqual(extract_answer("**Answer:** Yes, it did.")[0], "Yes, it did.")
+
+    def test_missing_answer_line_is_reported(self):
+        result = self._score("3", "Three items in total")
+        self.assertEqual((result["accuracy"], result["answer_found"]), (0.0, 0.0))
+
+    def test_numeric_gold_matches_scale_words_and_accounting_negatives(self):
+        self.assertEqual(self._score("$1.2 billion", "Answer: $1,200 million")["accuracy"], 1.0)
+        self.assertEqual(self._score("55", "Answer: $55 million")["accuracy"], 1.0)
+        self.assertEqual(self._score("$(55)", "Answer: -55")["accuracy"], 1.0)
+        self.assertEqual(self._score("$(55)", "Answer: 55")["accuracy"], 0.0)
+
+    def test_numeric_gold_sets_the_precision(self):
+        self.assertEqual(self._score("12.5%", "Answer: 12.53%")["accuracy"], 1.0)
+        self.assertEqual(self._score("12.53%", "Answer: 12.5%")["accuracy"], 0.0)
+        self.assertEqual(self._score("12.5%", "Answer: 12.6%")["accuracy"], 0.0)
+
+    def test_yes_no_gold_reads_the_yes_no_word(self):
+        result = self._score("No", "Answer: No, they reported no material changes.")
+        self.assertEqual((result["accuracy"], result["yes_no_accuracy"]), (1.0, 1.0))
+        self.assertEqual(self._score("No", "Answer: Yes, they did.")["accuracy"], 0.0)
+
+    def test_text_gold_stays_exact_match_and_reports_its_kind(self):
+        gold = "Part II, Item 1 (Legal Proceedings)."
+        self.assertEqual(self._score(gold, "Answer: Part II, Item 1 (Legal Proceedings)")["text_accuracy"], 1.0)
+        self.assertEqual(self._score(gold, "Answer: Item 1 of Part II")["accuracy"], 0.0)
+
+    def test_answer_kinds(self):
+        kinds = {gold: answer_kind(gold) for gold in ("0 (or 0%)", "$(55)", "3 days", "No", "Part II, Item 1")}
+        self.assertEqual(kinds, {
+            "0 (or 0%)": "numeric", "$(55)": "numeric", "3 days": "numeric",
+            "No": "yes_no", "Part II, Item 1": "text",
+        })
 
 
 class DocumentHoldoutTests(unittest.TestCase):

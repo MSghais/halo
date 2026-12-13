@@ -921,6 +921,7 @@ benchmarks:
     hf_dataset: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1
     split: test
     metric: accuracy,none
+    also: [numeric_accuracy,none, yes_no_accuracy,none, text_accuracy,none, answer_found,none]
     custom: true
     task_type: text-generation
   mmlu_high_school_macroeconomics:

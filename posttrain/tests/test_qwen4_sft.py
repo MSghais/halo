@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from posttrain.experiments import load_eval_spec, stack_method_refusal
 from posttrain.layout import load_track
-from posttrain.scripts.compose_config import compose_payload, load_catalog
+from posttrain.scripts.compose_config import apply_train_batch, compose_payload, load_catalog
 
 
 class Qwen4SftTest(unittest.TestCase):
@@ -94,6 +94,21 @@ class Qwen4SftTest(unittest.TestCase):
         self.assertEqual(distill["assistant_message_template"], marker)
         for cfg in preference:
             self.assertNotIn("assistant_message_template", cfg)
+
+
+class TrainBatchTest(unittest.TestCase):
+    def test_student_train_batch_applies_per_method_then_spreads(self):
+        student = "ministral3-8b-instruct"
+        track = load_track("mistral", student=student)
+        args = dict(domain_id="math", student_id=student, teacher_id=None, catalog=load_catalog(), track=track)
+        sft, _, _ = compose_payload(method="sft", **args)
+        self.assertEqual((sft["per_device_train_batch_size"], sft["gradient_accumulation_steps"]), (4, 1))
+        distill, _, _ = compose_payload(method="teacher-distill", **{**args, "teacher_id": "ministral3-8b-base"})
+        self.assertEqual((distill["per_device_train_batch_size"], distill["gradient_accumulation_steps"]), (1, 16))
+        with self.assertRaisesRegex(ValueError, "train_batch.sft"):
+            apply_train_batch({}, {"train_batch": {"sft": {"learning_rate": 1e-4}}}, "sft")
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            apply_train_batch({}, {"train_batch": {"sft": {"gradient_accumulation_steps": 0}}}, "sft")
 
 
 class CyberExportTest(unittest.TestCase):

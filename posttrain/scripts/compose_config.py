@@ -346,6 +346,24 @@ def _require_domain(catalog: dict, domain_id: str) -> dict:
     return dict(domains[domain_id])
 
 
+def apply_train_batch(cfg: dict, student: dict, method: str) -> None:
+    """Set ``method``'s one-GPU train batch from the student's ``train_batch`` entry in models.yaml.
+
+    Raises ValueError on a key other than the two batch fields or a value that is not a
+    positive integer.
+    """
+    batch = (student.get("train_batch") or {}).get(method)
+    if batch is None:
+        return
+    allowed = {"per_device_train_batch_size", "gradient_accumulation_steps"}
+    if not isinstance(batch, dict) or not batch or set(batch) - allowed:
+        raise ValueError(f"train_batch.{method} takes only {sorted(allowed)}, got {batch!r}")
+    for key, value in batch.items():
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"train_batch.{method}.{key} must be a positive integer, got {value!r}")
+    cfg.update(batch)
+
+
 def spread_over_gpus(cfg: dict, gpus: int) -> None:
     """Fit a one-GPU recipe to ``gpus`` GPUs at the same effective batch.
 
@@ -510,6 +528,7 @@ def compose_payload(
             ) from exc
     # Per-student fields for one GPU (models.yaml modal.gpu), e.g. a smaller EP.
     cfg.update(student.get("config_overrides") or {})
+    apply_train_batch(cfg, student, method)
     spread_over_gpus(cfg, gpus)
     apply_adapter(cfg, method=method, adapter=adapter)
     cfg["model_name_or_path"] = student["model_name_or_path"]

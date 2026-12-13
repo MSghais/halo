@@ -560,7 +560,7 @@ def run(
     ``{config, method, max_steps}`` objects for SFT/distill then DPO/offline GRPO.
     The baseline of a pinned base model is read from the runs volume when an earlier run
     evaluated it with the same settings and evaluator; ``--rerun-baseline`` evaluates it again.
-    ``--nproc`` is the training launch's process count (8 for an EP8 student).
+    ``--nproc`` is the training launch's process count; it must match POSTTRAIN_GPUS (``--gpus``).
     """
     if nproc < 1:
         raise ValueError("nproc must be a positive integer")
