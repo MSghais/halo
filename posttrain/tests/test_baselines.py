@@ -29,7 +29,7 @@ class Baselines(unittest.TestCase):
         self.app = release_app
         root = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(sys.modules, lm_eval=SimpleNamespace(__version__="test")))
-        self.score = Mock(side_effect=lambda *args: scores(args[5]))
+        self.score = Mock(side_effect=lambda *args, **kwargs: scores(args[5]))
         self.enterContext(patch.multiple(release_app, RUNS_PATH=root, runs_vol=Mock(),
                                          hf_cache_vol=Mock(), _score_tasks=self.score))
 
