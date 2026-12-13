@@ -1,0 +1,9 @@
+# Finance MMLU slices + BoolQ, the admin open-book eval and the French retention guard.
+# One chat-template setting covers every task: admin_fr needs the template.
+name: nemotron-mix
+domain: nemotron_mix
+seeds: [1234]
+limit: 0
+num_fewshot: 0
+apply_chat_template: true
+batch_size: 16

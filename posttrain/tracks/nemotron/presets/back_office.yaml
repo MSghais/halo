@@ -1,0 +1,8 @@
+# Budgets for the finance + accounting + admin mix on Nemotron 3.5 Lightning (EP8: 32 rows a step).
+# 24,273 rows in all (full is about 750 steps); limits shuffle, then cap, and never create rows.
+domain: nemotron_mix
+eval_spec: tracks/nemotron/evals/nemotron_mix.yaml
+presets:
+  smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
+  pilot: {steps: 100, train_limit: 3200, heldout_limit: 64, eval_limit: 100}
+  full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}

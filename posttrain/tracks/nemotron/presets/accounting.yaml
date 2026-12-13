@@ -1,5 +1,5 @@
 # Budgets for accounting on Nemotron 3.5 Lightning (EP8: 32 rows a step).
-# Limits cap the rows prepare.py wrote (--limit 20000 streamed rows); they never create rows.
+# Limits cap the rows prepare.py wrote: 19,394 from --limit 20000 (full is about 600 steps).
 domain: accounting
 eval_spec: tracks/nemotron/evals/accounting.yaml
 presets:

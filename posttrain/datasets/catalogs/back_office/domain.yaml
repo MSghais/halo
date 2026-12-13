@@ -1,0 +1,33 @@
+sector: finance
+description: Finance + accounting + French admin mix for the Nemotron track
+source: finance, accounting and admin domains (their prepared JSONL)
+train_sources:
+- ref: finance_nemotron_document_grounded
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: accounting_finance_instruct_500k
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: fr_admin_train
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_finance_mmlu
+  role: primary
+- ref: eval_admin_fr
+  role: primary
+- ref: eval_fr_retention_guard
+  role: guard
+- ref: eval_accounting_bench
+  role: stretch
+halo_ready: true
+halo_dataset:
+- posttrain/datasets/out/finance_nemotron_document_grounded.ready.messages.jsonl
+- posttrain/datasets/out/accounting_finance_instruct_500k.ready.messages.jsonl
+- posttrain/datasets/out/fr_regulated/admin_train.jsonl
+notes: 'Reads the files prepare.py writes for finance (--limit 0) and accounting
+  (--limit 20000); run those first. Rows are concatenated, not weighted: 3,359
+  finance, 19,394 accounting, 1,520 admin, so accounting is about 80% of the mix.
+  Row limits shuffle before they cap.
+
+  '
