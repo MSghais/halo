@@ -42,6 +42,12 @@ Halo's `examples/sft/qwen4/qwen4-35b-a3b-1gpu-lora.yaml`.
 Draft publish fields only. Code, code-plus-cyber, and science are not submitted; code and
 science have no Halo train file yet (`halo_ready: false`). No final_review.
 
+
+## Writeup and post
+
+- Writeup: https://huggingface.co/spaces/MSGEncrypted/halo-post-training-writeup
+- X post: https://x.com/MSG_Encrypted/status/2132217318566453589
+
 ## Acknowledgment
 
 - Rules read and accepted by: @MSghais, 2026-12-05
