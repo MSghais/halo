@@ -301,7 +301,7 @@ class _TraceSplitWriter:
         entry_id: str,
         out_dir: Path,
         *,
-        opts: "agent_traces.RenderOptions",
+        opts: agent_traces.RenderOptions,
         heldout_frac: float,
         overlap: contamination.BenchmarkIndex | None,
     ) -> None:
@@ -325,7 +325,7 @@ class _TraceSplitWriter:
         self.totals = {"tool_calls": 0, "tool_errors": 0, "truncated_results": 0}
         self.teachers: set[str] = set()
 
-    def __enter__(self) -> "_TraceSplitWriter":
+    def __enter__(self) -> _TraceSplitWriter:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self._files = contextlib.ExitStack()
         self._train = self._files.enter_context(self.out_path.open("w", encoding="utf-8"))
@@ -348,7 +348,7 @@ class _TraceSplitWriter:
         source_id: str,
         category: str | None,
         messages: list[dict[str, str]],
-        stats: "agent_traces.SessionStats",
+        stats: agent_traces.SessionStats,
     ) -> None:
         if not messages:
             too_long = self.opts.max_total_chars and stats.total_chars > self.opts.max_total_chars
@@ -416,7 +416,7 @@ def convert_agent_traces(
     *,
     n: int | None,
     out_dir: Path,
-    opts: "agent_traces.RenderOptions",
+    opts: agent_traces.RenderOptions,
     heldout_frac: float,
 ) -> Path:
     """One Hub session file → one messages row; ``n`` counts session files."""
@@ -465,7 +465,7 @@ def convert_tool_messages(
     *,
     n: int | None,
     out_dir: Path,
-    opts: "agent_traces.RenderOptions",
+    opts: agent_traces.RenderOptions,
     heldout_frac: float,
     rows_fn: Callable[..., Iterable[dict]] | None = None,
 ) -> Path:

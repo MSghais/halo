@@ -62,8 +62,17 @@ class FakeHub:
 class SplitsTest(unittest.TestCase):
     def test_classifier_refuses_unknown_label(self):
         self.assertEqual(classify_row(FakeCompleter('{"domain": "audit", "confidence": 1}'), "q")["domain"], "audit")
-        with self.assertRaisesRegex(ValueError, "unknown domain"):
+        with self.assertRaisesRegex(ValueError, "known domain in 3 tries"):
             classify_row(FakeCompleter('{"domain": "legal"}'), "q")
+
+    def test_classifier_asks_again_after_a_reply_that_is_not_json(self):
+        replies = iter(["", "no verdict here", '{"domain": "code", "confidence": 0.9}'])
+
+        class Flaky:
+            def complete(self, prompt, **kwargs):
+                return next(replies)
+
+        self.assertEqual(classify_row(Flaky(), "q")["domain"], "code")
 
     def test_roles_follow_checks_and_classifier(self):
         pairs = [

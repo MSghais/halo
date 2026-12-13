@@ -26,7 +26,7 @@ class Qwen4SftTest(unittest.TestCase):
         spec = load_eval_spec(track.dir / "evals" / "cyber.yaml")
         self.assertEqual(spec["batch_size"], "16")
         self.assertTrue(cfg["eval_on_start"])
-        self.assertEqual(cfg["eval_strategy"], "epoch")
+        self.assertEqual((cfg["eval_strategy"], cfg["eval_steps"]), ("steps", 0.25))
         self.assertEqual(cfg["tokenizer_subfolder"], "tokenizer-compat")
         self.assertIn("in_proj_b", cfg["lora_target_modules"])
         self.assertEqual(cfg["dataset"], ["posttrain/datasets/out/cyber_heimdall.messages.jsonl"])

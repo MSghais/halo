@@ -335,7 +335,8 @@ def generate_grounded(
                     teacher_names.add(t["name"])
                 if not write_question:
                     question = asked or question
-                asked = question
+                if fanout:
+                    asked = question
                 row = slim_row(
                     rid=rid,
                     domain=domain,

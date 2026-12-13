@@ -457,10 +457,12 @@ def compose_payload(
                 per_device_eval_batch_size=4,
                 gradient_accumulation_steps=4,
                 warmup_steps=2,
-                eval_strategy="epoch",
+                # Evaluate before each save, so the last checkpoint's trainer_state carries the
+                # trained held-out loss (an epoch-end eval runs after it).
+                eval_strategy="steps",
+                eval_steps=0.25,
                 eval_on_start=True,
             )
-            cfg.pop("eval_steps", None)
         elif method in _RECIPE_STAGE2_METHODS and adapter == "lora":
             try:
                 cfg = load_template(method, track)
