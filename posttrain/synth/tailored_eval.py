@@ -30,7 +30,7 @@ def build_cases(seed_path: Path = SEEDS) -> list[dict]:
     prompts = set()
     for family in seeds["families"]:
         domain = family["domain"]
-        if domain not in catalog["mixes"]:
+        if domain not in catalog["domains"]:
             raise ValueError(f"Unknown domain {domain}")
         group = f"tailored-v1-{domain}-{family['id']}"
         if group in identities:
@@ -62,6 +62,8 @@ def build_cases(seed_path: Path = SEEDS) -> list[dict]:
                 rows.append({
                     "id": f"{group}-{index:02d}-{kind}",
                     "domain": domain,
+                    "sector": catalog["domains"][domain]["sector"],
+                    "use_case": family["id"],
                     "source_group_id": group,
                     "variant": index,
                     "kind": kind,

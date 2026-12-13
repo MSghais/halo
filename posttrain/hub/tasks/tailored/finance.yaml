@@ -1,0 +1,4 @@
+task: tailored_finance
+include: _base_yaml
+dataset_kwargs:
+  domain: finance

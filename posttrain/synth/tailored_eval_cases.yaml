@@ -371,4 +371,3 @@ families:
       - records: {"D1":"The event was observed. No owner or reviewer has verified it."}
         knowledge: ["rule",["P1"],"expected_activity"]
         workflow: ["verify",["P2","D1"],"unresolved"]
-

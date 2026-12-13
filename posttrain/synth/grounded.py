@@ -316,10 +316,10 @@ def generate_grounded(
             source_bits.add(str(source["doc_id"]))
 
         wrote_train = False
-        asked = q_seed
+        pinned = None  # the question a fan-out run's first teacher answered
         for teacher_spec, teacher_roles in solvers:
             for sample_i in range(max(1, cfg.limits.samples)):
-                write_question = use_q_model and not asked
+                write_question = use_q_model and pinned is None
                 question, assistant, teachers, phash = run_grounded_chain(
                     teacher_roles,
                     excerpt=excerpt,
@@ -327,16 +327,16 @@ def generate_grounded(
                     persona=persona,
                     citation_id=cid,
                     support_span=span,
-                    question=None if write_question else asked,
+                    question=None if write_question else (pinned or q_seed),
                     use_question_model=write_question,
                     response_instruction=evidence.response_instruction(label, cid) if domain == "insurance" else "",
                 )
                 for t in teachers.values():
                     teacher_names.add(t["name"])
-                if not write_question:
-                    question = asked or question
-                if fanout:
-                    asked = question
+                if not use_q_model:
+                    question = q_seed or question
+                if fanout and pinned is None:
+                    pinned = question
                 row = slim_row(
                     rid=rid,
                     domain=domain,
