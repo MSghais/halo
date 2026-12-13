@@ -85,7 +85,7 @@ def parse_ics_advisory(page: Page) -> IcsAdvisory | None:
     title = next((line[2:].strip() for line in markdown.splitlines() if line.startswith("# ")), "")
     overview = _section(markdown, "3.2 VULNERABILITY OVERVIEW")
     starts = [m.start() for m in _VULN_HEADING.finditer(overview)]
-    blocks = [overview[a:b] for a, b in zip(starts, [*starts[1:], len(overview)], strict=True)]
+    blocks = [overview[a:b] for a, b in zip(starts, [*starts[1:], len(overview)], strict=False)]
     vulns = tuple(v for v in (_vuln(b) for b in blocks) if v is not None)
     if not title or not vulns:
         return None
