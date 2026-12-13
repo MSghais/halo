@@ -57,8 +57,6 @@ from ruamel.yaml import YAML
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
-from posttrain.tracking import volume_snapshot  # noqa: E402
 from posttrain.experiments import heldout_loss  # noqa: E402
 from posttrain.launch import (  # noqa: E402
     RUNS_REMOTE,
@@ -81,11 +79,14 @@ from posttrain.layout import (  # noqa: E402
     checkout_relative,
     load_track,
     run_config_path,
+    split_files,
     training_files,
 )
-from posttrain.lora_sweep import validate_sweep  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
+from posttrain.lora_sweep import validate_sweep  # noqa: E402
 from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint  # noqa: E402
+from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
+from posttrain.tracking import volume_snapshot  # noqa: E402
 
 TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"))
 
@@ -345,8 +346,9 @@ def _halo_parser_dataclasses(method: str):
     from halo.configs.script_arguments import ModelArguments
 
     if method in ("sft",):
-        from halo.configs.sft import SFTScriptArguments
         from trl import SFTConfig
+
+        from halo.configs.sft import SFTScriptArguments
 
         return (SFTScriptArguments, SFTConfig, ModelArguments, ParallelismArguments)
     if method in ("teacher-distill", "teacher_distill", "distill"):
@@ -359,8 +361,9 @@ def _halo_parser_dataclasses(method: str):
             ParallelismArguments,
         )
     if method in ("dpo", "preference/dpo"):
-        from halo.configs.preference import DPOScriptArguments
         from trl import DPOConfig
+
+        from halo.configs.preference import DPOScriptArguments
 
         return (DPOScriptArguments, DPOConfig, ModelArguments, ParallelismArguments)
     if method in ("grpo/offline", "offline"):
@@ -410,6 +413,26 @@ def _tokenization_cache(snapshot: Path, selection: dict | None) -> str | None:
     return f"{HF_CACHE_PATH}/datasets/halo-maps/{digest}"
 
 
+def _schedule_cyber_loss(snapshot: Path, max_steps: int, overrides: str | None) -> None:
+    """Align the fixed validation schedule with the effective training budget."""
+    recipe = YAML(typ="safe").load(snapshot)
+    if any(str(path).startswith("posttrain/datasets/out/cyber_mix_") for path in recipe.get("dataset", [])) and (
+        recipe.get("test_size") is None
+    ):
+        steps = max_steps or recipe.get("max_steps", 0)
+        for override in _parse_overrides(overrides):
+            key, _, value = override.lstrip("-").partition("=")
+            if key in {"dataset", "test_size", "dataset_ratio", "eval_strategy", "eval_steps", "eval_on_start"}:
+                raise ValueError(f"Cannot override {key} for a fixed cyber holdout")
+            if key == "max_steps":
+                steps = int(value)
+        if steps > 0:
+            # At most four intervals, with the final update always evaluated.
+            intervals = max(n for n in range(1, 5) if steps % n == 0)
+            recipe.update(eval_strategy="steps", eval_steps=steps // intervals, eval_on_start=True)
+            YAML().dump(recipe, snapshot)
+
+
 def _materialize_row_limits(
     snapshot: Path, run_dir: Path | None, method: str, train_limit: str, heldout_limit: str,
 ) -> dict | None:
@@ -428,7 +451,12 @@ def _materialize_row_limits(
     args_class = _halo_parser_dataclasses(method)[0]
     source = values["dataset"]
     test_size = values.get("test_size", getattr(args_class, "test_size", None))
-    if test_size is None or not 0 < test_size < 1:
+    paths = [source] if isinstance(source, str) else source
+    if len(paths) == 1 and (REPO_ROOT / paths[0] / "dataset_dict.json").is_file():
+        split_files(REPO_ROOT / paths[0])
+        if test_size is not None:
+            raise ValueError("A fixed held-out split requires test_size: null")
+    elif test_size is None or not 0 < test_size < 1:
         raise ValueError("row limits require 0 < test_size < 1 in the recipe to create a disjoint held-out split")
     os.chdir(REPO_ROOT)
     ratio = values.get("dataset_ratio", getattr(args_class, "dataset_ratio", None))
@@ -600,6 +628,7 @@ def remote_launch(
 
     snapshot = run_dir / "training-config.yaml"
     snapshot.write_text(config_text or (REPO_ROOT / config_rel).read_text(), encoding="utf-8")
+    _schedule_cyber_loss(snapshot, max_steps, overrides)
     if sweep_lrs:
         from huggingface_hub import HfApi
 

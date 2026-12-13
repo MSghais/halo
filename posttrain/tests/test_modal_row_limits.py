@@ -37,6 +37,42 @@ class ModalRowLimitTests(unittest.TestCase):
     def setUpClass(cls):
         cls.launcher = load_launcher()
 
+    def test_fixed_split_and_final_evaluation(self):
+        from posttrain import layout
+
+        self.addCleanup(os.chdir, Path.cwd())
+        loader = types.ModuleType("halo.data.sources.loading")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            sys.modules, {"halo.data.sources.loading": loader}
+        ), patch.object(self.launcher, "_halo_parser_dataclasses", return_value=(object,)), patch.object(
+            self.launcher, "REPO_ROOT", Path(tmp)
+        ):
+            root = Path(tmp)
+            data = "posttrain/datasets/out/cyber_mix_123"
+            native = DatasetDict({"train": Dataset.from_dict({"id": [0, 1]}), "test": Dataset.from_dict({"id": [2]})})
+            native.save_to_disk(str(root / data))
+            (root / data / "unrelated.jsonl").touch()
+            loader.load_datasets_auto = Mock(return_value=(native, False))
+            snapshot = root / "config.yaml"
+            snapshot.write_text(f"dataset: [{data}]\ntest_size: null\nmax_steps: 11\n")
+            track = Mock()
+            track.config_path.return_value = snapshot
+            files = layout.training_files(track, "sft", root=root)
+            self.assertEqual(len(files), 7)
+            self.assertNotIn(root / data / "unrelated.jsonl", files)
+            for steps, overrides, expected in ((0, "", 11), (100, "", 25), (100, "--max_steps=17", 17)):
+                self.launcher._schedule_cyber_loss(snapshot, steps, overrides)
+                recipe = YAML(typ="safe").load(snapshot)
+                self.assertEqual(recipe["eval_steps"], expected)
+                self.assertEqual(recipe["eval_strategy"], "steps")
+                self.assertTrue(recipe["eval_on_start"])
+            with self.assertRaises(ValueError):
+                self.launcher._schedule_cyber_loss(snapshot, 100, "--test_size=0.1")
+            meta = self.launcher._materialize_row_limits(snapshot, root, "sft", "1", "full")
+            self.assertEqual(meta["selected"], {"train": 1, "test": 1})
+            self.assertEqual(list(load_from_disk(meta["path"])["test"]["id"]), [2])
+            self.assertIsNone(loader.load_datasets_auto.call_args.args[1])
+
     def test_limit_parser(self):
         for value, expected in (("full", 0), ("0", 0), (0, 0), ("27", 27), (42, 42)):
             with self.subTest(value=value):

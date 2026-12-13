@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from posttrain.baselines import BaselineCache, sample_fingerprint  # noqa: E402
 from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_benchmarks  # noqa: E402
 from posttrain.experiments import lm_eval_model_name  # noqa: E402
+from posttrain.hub.tasks.cyber.metrics import paired_metrics  # noqa: E402
 from posttrain.launch import RUNS_REMOTE, read_trackio_series  # noqa: E402
 from posttrain.layout import (  # noqa: E402
     CONTAINER_MOUNT_IGNORE,
@@ -178,11 +179,12 @@ def _fault_external_tables(model) -> None:
 def _qwen4_evaluator(args: dict, batch_size: str):
     """Use the same text tower, external n-gram table and tokenizer as Qwen4 SFT."""
     import torch
+    from lm_eval.models.huggingface import HFLM
+    from peft import PeftModel
+
     from halo.distributed.parallelism_config import ParallelismConfig
     from halo.model_loading.parallel.loader import load_distributed_model
     from halo.models.upstream.qwen4_processor import RELEASE_TOKENIZER_SUBFOLDER
-    from lm_eval.models.huggingface import HFLM
-    from peft import PeftModel
 
     model, tokenizer = load_distributed_model(
         args["pretrained"],
@@ -252,6 +254,8 @@ def _summarize(res: dict) -> dict:
         cfg = (res.get("configs") or {}).get(task) or {}
         if task in leaves and not cfg:
             cfg = (res.get("configs") or {}).get(leaves[task][0]) or {}
+        if task in {"cyber_eval", "cyber_eval_validation"}:
+            vals.update(paired_metrics(res["samples"][task]))
         out[task] = {
             "metrics": vals,
             "n": n_eff,
@@ -695,17 +699,27 @@ def publish(
 
 
 @app.function(**_EVAL_RESOURCES, secrets=[_hf_secret])
-def cyber_workflows(run_id: str, revision: str, n_tasks: int = 3, teams: bool = False) -> dict:
+def cyber_workflows(
+    run_id: str, revision: str, n_tasks: int = -1, teams: bool = False, heldout_split: str = ""
+) -> dict:
     """Compare Qwen4 with its LoRA adapter on the same simulated ticket workflows."""
     from lm_eval.api.instance import Instance  # noqa: PLC0415
-    from posttrain.hub.agentic import cyber  # noqa: PLC0415
+
+    from posttrain.hub.agentic import cyber, cyber_eval  # noqa: PLC0415
 
     if not re.fullmatch(r"[a-zA-Z0-9_@.-]+", run_id) or run_id in {".", ".."}:
         raise ValueError("Expected a single training run ID")
-    if not re.fullmatch(r"[0-9a-f]{40}", revision) or not 1 <= n_tasks <= len(cyber.CASES):
-        raise ValueError("Supply the pinned base revision and a valid workflow count")
-    if teams and n_tasks not in (3, 6):
-        raise ValueError("Choose 3 or 6 workflows per team")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Supply the pinned base revision")
+    if heldout_split:
+        if teams or n_tasks != -1 or heldout_split not in {"validation", "test"}:
+            raise ValueError("Choose --heldout-split validation or test without --teams or --n-tasks")
+        benchmark = "cyber_eval_agent_v1"
+    else:
+        n_tasks = 3 if n_tasks == -1 else n_tasks
+        if not 1 <= n_tasks <= len(cyber.CASES) or (teams and n_tasks not in (3, 6)):
+            raise ValueError("Choose 1 to 6 workflows or 3 or 6 workflows per team")
+        benchmark = "cyber_teams_v1" if teams else "cyber_workflows_v1"
     runs_vol.reload()
     run = Path(RUNS_PATH) / run_id
     meta = json.loads((run / "meta.json").read_text())
@@ -722,11 +736,15 @@ def cyber_workflows(run_id: str, revision: str, n_tasks: int = 3, teams: bool = 
         scores = lm.loglikelihood(requests)
         return max(zip(letters, scores, strict=True), key=lambda item: item[1][0])[0]
 
-    score = cyber.evaluate_teams if teams else cyber.evaluate
+    def score():
+        if heldout_split:
+            return cyber_eval.evaluate(choose, heldout_split)
+        return cyber.evaluate_teams(choose, n_tasks) if teams else cyber.evaluate(choose, n_tasks)
+
     with lm.model.disable_adapter():
-        base = score(choose, n_tasks)
-    tuned = score(choose, n_tasks)
-    result = {"benchmark": "cyber_teams_v1" if teams else "cyber_workflows_v1", "run_id": run_id, "revision": revision,
+        base = score()
+    tuned = score()
+    result = {"benchmark": benchmark, "run_id": run_id, "revision": revision,
               "base": base, "tuned": tuned, "claim": False}
     dest = run / "eval" / datetime.now(timezone.utc).strftime("cyber-workflows-%Y%m%dT%H%M%S%fZ")
     dest.mkdir(parents=True)

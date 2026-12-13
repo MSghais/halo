@@ -14,6 +14,7 @@ from typing import Any, Protocol
 
 from huggingface_hub.utils import RepositoryNotFoundError
 
+from posttrain.hub.cyber_suite import MANIFEST, check_training, evaluation_card
 from posttrain.synth.config import PublishSettings, apply_cli_overrides, load_config
 from posttrain.synth.domains.admin import validate_admin_release
 from posttrain.synth.domains.insurance.release import validate_insurance_release
@@ -621,6 +622,7 @@ def family_card(
     subsets: Sequence[Mapping[str, Any]],
     card_license: str,
     license_name: str | None = None,
+    evaluation: dict | None = None,
 ) -> str:
     """Card for a family repo: config ``default`` joins every subset's SFT rows, ``<subset>`` is one
     subset's SFT rows and ``<subset>_<export>`` each of its exports."""
@@ -634,6 +636,8 @@ def family_card(
         entries += [(f"{name}_{c['name']}", str(c["hub_path"])) for c in meta.get("configs") or []]
         for config_name, path in entries:
             lines += [f"- config_name: {config_name}", "  data_files:", "  - split: train", f"    path: {path}"]
+    eval_lines, notes = evaluation_card(evaluation) if evaluation is not None else ([], "")
+    lines.extend(eval_lines)
     total = sum(int(m.get("rows") or 0) for m in ordered)
     licenses = sorted({x for m in ordered for x in m.get("licenses") or []})
     pretty = f"Halo Synth {family.replace('_', ' ').title()}"
@@ -674,7 +678,8 @@ def family_card(
         + "\n".join(table) + "\n\n"
         f"Teachers: {', '.join(f'`{t}`' for t in teachers) or '(none)'}. "
         f"Source licences: {', '.join(f'`{x}`' for x in licenses) or '(none)'}; each row records its own at `source.license`.\n\n"
-        "## Load\n\n"
+        + notes
+        + "## Load\n\n"
         "```python\n"
         "from datasets import load_dataset\n\n"
         f'ds = load_dataset("<org>/halo-synth-{family}", split="train")  # every subset, SFT\n'
@@ -780,6 +785,9 @@ def publish_domain(
         }
     source_licenses = collect_source_licenses(sidecar_path)
     resolve_card_license(source_licenses, allow_share_alike=settings.allow_share_alike)
+    cyber = domain_spec(domain).get("hub_family") == "cyber"
+    if cyber:
+        check_training(read_jsonl(train_path))
     if domain == "insurance":
         validate_insurance_release(read_jsonl(train_path), read_jsonl(sidecar_path))
     elif domain == "general_worker":
@@ -814,7 +822,14 @@ def publish_domain(
         all_licenses = sorted({x for m in metas for x in m.get("licenses") or []})
         card_license = resolve_card_license(all_licenses, allow_share_alike=settings.allow_share_alike)
         family = repo_id.split("/")[-1].removeprefix("halo-synth-")
+        evaluation = None
+        if cyber and MANIFEST in api.list_repo_files(repo_id, repo_type="dataset"):
+            local = dl(repo_id, MANIFEST)
+            if local is None:
+                raise RuntimeError("Cannot preserve the cyber evaluation manifest")
+            evaluation = json.loads(Path(local).read_text(encoding="utf-8"))
         card = family_card(
+            evaluation=evaluation,
             family=family,
             subsets=metas,
             card_license=card_license,

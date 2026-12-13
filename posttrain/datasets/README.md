@@ -257,10 +257,16 @@ Operator card: [`../COMMANDS.md`](../COMMANDS.md) §4. Domains that are not `hal
 
 Run from the checkout root with the workshop environment. Each repeated
 `--sample SOURCE=N` selects exactly N unique prompts without replacement
-before the recipe's 1% test split. Omit a source to exclude it. The sampler
-refuses shortages. It normalizes case and whitespace and resolves collisions
-in source name order. Check near duplicates and benchmark overlap separately
-before training. Additional Modal limits can change the final proportions.
+before splitting. Omit a source to exclude it. The sampler refuses shortages,
+resolves duplicate prompts in source name order and checks both partitions
+against the cyber evaluation suite. It targets 20% validation rows per source
+with `--heldout-fraction 0.2`, keeping shared scenario IDs, CVEs and prompt
+n-gram matches together. Singletons stay in training. The resulting local
+DatasetDict uses its fixed `test` partition for loss at step zero and after
+training. Use the same generated recipe and full held-out split across runs.
+Changing the sample can change validation membership. The companion metadata
+records validation counts and a SHA256 fingerprint. This loss measures fit on
+the sampled data distribution. Score the separate cyber suite for capability.
 
 ```bash
 posttrain/.venv/bin/python posttrain/datasets/convert.py --entry ultraterminal_cyber -n 100

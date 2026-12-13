@@ -237,6 +237,8 @@ def generate_template(
     seed_i = 0
     sample_all = bool(cfg.limits.sample_all)
     for raw in stream:
+        if raw.get("train_policy") == "never":
+            raise ValueError("Evaluation records cannot be used as training seeds")
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="template")
         question = strip_eq_markup(str(seed["question"]))
         gold = seed["gold"]

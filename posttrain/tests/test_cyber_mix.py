@@ -13,7 +13,7 @@ class CyberMixTest(unittest.TestCase):
     def test_budget_and_duplicate_prompts(self):
         def conversations(name, *_):
             for prompt in ("One", " two ", "Three", "TWO"):
-                yield [{"role": "user", "content": prompt}, {"role": "assistant", "content": name}]
+                yield {"messages": [{"role": "user", "content": prompt}, {"role": "assistant", "content": name}]}
 
         with patch.object(mix, "conversations", conversations):
             budgets = {"cyber_controls": 2, "cyber_attack": 1}
@@ -26,6 +26,27 @@ class CyberMixTest(unittest.TestCase):
             for invalid in ({"eval_cyber_knowledge": 1}, {"cyber_attack": 0}):
                 with self.assertRaises(ValueError):
                     mix.sample(invalid, None, {}, set(), 12)
+
+    def test_connected_scenarios_are_never_split(self):
+        prompts = [
+            "Review CVE-2026-1234", "Describe the advisory for CVE-2026-1234", "A related issue",
+            "Assess audit event context evidence policy label one",
+            "Assess audit event context evidence policy label two",
+            "Separate case", "Independent", "Other",
+        ]
+        rows = [("a", {"messages": [{"content": prompt}, {"content": "answer"}]}) for prompt in prompts]
+        for i in [1, 2]:
+            rows[i][1]["source"] = {"scenario_id": "shared"}
+        parts, report = mix.heldout_split(rows, 0.5)
+        self.assertEqual(parts["test"], mix.heldout_split(rows[::-1], 0.5)[0]["test"])
+        self.assertEqual(report["sha256"], mix.digest(parts["test"]))
+        self.assertEqual(sum(map(len, parts.values())), len(rows))
+        for split in parts.values():
+            present = {row["messages"][0]["content"] for row in split}
+            for group in (prompts[:3], prompts[3:5]):
+                self.assertIn(len(present.intersection(group)), (0, len(group)))
+        with self.assertRaisesRegex(ValueError, "independent"):
+            mix.heldout_split(rows[:3], 0.5)
 
     def test_cedar_inventory(self):
         train = {"hf_path": "terminal", "revision": "123", "split": "cyber"}

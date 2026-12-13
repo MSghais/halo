@@ -137,3 +137,37 @@ assessment scope, evidence minimization and corroboration. Blue covers incident
 triage, recovery acceptance and access exceptions. Report knowledge correct,
 evidence-supported workflows and completed workflows by team. Keep these
 synthetic cases out of training. The small sample supports a pipeline check only.
+
+### Frozen cyber evaluation
+
+From the checkout root, rebuild the questions and workflow files under
+`posttrain/datasets/out/cyber_eval` and check local cyber training exports.
+
+```bash
+posttrain/.venv/bin/python -m posttrain.scripts.cyber_eval
+```
+
+Add `--repo MSGEncrypted/halo-synth-cyber` to audit the private dataset too.
+Revision `5dd48d84b7665be69f3d186f4e6864d3a5834108` holds version 1. Its
+`cyber_eval/manifest.json` lists checksums and paths. Keep evaluation rows
+out of training and seed generation. A text overlap scan can miss paraphrases.
+
+Use `cyber_eval_validation` during development. Its 32 questions exercise
+reasoning on separate scenario families. Freeze the model and settings before
+running `tracks/qwen/evals/cyber-heldout.yaml`. The latter includes 160 paired
+test questions alongside the knowledge and decision tasks. Each pair changes
+one condition that affects the correct answer. Inspect both accuracy and
+`pair_acc`, the fraction of complete pairs with both answers correct. Report
+`complete_pairs` and the counts alongside each subgroup accuracy. Subject
+scores have small denominators. Difficulty labels are estimates.
+
+Lower `choice_nll` means higher probability assigned to the correct letter
+after normalizing over the four options. This loss is in nats per question.
+The training log's `eval_loss` measures token loss on the separate fixed
+validation split described in [the data guide](../datasets/README.md).
+Compare runs using the same split fingerprint, tokenizer and loss mask.
+
+For simulated workflows, replace `--n-tasks 3` in the smoke command above
+with `--heldout-split validation` (4 episodes) or `--heldout-split test`
+(16 episodes). Report evidence retrieval and final decisions separately.
+Red-team cases cover assessment scope and authorization.

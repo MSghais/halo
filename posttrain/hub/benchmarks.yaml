@@ -121,6 +121,18 @@ benchmarks:
     metric: acc,none
     custom: true
     task_type: multiple-choice
+  cyber_eval:
+    display: Paired cyber decisions (test)
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
+  cyber_eval_validation:
+    display: Paired cyber decisions (validation)
+    split: validation
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
   cyber_access:
     display: Scoped access decisions (synthetic)
     split: test
