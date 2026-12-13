@@ -46,6 +46,7 @@ class CyberPackTests(unittest.TestCase):
         self.assertNotIn("cyber_cve", DOMAIN_BENCHMARKS)
         self.assertEqual(required_benchmarks("cyber_cve"), tuple(domain_spec("cyber_cve")["decontam_benchmarks"]))
         self.assertIn("cti_rcm", required_benchmarks("cyber_attack"))
+        self.assertIn("cybermetric_2000", required_benchmarks("cyber"))
         self.assertEqual(required_benchmarks("physics"), DOMAIN_BENCHMARKS["physics"])
         self.assertIsNone(required_benchmarks("insurance"))
 

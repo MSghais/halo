@@ -21,7 +21,7 @@ from ruamel.yaml import YAML
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from posttrain.experiments import compare_evaluations, load_eval_spec  # noqa: E402
+from posttrain.experiments import compare_evaluations, load_eval_spec, stack_method_refusal  # noqa: E402
 from posttrain.launch import TRACKIO_RUN_MODES, adapter_from_config, hub_repo_name  # noqa: E402
 from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
@@ -35,9 +35,6 @@ app = modal.App("halo-competition-experiments", include_source=not __package__)
 app.include(halo_app.app)
 app.include(release_app.app)
 TRACK = halo_app.TRACK
-
-_FIRST_METHODS = frozenset({"sft", "teacher-distill"})
-_SECOND_METHODS = frozenset({"dpo", "grpo/offline"})
 
 
 def _dump_yaml(value: dict) -> str:
@@ -298,10 +295,8 @@ def _parse_stages(stages_json: str) -> list[dict]:
             if field not in item:
                 raise ValueError(f"stages[{index}] missing {field}")
         method = item["method"]
-        if index == 0 and method not in _FIRST_METHODS:
-            raise ValueError("first stage method must be sft or teacher-distill")
-        if index == 1 and method not in _SECOND_METHODS:
-            raise ValueError("second stage method must be dpo or grpo/offline")
+        if message := stack_method_refusal(index, method):
+            raise ValueError(message)
         max_steps = item["max_steps"]
         if type(max_steps) is not int or max_steps < 0:
             raise ValueError(f"stages[{index}].max_steps must be a nonnegative integer")

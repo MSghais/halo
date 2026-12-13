@@ -30,6 +30,21 @@ COMPOSITE_LM_CLASSES = {
     "inkling2_loop": "Inkling2LoopForConditionalGeneration",
 }
 
+# Two-stage Modal stacks. Both the preset loader and experiment_app import these.
+STACK_FIRST_METHODS = frozenset({"sft", "teacher-distill"})
+STACK_SECOND_METHODS = frozenset({"dpo", "grpo/offline", "kto"})
+
+
+def stack_method_refusal(index: int, method: str) -> str | None:
+    """Error text when ``method`` is not allowed at stack stage ``index``, else None."""
+    if index not in (0, 1):
+        raise ValueError("stack stage index must be 0 or 1")
+    allowed = STACK_FIRST_METHODS if index == 0 else STACK_SECOND_METHODS
+    if method in allowed:
+        return None
+    which = "first" if index == 0 else "second"
+    return f"{which} stage method must be {', '.join(sorted(allowed))}"
+
 
 def lm_eval_model_name(model_type: str | None) -> str:
     """Select a conditional generation backend for composite text evaluations."""
