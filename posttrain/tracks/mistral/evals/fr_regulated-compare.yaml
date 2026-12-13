@@ -1,0 +1,12 @@
+name: fr-regulated-compare
+domain: fr_regulated
+tasks: [insurance_fr, banking_fr, admin_fr, french_bench_boolqa]
+seeds: [1234]
+num_fewshot: 0
+apply_chat_template: true
+batch_size: 32
+limits:
+  insurance_fr: 50
+  banking_fr: 50
+  admin_fr: 50
+  french_bench_boolqa: 0

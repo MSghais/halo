@@ -21,7 +21,13 @@ from ruamel.yaml import YAML
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from posttrain.experiments import compare_evaluations, load_eval_spec, stack_method_refusal  # noqa: E402
+from posttrain.experiments import (  # noqa: E402
+    compare_evaluations,
+    load_eval_spec,
+    resolve_task_limits,
+    stack_method_refusal,
+    summary_limit,
+)
 from posttrain.launch import TRACKIO_RUN_MODES, adapter_from_config, hub_repo_name  # noqa: E402
 from posttrain.layout import POSTTRAIN_DIR, REPO_ROOT, checkout_relative  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
@@ -155,6 +161,7 @@ def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -
             "seed": seed,
             "label": f"{state['experiment_id']}-{key}",
             "limit": spec["limit"],
+            "task_limits": spec.get("limits") or resolve_task_limits(spec["tasks"], spec["limit"]),
             "num_fewshot": spec["num_fewshot"],
             "batch_size": spec["batch_size"],
             "apply_chat_template": spec["apply_chat_template"],
@@ -583,13 +590,22 @@ def run(
     if not spec_path.is_file():
         spec_path = REPO_ROOT / eval_spec
     spec = load_eval_spec(spec_path)
-    if eval_limit:
-        spec["limit"] = parse_row_limit(eval_limit)
     if eval_tasks:
         tasks = [part.strip() for part in eval_tasks.split(",") if part.strip()]
         if not tasks or len(set(tasks)) != len(tasks):
             raise ValueError("eval_tasks must be a nonempty unique comma-separated list")
         spec["tasks"] = tasks
+    if eval_limit:
+        # One CLI number replaces every task; presets stop passing this.
+        spec["limits"] = resolve_task_limits(spec["tasks"], parse_row_limit(eval_limit))
+        spec["limit"] = summary_limit(spec["limits"])
+    elif eval_tasks:
+        # Task list changed; keep a uniform scalar when every previous cap matched.
+        previous = spec.get("limits") or {}
+        values = set(previous.values()) if previous else {int(spec.get("limit") or 0)}
+        scalar = next(iter(values)) if len(values) == 1 else 0
+        spec["limits"] = resolve_task_limits(spec["tasks"], scalar)
+        spec["limit"] = summary_limit(spec["limits"])
 
     if stages:
         parsed = _parse_stages(stages)

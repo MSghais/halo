@@ -1,19 +1,18 @@
 # Budgets for the banking pack; limits never create extra rows.
 domain: banking
-eval_spec: tracks/mistral/evals/banking.yaml
+eval_spec: tracks/mistral/evals/banking-smoke.yaml
 presets:
   smoke:
     steps: 10
     train_limit: 16
     heldout_limit: full
-    eval_limit: 5
   pilot:
     steps: 20
     train_limit: full
     heldout_limit: full
-    eval_limit: 20
+    eval_spec: tracks/mistral/evals/banking-compare.yaml
   full:
     steps: 0
     train_limit: full
     heldout_limit: full
-    eval_limit: full
+    eval_spec: tracks/mistral/evals/banking.yaml

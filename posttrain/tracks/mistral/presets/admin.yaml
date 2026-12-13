@@ -1,19 +1,18 @@
 # Budgets for the admin pack; limits never create extra rows.
 domain: admin
-eval_spec: tracks/mistral/evals/admin.yaml
+eval_spec: tracks/mistral/evals/admin-smoke.yaml
 presets:
   smoke:
     steps: 10
     train_limit: 16
     heldout_limit: full
-    eval_limit: 5
   pilot:
     steps: 20
     train_limit: full
     heldout_limit: full
-    eval_limit: 20
+    eval_spec: tracks/mistral/evals/admin-compare.yaml
   full:
     steps: 0
     train_limit: full
     heldout_limit: full
-    eval_limit: full
+    eval_spec: tracks/mistral/evals/admin.yaml

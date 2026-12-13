@@ -1,6 +1,17 @@
 domain: cyber
-eval_spec: tracks/qwen/evals/cyber-heldout.yaml
+eval_spec: tracks/qwen/evals/cyber.yaml
 presets:
-  smoke: {steps: 10, train_limit: 32, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 100, train_limit: 128, heldout_limit: 16, eval_limit: 10}
-  full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}
+  smoke:
+    steps: 10
+    train_limit: 32
+    heldout_limit: 8
+  pilot:
+    steps: 100
+    train_limit: 128
+    heldout_limit: 16
+    eval_spec: tracks/qwen/evals/cyber-compare.yaml
+  full:
+    steps: 0
+    train_limit: full
+    heldout_limit: full
+    eval_spec: tracks/qwen/evals/cyber-heldout.yaml

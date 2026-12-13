@@ -39,7 +39,7 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --steps N                   training steps (default 10, or preset); 0 uses the recipe budget
   --train-limit N|full        training rows (alias: --n-train; default: recipe dataset)
   --heldout-limit N|full      held-out loss rows (alias: --n-eval; default: recipe split)
-  --eval-limit N|full         examples per benchmark task (default: eval spec; 0 = full)
+  --eval-limit N|full         replace every task's suite cap with one number (0 = full)
   --eval-tasks T              override eval-spec tasks on experiment/baseline
   --eval-spec PATH            evaluation YAML (math defaults to tracks/mistral/evals/math-smoke.yaml)
   --lr X | --lora-r N | --lora-alpha N | --max-length N|auto | --epochs E | --seed N
@@ -471,7 +471,6 @@ if [[ -n "$preset" ]]; then
   preset_steps=""
   preset_train_limit=""
   preset_heldout_limit=""
-  preset_eval_limit=""
   preset_eval_spec=""
   stage_count=0
   while IFS= read -r line; do
@@ -484,7 +483,6 @@ if [[ -n "$preset" ]]; then
       steps) preset_steps="$value" ;;
       train_limit) preset_train_limit="$value" ;;
       heldout_limit) preset_heldout_limit="$value" ;;
-      eval_limit) preset_eval_limit="$value" ;;
       eval_spec) preset_eval_spec="$value" ;;
       stage_count) stage_count="$value" ;;
       stage_*_method) stage_methods+=("$value") ;;
@@ -497,12 +495,11 @@ if [[ -n "$preset" ]]; then
   [[ -n "$eval_spec" ]] || eval_spec="$preset_eval_spec"
   [[ -n "$train_limit" ]] || train_limit="$preset_train_limit"
   [[ -n "$heldout_limit" ]] || heldout_limit="$preset_heldout_limit"
-  [[ -n "$eval_limit" ]] || eval_limit="$preset_eval_limit"
   if [[ "$preset_kind" == budget ]]; then
     [[ "$method" == sft && "$data" == catalog ]] || fail "budget presets require --method sft --data catalog"
     [[ -n "$steps" ]] || steps="$preset_steps"
-    printf 'Preset %s (%s/%s): steps=%s train-limit=%s heldout-limit=%s eval-limit=%s; limits cap available rows.\n' \
-      "$preset" "$track" "$domain" "$steps" "$train_limit" "$heldout_limit" "$eval_limit"
+    printf 'Preset %s (%s/%s): steps=%s train-limit=%s heldout-limit=%s eval-spec=%s; suite owns per-task caps.\n' \
+      "$preset" "$track" "$domain" "$steps" "$train_limit" "$heldout_limit" "$eval_spec"
   elif [[ "$preset_kind" == stack ]]; then
     [[ -z "$steps" ]] || fail "stack presets own per-stage steps; omit --steps"
     [[ "$synth_used" == none ]] || fail "stack presets own their data; omit --synth-data-used"
@@ -518,9 +515,9 @@ if [[ -n "$preset" ]]; then
         fi
       done
     fi
-    printf 'Preset %s (%s/%s stack): %s -> %s; train-limit=%s heldout-limit=%s eval-limit=%s\n' \
+    printf 'Preset %s (%s/%s stack): %s -> %s; train-limit=%s heldout-limit=%s eval-spec=%s\n' \
       "$preset" "$track" "$domain" "${stage_methods[0]}" "${stage_methods[1]}" \
-      "$train_limit" "$heldout_limit" "$eval_limit"
+      "$train_limit" "$heldout_limit" "$eval_spec"
   else
     fail "unknown preset kind: $preset_kind"
   fi

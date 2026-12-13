@@ -42,12 +42,14 @@ bash "$ROOT/posttrain/modal-commands.sh" experiment --domain math \
 grep -q -- 'compose .*--adapter qlora' "$TEST_DIR/modal-mode"
 grep -q -- 'generated/ministral3-8b-instruct__math__sft__qlora.yaml' "$TEST_DIR/modal-mode"
 
-# Local budget preset applies numeric caps; stack presets need Modal.
+# Local budget preset applies numeric caps and selects the smoke suite; stack presets need Modal.
 bash "$ROOT/posttrain/local-commands.sh" experiment --domain insurance \
   --preset smoke --eval-tasks insurance_fr --dry-run > "$TEST_DIR/local-preset"
 grep -q 'Preset smoke (mistral/insurance): steps=10 train-limit=16' "$TEST_DIR/local-preset"
+grep -q 'eval-spec=tracks/mistral/evals/insurance-smoke.yaml' "$TEST_DIR/local-preset"
 grep -q -- '--n-train 16' "$TEST_DIR/local-preset"
 grep -q -- '--max-steps 10' "$TEST_DIR/local-preset"
+# Suite summary limit lands through apply_eval_spec (not a preset eval_limit field).
 grep -q -- '--eval-limit 5' "$TEST_DIR/local-preset"
 if bash "$ROOT/posttrain/local-commands.sh" experiment --domain insurance \
   --preset sft-dpo --dry-run > "$TEST_DIR/stack-error" 2>&1; then

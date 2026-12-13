@@ -1,8 +1,16 @@
 # Budgets for the back_office mix (finance + accounting + admin) on Nemotron 3.5 Lightning (EP8: 32 rows a step).
 # 24,273 rows in all (full is about 750 steps); limits shuffle, then cap, and never create rows.
 domain: back_office
-eval_spec: tracks/nemotron/evals/back_office.yaml
+eval_spec: tracks/nemotron/evals/back_office-smoke.yaml
 presets:
-  smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 100, train_limit: 3200, heldout_limit: 64, eval_limit: 15}
-  full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}
+  smoke: {steps: 10, train_limit: 64, heldout_limit: 8}
+  pilot:
+    steps: 100
+    train_limit: 3200
+    heldout_limit: 64
+    eval_spec: tracks/nemotron/evals/back_office-compare.yaml
+  full:
+    steps: 0
+    train_limit: full
+    heldout_limit: full
+    eval_spec: tracks/nemotron/evals/back_office.yaml

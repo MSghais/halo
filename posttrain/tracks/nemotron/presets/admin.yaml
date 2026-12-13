@@ -1,8 +1,16 @@
 # Budgets for the French admin pack on Nemotron 3.5 Lightning (EP8: 32 rows a step).
 # The pack holds 1,520 train rows, about 47 steps an epoch; limits never create rows.
 domain: admin
-eval_spec: tracks/nemotron/evals/admin.yaml
+eval_spec: tracks/nemotron/evals/admin-smoke.yaml
 presets:
-  smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 40, train_limit: 1280, heldout_limit: full, eval_limit: 20}
-  full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}
+  smoke: {steps: 10, train_limit: 64, heldout_limit: 8}
+  pilot:
+    steps: 40
+    train_limit: 1280
+    heldout_limit: full
+    eval_spec: tracks/nemotron/evals/admin-compare.yaml
+  full:
+    steps: 0
+    train_limit: full
+    heldout_limit: full
+    eval_spec: tracks/nemotron/evals/admin.yaml

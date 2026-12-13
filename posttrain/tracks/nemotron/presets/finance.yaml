@@ -2,8 +2,16 @@
 # Limits cap the rows prepare.py wrote: 3,359 of 63,056 fit 4,000 chars (full is about 105 steps).
 # smoke: path check end to end. pilot: 50 steps on 1,600 rows. full: one epoch, every eval item.
 domain: finance
-eval_spec: tracks/nemotron/evals/finance.yaml
+eval_spec: tracks/nemotron/evals/finance-smoke.yaml
 presets:
-  smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 50, train_limit: 1600, heldout_limit: 32, eval_limit: 15}
-  full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}
+  smoke: {steps: 10, train_limit: 64, heldout_limit: 8}
+  pilot:
+    steps: 50
+    train_limit: 1600
+    heldout_limit: 32
+    eval_spec: tracks/nemotron/evals/finance-compare.yaml
+  full:
+    steps: 0
+    train_limit: full
+    heldout_limit: full
+    eval_spec: tracks/nemotron/evals/finance.yaml

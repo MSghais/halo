@@ -1,8 +1,16 @@
 # Budgets for accounting on Nemotron 3.5 Lightning (EP8: 32 rows a step).
 # Limits cap the rows prepare.py wrote: 19,394 from --limit 20000 (full is about 600 steps).
 domain: accounting
-eval_spec: tracks/nemotron/evals/accounting.yaml
+eval_spec: tracks/nemotron/evals/accounting-smoke.yaml
 presets:
-  smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 100, train_limit: 3200, heldout_limit: 64, eval_limit: 25}
-  full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}
+  smoke: {steps: 10, train_limit: 64, heldout_limit: 8}
+  pilot:
+    steps: 100
+    train_limit: 3200
+    heldout_limit: 64
+    eval_spec: tracks/nemotron/evals/accounting-compare.yaml
+  full:
+    steps: 0
+    train_limit: full
+    heldout_limit: full
+    eval_spec: tracks/nemotron/evals/accounting.yaml

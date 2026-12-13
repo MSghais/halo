@@ -112,7 +112,7 @@ apply_budget_preset() {
   local domain="$1"
   [[ -n "$PRESET" ]] || return 0
   [[ -x "$PY" ]] || { echo "missing $PY: run 'uv sync --group local --group local-gpu --group small-train' in posttrain/" >&2; exit 1; }
-  local preset_shell preset_kind="" preset_steps="" preset_train="" preset_heldout="" preset_eval=""
+  local preset_shell preset_kind="" preset_steps="" preset_train="" preset_heldout="" preset_eval_spec=""
   preset_shell=$("$PY" scripts/experiment_preset.py --track "$TRACK" --domain "$domain" --preset "$PRESET" --format shell) || {
     echo "could not resolve preset $PRESET for $TRACK/$domain" >&2; exit 2;
   }
@@ -124,7 +124,7 @@ apply_budget_preset() {
       steps) preset_steps="$value" ;;
       train_limit) preset_train="$value" ;;
       heldout_limit) preset_heldout="$value" ;;
-      eval_limit) preset_eval="$value" ;;
+      eval_spec) preset_eval_spec="$value" ;;
     esac
   done <<< "$preset_shell"
   [[ -n "$preset_kind" ]] || { echo "preset $PRESET produced no kind" >&2; exit 2; }
@@ -134,10 +134,10 @@ apply_budget_preset() {
   [[ "$preset_kind" == budget ]] || { echo "unknown preset kind: $preset_kind" >&2; exit 2; }
   (( train_size_set )) || { N_TRAIN="$preset_train"; train_size_set=1; }
   (( heldout_size_set )) || { N_EVAL="$preset_heldout"; heldout_size_set=1; }
-  (( eval_size_set )) || { EVAL_LIMIT="$preset_eval"; eval_size_set=1; }
+  [[ -n "$EVAL_SPEC" ]] || EVAL_SPEC="$preset_eval_spec"
   (( steps_set )) || { STEPS="$preset_steps"; steps_set=1; }
-  printf 'Preset %s (%s/%s): steps=%s train-limit=%s heldout-limit=%s eval-limit=%s\n' \
-    "$PRESET" "$TRACK" "$domain" "$STEPS" "$N_TRAIN" "$N_EVAL" "$EVAL_LIMIT"
+  printf 'Preset %s (%s/%s): steps=%s train-limit=%s heldout-limit=%s eval-spec=%s\n' \
+    "$PRESET" "$TRACK" "$domain" "$STEPS" "$N_TRAIN" "$N_EVAL" "$EVAL_SPEC"
 }
 
 # Load a Halo eval YAML into EVAL_TASKS / EVAL_LIMIT. Explicit --eval-tasks / --eval-limit win.
@@ -349,9 +349,9 @@ Shared with modal-commands.sh (same words, same meaning; each script emits its o
   --steps N                   optimizer steps (0 = use epochs); preset may set this
   --train-limit N|full        training rows (alias: --n-train; default 200)
   --heldout-limit N|full      held-out loss rows (alias: --n-eval; default 50)
-  --eval-limit N|full         examples per benchmark task (default 50; 0 also means full)
+  --eval-limit N|full         one number for every task (default 50; 0 = full; suite caps otherwise)
   --eval-tasks T              lm-eval tasks (comma-separated)
-  --eval-spec PATH            Halo eval YAML on experiment/baseline → tasks + limit
+  --eval-spec PATH            Halo eval YAML on experiment/baseline → tasks + summary limit
   --lr X | --lora-r N | --lora-alpha N | --max-length N | --epochs E | --seed N | --tag NAME
   --dry-run                   print the command only
 
