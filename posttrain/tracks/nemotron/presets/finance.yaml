@@ -5,5 +5,5 @@ domain: finance
 eval_spec: tracks/nemotron/evals/finance.yaml
 presets:
   smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 50, train_limit: 1600, heldout_limit: 32, eval_limit: 100}
+  pilot: {steps: 50, train_limit: 1600, heldout_limit: 32, eval_limit: 15}
   full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}

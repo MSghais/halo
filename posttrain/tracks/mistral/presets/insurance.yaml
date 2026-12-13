@@ -11,7 +11,7 @@ presets:
     steps: 20
     train_limit: full
     heldout_limit: full
-    eval_limit: full
+    eval_limit: 20
   full:
     steps: 0
     train_limit: full

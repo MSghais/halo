@@ -20,7 +20,7 @@ class PresetConfigTests(unittest.TestCase):
     def test_seed_pack_budgets_and_eval_spec(self):
         expected = {
             "smoke": ["10", "16", "full", "5"],
-            "pilot": ["20", "full", "full", "full"],
+            "pilot": ["20", "full", "full", "20"],
             "full": ["0", "full", "full", "full"],
         }
         for name, budget in expected.items():
@@ -30,6 +30,28 @@ class PresetConfigTests(unittest.TestCase):
                 spec = yaml.safe_load((ROOT / "posttrain" / values[4]).read_text())
                 self.assertEqual(spec["domain"], "insurance")
                 self.assertEqual(spec["tasks"], ["insurance_fr"])
+
+    def test_pilot_eval_budget_by_domain(self):
+        per_model = {
+            ("mistral", "insurance"): 20,
+            ("mistral", "banking"): 20,
+            ("mistral", "admin"): 20,
+            ("mistral", "fr_regulated"): 48,
+            ("nemotron", "accounting"): 50,
+            ("nemotron", "admin"): 20,
+            ("nemotron", "finance"): 60,
+            ("nemotron", "back_office"): 90,
+            ("qwen", "cyber"): 50,
+            ("inkling", "cyber"): 80,
+            ("gemma", "cyber"): 90,
+        }
+        from posttrain.experiments import load_eval_spec
+
+        for (track, domain), expected in per_model.items():
+            with self.subTest(track=track, domain=domain):
+                preset = experiment_preset.load_preset(track, domain, "pilot")
+                spec = load_eval_spec(ROOT / "posttrain" / preset["eval_spec"])
+                self.assertEqual(preset["eval_limit"] * len(spec["tasks"]), expected)
 
     def test_rejects_bad_names_and_missing_presets(self):
         for track, domain, name in (
@@ -162,7 +184,7 @@ class PresetCommandTests(unittest.TestCase):
         launch = result.stdout.splitlines()[-1]
         self.assertIn("tracks/inkling/evals/cyber.yaml", launch)
         self.assertIn("--max-steps 100", launch)
-        self.assertIn("--train-limit 128 --heldout-limit 16 --eval-limit 50", launch)
+        self.assertIn("--train-limit 128 --heldout-limit 16 --eval-limit 10", launch)
 
     def test_inkling_cyber_grpo_stack_dry_run(self):
         result = self.run_helper(
@@ -181,7 +203,7 @@ class PresetCommandTests(unittest.TestCase):
     def test_qwen_cyber_presets(self):
         opts = ["--track", "qwen", "--student", "qwen4-35b-a3b", "--domain", "cyber", "--dry-run"]
         for name, steps, train, heldout, limit in [
-            ("smoke", 10, 32, 8, 5), ("pilot", 100, 128, 16, 50), ("full", 0, "full", "full", "full")
+            ("smoke", 10, 32, 8, 5), ("pilot", 100, 128, 16, 10), ("full", 0, "full", "full", "full")
         ]:
             result = self.run_helper("experiment", *opts, "--preset", name)
             self.assertEqual(result.returncode, 0, result.stderr)

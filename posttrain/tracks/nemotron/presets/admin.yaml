@@ -4,5 +4,5 @@ domain: admin
 eval_spec: tracks/nemotron/evals/admin.yaml
 presets:
   smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 40, train_limit: 1280, heldout_limit: full, eval_limit: 100}
+  pilot: {steps: 40, train_limit: 1280, heldout_limit: full, eval_limit: 20}
   full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}

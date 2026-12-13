@@ -4,5 +4,5 @@ domain: back_office
 eval_spec: tracks/nemotron/evals/back_office.yaml
 presets:
   smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 100, train_limit: 3200, heldout_limit: 64, eval_limit: 100}
+  pilot: {steps: 100, train_limit: 3200, heldout_limit: 64, eval_limit: 15}
   full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}
