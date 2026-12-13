@@ -103,8 +103,13 @@ class TrainBatchTest(unittest.TestCase):
         args = dict(domain_id="math", student_id=student, teacher_id=None, catalog=load_catalog(), track=track)
         sft, _, _ = compose_payload(method="sft", **args)
         self.assertEqual((sft["per_device_train_batch_size"], sft["gradient_accumulation_steps"]), (4, 1))
-        distill, _, _ = compose_payload(method="teacher-distill", **{**args, "teacher_id": "ministral3-8b-base"})
-        self.assertEqual((distill["per_device_train_batch_size"], distill["gradient_accumulation_steps"]), (1, 16))
+        two_gpus, _, _ = compose_payload(method="sft", gpus=2, **args)
+        self.assertEqual((two_gpus["per_device_train_batch_size"], two_gpus["gradient_accumulation_steps"]), (2, 1))
+        dpo = {"per_device_train_batch_size": 1, "gradient_accumulation_steps": 4}
+        apply_train_batch(dpo, {"train_batch": {"sft": {"per_device_train_batch_size": 4}}}, "dpo")
+        self.assertEqual(dpo, {"per_device_train_batch_size": 1, "gradient_accumulation_steps": 4})
+        with self.assertRaisesRegex(ValueError, "divides neither"):
+            compose_payload(method="sft", gpus=3, **args)
         with self.assertRaisesRegex(ValueError, "train_batch.sft"):
             apply_train_batch({}, {"train_batch": {"sft": {"learning_rate": 1e-4}}}, "sft")
         with self.assertRaisesRegex(ValueError, "positive integer"):

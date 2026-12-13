@@ -43,8 +43,12 @@ bash posttrain/local-commands.sh experiment --domain insurance --preset smoke --
 # Run baseline, training and evaluation, then upload the model privately:
 bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke
 
-# Use every available row and the recipe's training budget; --mode is an alias for --adapter:
+# Train for one epoch on up to 100 rows and compare base and trained scores:
 bash posttrain/modal-commands.sh experiment --domain insurance --preset full --mode qlora
+
+# Evaluate the complete insurance suite on both models:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset full \
+  --eval-spec tracks/mistral/evals/insurance.yaml
 
 # Two-stage SFT then DPO (needs datasets/out/synth/insurance/dpo.jsonl):
 bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
@@ -58,8 +62,12 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
 | --- | --- | --- | --- | --- | --- |
 | `smoke` | budget | 16 | all | 5 rows per task | 10 |
 | `pilot` | budget | all | all | compare (per-task caps) | 20 |
-| `full` | budget | all | all | final (whole set) | recipe budget (`--steps 0`) |
+| `full` | budget | 100 | 32 | 50 rows per task | one epoch (`--steps 0`) |
 | `sft-dpo` | stack | all | all | compare | recipe budget per stage (SFT → DPO) |
+
+Mistral and Nemotron's business-domain `full` budgets use a capped training
+subset and the recipe's one-epoch schedule. The evaluation suite caps the same
+tasks for the base and trained models.
 
 Qwen4 cyber stacks live in [`tracks/qwen/presets/cyber.yaml`](../tracks/qwen/presets/cyber.yaml)
 (`sft-kto`, `sft-grpo`). Inkling cyber has the same `sft-grpo` stack in

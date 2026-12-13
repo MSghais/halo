@@ -40,7 +40,6 @@ gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
 max_length: 2048
-packing: false
 
 # --- Output ---
 output_dir: checkpoints/distill-path-check-ministral-3b-from-8b

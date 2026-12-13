@@ -367,21 +367,25 @@ def apply_train_batch(cfg: dict, student: dict, method: str) -> None:
 def spread_over_gpus(cfg: dict, gpus: int) -> None:
     """Fit a one-GPU recipe to ``gpus`` GPUs at the same effective batch.
 
-    Divides ``gradient_accumulation_steps`` by ``gpus`` and, on a recipe that sets
-    ``expert_parallel_size``, spreads the experts over all of them. Raises ValueError
-    when ``gpus`` does not divide the accumulation steps.
+    Divides ``gradient_accumulation_steps`` by ``gpus``, else ``per_device_train_batch_size``
+    when only it divides, and, on a recipe that sets ``expert_parallel_size``, spreads the
+    experts over all of them. Raises ValueError when ``gpus`` divides neither.
     """
     if gpus < 1:
         raise ValueError(f"--gpus must be a positive integer, got {gpus}")
     if gpus == 1:
         return
     accumulation = cfg.get("gradient_accumulation_steps", 1)
-    if accumulation % gpus:
+    batch = cfg.get("per_device_train_batch_size", 1)
+    if accumulation % gpus == 0:
+        cfg["gradient_accumulation_steps"] = accumulation // gpus
+    elif batch % gpus == 0:
+        cfg["per_device_train_batch_size"] = batch // gpus
+    else:
         raise ValueError(
-            f"--gpus {gpus} does not divide gradient_accumulation_steps={accumulation}; "
-            "pick a GPU count that keeps the effective batch whole"
+            f"--gpus {gpus} divides neither gradient_accumulation_steps={accumulation} nor "
+            f"per_device_train_batch_size={batch}; pick a GPU count that keeps the effective batch whole"
         )
-    cfg["gradient_accumulation_steps"] = accumulation // gpus
     if "expert_parallel_size" in cfg:
         cfg["expert_parallel_size"] = gpus
 
