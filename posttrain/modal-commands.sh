@@ -43,6 +43,8 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --eval-tasks T              override eval-spec tasks on experiment/baseline
   --eval-spec PATH            evaluation YAML (math defaults to tracks/mistral/evals/math-smoke.yaml)
   --lr X | --lora-r N | --lora-alpha N | --max-length N|auto | --epochs E | --seed N
+  --batch-size N | --grad-accum N   per-GPU train batch and accumulation steps (any method;
+                              rows per step = batch-size x grad-accum x GPUs; set after --gpus)
                               patch the composed recipe; train gets an auto --variant
   --tag NAME                  experiment-id prefix; on train, Halo --variant (lowercase)
   --dry-run                   print commands only; no files, downloads or Modal calls
@@ -214,6 +216,8 @@ patch_composed() {
   [[ -n "$max_length" ]] && patch_args+=(--max-length "$max_length")
   [[ -n "$epochs" ]] && patch_args+=(--num-train-epochs "$epochs")
   [[ -n "$seed" ]] && patch_args+=(--seed "$seed")
+  [[ -n "$batch_size" ]] && patch_args+=(--per-device-train-batch-size "$batch_size")
+  [[ -n "$grad_accum" ]] && patch_args+=(--gradient-accumulation-steps "$grad_accum")
   if (( ${#patch_args[@]} == 5 )); then
     # uv run python scripts/patch_recipe.py <path> — no knobs.
     printf ''
@@ -231,6 +235,8 @@ patch_composed() {
     [[ -n "$max_length" ]] && parts+=("len${max_length}")
     [[ -n "$epochs" ]] && parts+=("ep${epochs}")
     [[ -n "$seed" ]] && parts+=("seed${seed}")
+    [[ -n "$batch_size" ]] && parts+=("bs${batch_size}")
+    [[ -n "$grad_accum" ]] && parts+=("ga${grad_accum}")
     local IFS=-
     printf '%s' "${parts[*]}"
     return 0
@@ -277,6 +283,8 @@ eval_tasks=""
 lr=""
 lora_r=""
 lora_alpha=""
+batch_size=""
+grad_accum=""
 max_length=""
 epochs=""
 seed=""
@@ -290,7 +298,7 @@ eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed|--synth-data-used|--traces-used)
+    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed|--batch-size|--grad-accum|--synth-data-used|--traces-used)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
@@ -314,6 +322,8 @@ while (( $# )); do
         --max-length) max_length="$2" ;;
         --epochs) epochs="$2" ;;
         --seed) seed="$2" ;;
+        --batch-size) batch_size="$2" ;;
+        --grad-accum) grad_accum="$2" ;;
       esac
       shift 2 ;;
     --dry-run) dry=1; shift ;;
@@ -375,7 +385,7 @@ fi
 if [[ -n "$train_limit$heldout_limit" ]] && [[ "$command" == models || "$command" == domains || "$command" == compose ]]; then
   fail "dataset limits apply to parse/train/experiment/baseline"
 fi
-if [[ -n "$lr$lora_r$lora_alpha$max_length$epochs$seed" ]] && [[ "$command" == models || "$command" == domains ]]; then
+if [[ -n "$lr$lora_r$lora_alpha$max_length$epochs$seed$batch_size$grad_accum" ]] && [[ "$command" == models || "$command" == domains ]]; then
   fail "recipe knobs apply to compose/parse/train/experiment/baseline"
 fi
 
@@ -385,6 +395,8 @@ fi
 [[ -z "$lora_alpha" || "$lora_alpha" =~ ^[0-9]+$ ]] || fail "--lora-alpha must be a nonnegative integer"
 [[ -z "$max_length" || "$max_length" == auto || "$max_length" =~ ^[1-9][0-9]*$ ]] || fail "--max-length must be a positive integer or auto"
 [[ -z "$seed" || "$seed" =~ ^[0-9]+$ ]] || fail "--seed must be a nonnegative integer"
+[[ -z "$batch_size" || "$batch_size" =~ ^[1-9][0-9]*$ ]] || fail "--batch-size must be a positive integer"
+[[ -z "$grad_accum" || "$grad_accum" =~ ^[1-9][0-9]*$ ]] || fail "--grad-accum must be a positive integer"
 if [[ -n "$lr" ]] && ! [[ "$lr" =~ ^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then
   fail "--lr must be a number"
 fi

@@ -75,6 +75,7 @@ from posttrain.launch import (  # noqa: E402
 from posttrain.layout import (  # noqa: E402
     CONTAINER_MOUNT_IGNORE,
     CONTAINER_REPO_ROOT,
+    GPUS_ENV,
     POSTTRAIN_DIR,
     REPO_ROOT,
     TRACK_ENV,
@@ -90,7 +91,7 @@ from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint 
 from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
 from posttrain.tracking import volume_snapshot  # noqa: E402
 
-TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"))
+TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"), gpus=int(os.environ.get(GPUS_ENV, "1")))
 
 APP_NAME = "halo-competition"
 HF_CACHE_PATH = "/root/.cache/huggingface"
@@ -114,6 +115,7 @@ image = (
             "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
             TRACK_ENV: TRACK.name,
             "POSTTRAIN_STUDENT": os.environ.get("POSTTRAIN_STUDENT", ""),
+            GPUS_ENV: str(TRACK.gpus),
         }
     )
     .add_local_dir(
@@ -651,7 +653,7 @@ def remote_parse_config(
 
 
 @app.function(
-    gpu=TRACK.gpu,
+    gpu=TRACK.modal_gpu,
     cpu=8,
     memory=TRACK.memory,
     timeout=6 * 60 * 60,
@@ -678,6 +680,11 @@ def remote_launch(
     heldout_limit: str = "",
     sweep_lrs: str = "",
 ) -> dict:
+    if nproc != TRACK.gpus:
+        raise ValueError(
+            f"nproc={nproc} but the container holds {TRACK.gpus} GPU(s): "
+            f"deploy with {GPUS_ENV}={nproc} (modal-commands.sh --gpus {nproc})"
+        )
     config_rel = _require_config(config)
     runs_vol.reload()
     if train_limit or heldout_limit:
@@ -915,7 +922,7 @@ def launch(
     heldout_limit: str = "",
     sweep_lrs: str = "",
 ) -> None:
-    """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
+    """Run `halo launch` on ``nproc`` GPUs of the track's type (one by default; set POSTTRAIN_GPUS to match). Default max_steps=10 for path checks.
 
     Logs to a per-run Trackio SQLite unless ``--no-trackio`` (YAML ``report_to`` stands) or
     ``--report-to-none`` (forces ``--report_to=none``, and wins over Trackio). Finished runs
@@ -934,11 +941,10 @@ def launch(
     except (FileNotFoundError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
     print(f"arm: {arm}")
-    if nproc != 1:
-        print(
-            "warning: nproc>1 on Modal is untested here; "
-            "single-GPU only until NCCL/shm is verified."
-        )
+    if nproc != TRACK.gpus:
+        raise SystemExit(f"--nproc {nproc} needs {GPUS_ENV}={nproc}; modal-commands.sh --gpus {nproc} sets both")
+    if nproc > 1:
+        print(f"warning: {nproc} GPUs on Modal is untested here; path-check with a few steps first.")
     push_settings = _push_settings()
     if sweep_lrs:
         validate_sweep(YAML(typ="safe").load(TRACK.config_path(config)), sweep_lrs, method, nproc, overrides)

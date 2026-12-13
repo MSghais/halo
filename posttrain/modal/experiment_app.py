@@ -165,6 +165,7 @@ def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -
             "num_fewshot": spec["num_fewshot"],
             "batch_size": spec["batch_size"],
             "apply_chat_template": spec["apply_chat_template"],
+            "task_chat": spec.get("task_chat"),
             "base_model": model,
             "model_revision": revision,
             "tokenizer": model,
