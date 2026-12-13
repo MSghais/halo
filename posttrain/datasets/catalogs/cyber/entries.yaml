@@ -315,3 +315,29 @@ entries:
     Zero split_group_id overlap with train and dev_100. Never train on it.
 
     '
+- id: agent_security_audits
+  domain: cyber
+  sector: cyber
+  task: sft_agentic
+  knowledge: security_audit_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: mit
+  source: https://huggingface.co/datasets/jedisct1/security-audits
+  train:
+    hf_path: jedisct1/security-audits
+    revision: 6d527ff0081eec6704c2a4f00e1ef8d308ae7366
+    format: claude_code_events
+    files:
+    - '**/*.jsonl'
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_security_audits.messages.jsonl
+  eval: null
+  notes: 'MIT, ungated. About 35k Swival sessions (Claude Code-compatible export, system
+    prompt in a top-level system event) auditing open-source projects, one folder per
+    project. Sample with -n (files are hash-ordered across projects) rather than taking
+    all 35k.
+
+    '

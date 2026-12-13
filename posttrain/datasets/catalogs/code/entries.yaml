@@ -329,3 +329,29 @@ entries:
     Licences: Apache-2.0, ODC-By-1.0, MIT.
 
     '
+- id: agent_mimo_cc_traces
+  domain: code
+  sector: software
+  task: sft_agentic
+  knowledge: code_agent_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: mit
+  source: https://huggingface.co/datasets/choucsan/mimo-claude-code-traces-1k
+  train:
+    hf_path: choucsan/mimo-claude-code-traces-1k
+    revision: 39cc3fc3ed608fff800220445bad9eb1738516f8
+    format: claude_code_events
+    files:
+    - session/**/*.jsonl
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_mimo_cc_traces.messages.jsonl
+  eval: null
+  notes: 'MIT, ungated. 1,017 Claude Code sessions (Bash/Read/Write/Edit/Grep) by
+    mimo-v2.5-pro across algorithms, code_generation, debugging, refactoring,
+    shell_devops, data_processing and api_integration. Not filtered for task success.
+    Convert with --max-total-chars sized to max_length; sessions over it are skipped.
+
+    '
