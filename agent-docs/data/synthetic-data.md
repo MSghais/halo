@@ -6,6 +6,16 @@ Template sources and their revisions live in `posttrain/synth/taxonomy.yaml`.
 
 ## Template correctness and publication
 
+For difficult questions with machine-checkable answers, add
+`--independent-teacher kimi-k3.1-pro --samples 1 --no-publish` to a
+`template`, `cve` or `catalog` generation command. The primary and second
+teacher each see only the question. Both final answers must match the source
+reference before a separate judge reviews the primary solution. A rejection
+ends that attempt. This replaces fallback and critic revision, costs two solves
+per attempt, and excludes judge-only answers. The sidecar records both attempts
+under `teachers` and the second comparison under `check.independent`.
+Use distinct solver and judge models and leave the answer role unsplit.
+
 Template solvers work without the reference answer. A blind fallback teacher may try
 again; disagreement with the reference is recorded as `source_gold_conflict` and is
 quarantined. It does not trigger a retry supplied with the reference answer.

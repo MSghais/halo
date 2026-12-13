@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import Any
 
 from posttrain.synth.check import check_template_answer, extract_final
-from posttrain.synth.config import ModelSpec, SynthConfig, resolve_teacher_pool
+from posttrain.synth.config import ModelSpec, SynthConfig, resolve_independent_teacher, resolve_teacher_pool
 from posttrain.synth.difficulty import student_band
 from posttrain.synth.log import log
 from posttrain.synth.teachers import (
@@ -106,7 +106,8 @@ def gate_template_row(
     phash = ""
     check: dict[str, Any] = {"ok": False, "detail": "no_attempt", "verdict": "mismatch"}
 
-    pool = _blind_pool(cfg)
+    independent = resolve_independent_teacher(cfg)
+    pool = [roles.specs["reasoning"], independent] if independent else _blind_pool(cfg)
     active = roles
 
     for i, spec in enumerate(pool):
@@ -115,20 +116,31 @@ def gate_template_row(
         else:
             active = roles_with_teacher(roles, spec, factory(spec, None))
         log(f"controller teacher_try={i} name={spec.name}")
-        assistant, try_teachers, phash = run_template_chain(active, question=question)
-        teachers.update(try_teachers)
+        solution, try_teachers, solution_hash = run_template_chain(active, question=question)
         teachers[f"teacher_try_{i}"] = try_teachers.get("reasoning") or next(
             iter(try_teachers.values())
         )
-        check = check_answer_evidence(assistant, gold)
+        evidence = check_answer_evidence(solution, gold)
         steps.append(
             {
                 "step": "blind_solve",
                 "teacher": spec.name,
-                "verdict": check.get("verdict"),
-                "ok": bool(check.get("ok")),
+                "verdict": evidence.get("verdict"),
+                "ok": bool(evidence.get("ok")),
             }
         )
+        if independent and i == 1:
+            check["independent"] = evidence
+            if not (check["program_verified"] and evidence["program_verified"]):
+                conflict = "mismatch" in (check["verdict"], evidence["verdict"])
+                check["detail"] = "source_gold_conflict" if conflict else "independent_unverifiable"
+                check["ok"] = False
+                return assistant, teachers, phash, check, hinted, _controller_meta(steps)
+            break
+        assistant, phash, check = solution, solution_hash, evidence
+        teachers.update(try_teachers)
+        if independent:
+            continue
         if check.get("verdict") == "match":
             break
         if check.get("verdict") == "unverifiable":
@@ -156,7 +168,7 @@ def gate_template_row(
         steps.append({"step": "judge", "ok": bool(judge["ok"]), "detail": judge.get("detail")})
         if not judge["ok"]:
             check["detail"] = "judge_rejected"
-            if cfg.limits.critic_revise:
+            if cfg.limits.critic_revise and not independent:
                 log("controller: judge_rejected; one critic revise")
                 # Critic uses the primary role clients (same writer family as the open roles).
                 revised, rev_teachers, phash = critic_revise_assistant(
