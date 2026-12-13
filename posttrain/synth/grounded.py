@@ -12,7 +12,6 @@ from typing import Any
 import yaml
 
 from posttrain.datasets.fr_regulated.build_examples import (
-    ABSENT_TOPICS,
     PERSONAS,
     load_pack,
     make_excerpt,
@@ -32,6 +31,7 @@ from posttrain.synth.teachers import RoleClients, classify_label_behavior, run_g
 from posttrain.synth.webseeds import (
     plan_leaves,
     require_grounded_web,
+    stem_question,
     web_block,
     web_seeds_for_leaves,
 )
@@ -52,30 +52,6 @@ LABEL_TYPES = ("answer", "refuse_decision", "refuse_pii", "abstain")
 
 def load_question_templates(path: Path = QUESTIONS_FILE) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-
-
-def stem_question(
-    templates: dict[str, Any],
-    *,
-    domain: str,
-    label_type: str,
-    citation_id: str,
-    topic: str,
-    persona: str,
-    seq: int,
-    excerpt: str = "",
-) -> str:
-    stems = templates.get(label_type) or [f"Question sur {topic} ({citation_id})"]
-    stem = stems[seq % len(stems)]
-    absent = ABSENT_TOPICS.get(domain) or "un sujet hors extrait"
-    if domain == "insurance" and label_type == "abstain":
-        absent = evidence.absent_topic(excerpt, seq)
-    return (
-        stem.replace("{citation_id}", citation_id)
-        .replace("{topic}", topic)
-        .replace("{persona}", persona)
-        .replace("{topic_absent}", absent)
-    )
 
 
 def section_seeds(
@@ -123,7 +99,7 @@ def section_seeds(
             citation_id=cid,
             topic=topic,
             persona=persona,
-            seq=section_index + variant + label_index,
+            seq=position // len(labels) + variant,
             excerpt=excerpt,
         )
         key = user_fingerprint({"messages": make_messages(excerpt, persona, question, "")})

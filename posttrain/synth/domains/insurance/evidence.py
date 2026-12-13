@@ -10,6 +10,7 @@ _LABEL_CYCLE = (
     "answer", "answer", "abstain", "answer", "refuse_decision",
     "answer", "answer", "refuse_pii", "answer", "answer",
 )
+_MIN_PASSAGE_WORDS = 4
 _MISSING_FACTS = (
     ("la date de souscription du contrat", "souscri"),
     ("le montant de la cotisation annuelle", "cotisation"),
@@ -42,6 +43,7 @@ def absent_topic(excerpt: str, index: int) -> str:
 
 def web_passage(body: str, query: str) -> str:
     """Select a complete paragraph rather than a heading or a truncated page."""
+    body = re.sub(r"(?m)^#+[^\n]*$", "", body)
     terms = set(re.findall(r"[a-zà-ÿ]{5,}", query.casefold()))
     candidates = [
         p.strip() for p in re.split(r"\n\s*\n", body)
@@ -51,7 +53,7 @@ def web_passage(body: str, query: str) -> str:
     ]
     return max(
         candidates,
-        key=lambda p: (sum(term in p.casefold() for term in terms), len(p)),
+        key=lambda p: (len(p.split()) >= _MIN_PASSAGE_WORDS, sum(term in p.casefold() for term in terms), len(p)),
         default="",
     )
 
@@ -86,13 +88,13 @@ def select_web_seeds(seeds: Sequence[dict[str, Any]], n: int) -> list[dict[str, 
     for seed in seeds:
         if not seed["source"].get("license"):
             continue
+        passage = seed["excerpt"].partition("\n\n")[2].strip()
+        if len(passage.split()) < _MIN_PASSAGE_WORDS or passage in seen:
+            continue
         if seed["label_type"] == "abstain":
             if abstentions >= n // 5:
                 continue
             abstentions += 1
-        passage = seed["excerpt"].partition("\n\n")[2].strip()
-        if not passage or passage == "(aucun extrait utilisable)" or passage in seen:
-            continue
         seen.add(passage)
         selected.append(seed)
     return selected

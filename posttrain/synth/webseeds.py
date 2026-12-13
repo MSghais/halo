@@ -194,7 +194,7 @@ def pages_conflict(pages: Sequence[Page]) -> bool:
     return bool(a and b and a.isdisjoint(b))
 
 
-def _stem_question(
+def stem_question(
     templates: Mapping[str, Any],
     *,
     domain: str,
@@ -203,11 +203,13 @@ def _stem_question(
     topic: str,
     persona: str,
     seq: int,
-    excerpt: str,
+    excerpt: str = "",
 ) -> str:
     stems = templates.get(label_type) or [f"Question sur {topic} ({citation_id})"]
     stem = stems[seq % len(stems)]
-    absent = evidence.absent_topic(excerpt, seq) if domain == "insurance" else ABSENT_TOPICS.get(domain, "un sujet hors extrait")
+    absent = ABSENT_TOPICS.get(domain) or "un sujet hors extrait"
+    if domain == "insurance" and label_type == "abstain":
+        absent = evidence.absent_topic(excerpt, seq)
     return (
         stem.replace("{citation_id}", citation_id)
         .replace("{topic}", topic)
@@ -238,7 +240,7 @@ def _page_to_seed(
         persona = personas[0]
         question = None
         if templates is not None:
-            question = _stem_question(
+            question = stem_question(
                 templates,
                 domain=domain,
                 label_type="abstain",

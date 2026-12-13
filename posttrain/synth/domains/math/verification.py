@@ -43,20 +43,27 @@ def _fraction(text: str) -> Fraction:
 
 def _matrix(text: str) -> list[list[Fraction]] | None:
     """Parse a rectangular rational array with an optional scalar multiplier."""
-    compact = re.sub(r"\s+", "", text).replace(r"\left(", "").replace(r"\right)", "")
-    compact = re.sub(r"\\begin\{array\}\{[clr]+\}", "[[", compact)
-    compact = compact.replace(r"\end{array}", "]]").replace("&", ",").replace("\\\\", "],[").replace(",[]]", "]")
-    match = re.fullmatch(rf"(?:\(?({_SCALAR})\)?\*?)?\[\[(.*?)\]\]", compact)
-    if not match:
-        return None
-    scale = match.group(1) or "1"
-    rows = [row.split(",") for row in match.group(2).split("],[")]
+    compact = re.sub(r"\s+", "", text)
+    scale_pattern = rf"(?:(\({_SCALAR}\)|{_SCALAR})\*?)?"
+    plain = re.fullmatch(scale_pattern + r"\[\[(.*?)\]\]", compact)
+    if plain:
+        scale = plain.group(1)
+        rows = [row.split(",") for row in plain.group(2).split("],[")]
+    else:
+        array = re.fullmatch(
+            scale_pattern + r"(\\left\()?\\begin\{array\}\{[clr]+\}(.*?)\\end\{array\}(?(2)\\right\))",
+            compact,
+        )
+        if not array:
+            return None
+        scale = array.group(1)
+        rows = [row.split("&") for row in array.group(3).removesuffix(r"\\").split(r"\\")]
     if len({len(row) for row in rows}) != 1 or any(
         not re.fullmatch(_SCALAR, cell) for row in rows for cell in row
     ):
         return None
     try:
-        multiplier = _fraction(scale)
+        multiplier = _fraction(scale.strip("()")) if scale else Fraction(1)
         return [[multiplier * _fraction(cell) for cell in row] for row in rows]
     except (ValueError, ZeroDivisionError):
         return None
