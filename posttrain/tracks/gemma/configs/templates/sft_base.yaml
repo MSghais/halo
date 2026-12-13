@@ -1,0 +1,56 @@
+# SFT method skeleton for compose_config.py — no model / dataset (filled at compose time).
+# Aligns with the proven E2B LoRA path smoke (path_smoke_gemma4_lora.yaml): dense Gemma 4,
+# eager attention, packing on, report_to none. No moe_balancing / EP keys (enable_moe_block false).
+
+# --- Model knobs ---
+use_liger_kernel: false
+attn_implementation: eager
+
+# --- LoRA ---
+# Language-model projections only. Vision modules share these names but are
+# Gemma4ClippableLinear; PEFT skips them with a warning (Halo gemma4.md).
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 2
+
+# --- Sequence Length & Packing ---
+max_length: 2048
+packing: true
+test_size: 0.01
+conversation_field: messages
+
+# --- Held-out eval: test_size split; step 0 (eval_on_start) is the base model's loss ---
+eval_strategy: steps
+eval_steps: 0.25
+eval_on_start: true
+
+# --- Output ---
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 2

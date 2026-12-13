@@ -1,0 +1,3 @@
+track_id: ft-inkling
+halo_image: public.ecr.aws/whitecircle/halo:hopper-1.3.1
+gpu: H200

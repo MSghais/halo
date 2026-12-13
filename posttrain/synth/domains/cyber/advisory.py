@@ -13,6 +13,7 @@ from typing import Any
 from posttrain.synth.domains.cyber.attack import clean_text
 from posttrain.synth.domains.cyber.cve import BROAD_CWES, cvss31_base_score, cvss31_severity, parse_cvss31_vector
 from posttrain.synth.label_seeds import clip, final_line, label_seed, lettered_options, take_in_turn
+from posttrain.websearch.client import SearchClient
 from posttrain.websearch.types import Page
 
 ADVISORY_TASKS = ("cvss_score", "cwe_choice")
@@ -20,10 +21,13 @@ ICS_ADVISORY_PATH = "/ics-advisories/icsa-"
 
 _SECTION = re.compile(r"(?m)^###\s+")
 _VULN_HEADING = re.compile(r"(?m)^####\s+.*$")
-_HEADING_CWE = re.compile(r"\*\*\s*(?:\[\s*\*\*)?\s*([^*\]]+?)\s+(CWE-\d+)\s*\*\*")
+# A cleaned ``####`` line: "3.2.1 IMPROPER NEUTRALIZATION ... CWE-89".
+_HEADING_CWE = re.compile(r"^[\d.\s]*(.+?)\s+(CWE-\d+)\s*$")
 _CVE = re.compile(r"CVE-\d{4}-\d{4,}")
+# v3.0 vectors are skipped: the prompt asks for the v3.1 formulas, and the stated score must match them.
 _V31 = re.compile(
-    r"CVSS v3(?:\.1)? base score of (\d+(?:\.\d)?) has been calculated; the CVSS vector string is \(\[?(CVSS:3\.1/[A-Z:/]+)"
+    r"CVSS v3(?:\.1)? base score of (\d+(?:\.\d)?) has been (?:calculated|assigned); "
+    r"the CVSS vector string is \(\[?(CVSS:3\.1/[A-Z:/]+)"
 )
 _DESCRIPTION_CHARS = 900
 _AFFECTED_CHARS = 500
@@ -50,22 +54,25 @@ class IcsAdvisory:
     fetched_at: str
 
 
-def _section(markdown: str, heading: str) -> str:
+def _section(markdown: str, name: str) -> str:
+    """The body of the ``### <n.n> <name>`` section; advisories number their sections differently."""
     for block in _SECTION.split(markdown):
-        if block.upper().startswith(heading):
+        if re.match(rf"[\d.]+\s+{name}\b", block.upper()):
             return block.split("\n", 1)[1] if "\n" in block else ""
     return ""
 
 
 def _vuln(block: str) -> AdvisoryVuln | None:
     """One ``####`` weakness block, or None unless it names one CWE, one CVE and a v3.1 vector."""
-    heading = _HEADING_CWE.search(block)
+    first_line, _, body = block.partition("\n")
+    heading = _HEADING_CWE.match(clean_text(first_line).lstrip("#").replace("*", "").strip())
     scores = _V31.findall(block)
     cves = sorted(set(_CVE.findall(block)))
     if not heading or len(scores) != 1 or len(cves) != 1:
         return None
-    name, cwe = heading.group(1).strip(), heading.group(2)
-    paragraphs = [p.strip() for p in block.split("\n\n")[1:]]
+    # Advisories differ in heading case; one case keeps it from marking the right option.
+    name, cwe = heading.group(1).strip().upper(), heading.group(2)
+    paragraphs = [p.strip() for p in body.split("\n\n")]
     prose = [
         clean_text(p) for p in paragraphs
         if p and not p.startswith("**") and "CVSS" not in p and cwe not in p and not p.startswith("####")
@@ -83,13 +90,13 @@ def parse_ics_advisory(page: Page) -> IcsAdvisory | None:
         return None
     markdown = page.markdown or ""
     title = next((line[2:].strip() for line in markdown.splitlines() if line.startswith("# ")), "")
-    overview = _section(markdown, "3.2 VULNERABILITY OVERVIEW")
+    overview = _section(markdown, "VULNERABILITY OVERVIEW")
     starts = [m.start() for m in _VULN_HEADING.finditer(overview)]
     blocks = [overview[a:b] for a, b in zip(starts, [*starts[1:], len(overview)], strict=False)]
     vulns = tuple(v for v in (_vuln(b) for b in blocks) if v is not None)
     if not title or not vulns:
         return None
-    affected = clean_text(_section(markdown, "3.1 AFFECTED PRODUCTS"))
+    affected = clean_text(_section(markdown, "AFFECTED PRODUCTS"))
     return IcsAdvisory(title, affected, vulns, page.url, page.license, page.sha256, page.fetched_at)
 
 
@@ -179,3 +186,18 @@ def build_advisory_seeds(
                 yield cwe_choice_seed(advisory, vuln, rng, cwe_names=cwe_names)
 
     return take_in_turn({t: stream(t) for t in ADVISORY_TASKS}, n=n, tasks=tasks, known_tasks=ADVISORY_TASKS)
+
+
+def search_ics_advisories(
+    client: SearchClient, queries: Sequence[str], *, domains: Sequence[str], per_query: int
+) -> list[IcsAdvisory]:
+    """Parsed advisories behind every ICS advisory URL the queries return, in first-seen order;
+    pages the licence policy refuses or that are not advisories are dropped."""
+    urls: dict[str, None] = {}
+    for query in queries:
+        for hit in client.search(query, max_results=per_query, domains=list(domains)):
+            if ICS_ADVISORY_PATH in hit.url:
+                urls.setdefault(hit.url.split("?")[0].split("#")[0])
+    pages = client.extract(list(urls))
+    advisories = [parse_ics_advisory(p) for p in pages if p.allowed]
+    return [a for a in advisories if a is not None]

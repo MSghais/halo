@@ -1,0 +1,9 @@
+name: cyber-knowledge-and-decisions
+domain: cyber
+tasks: [cti_mcq, cti_rcm, cybermetric_2000, secqa_v2, mmlu_computer_security,
+        cyber_access, cyber_patch, cyber_recovery]
+seeds: [1234]
+limit: 50
+num_fewshot: 0
+apply_chat_template: false
+batch_size: 1
