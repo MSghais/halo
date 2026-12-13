@@ -39,23 +39,23 @@ class Scripted:
 
 
 def fanout_cfg(**overrides):
-    base = dict(
-        model="deepseek-v4-flash",
-        teacher_pool=["deepseek-v4-flash", "kimi-k3.1-pro"],
-        judge_model="glm-5.4",
-        n=5,
-        samples=2,
-        no_publish=True,
-        no_critic_revise=True,
-        teacher_fanout=True,
-    )
+    base = {
+        "model": "deepseek-v4-flash",
+        "teacher_pool": ["deepseek-v4-flash", "kimi-k3.1-pro"],
+        "judge_model": "glm-5.4",
+        "n": 5,
+        "samples": 2,
+        "no_publish": True,
+        "no_critic_revise": True,
+        "teacher_fanout": True,
+    }
     return apply_cli_overrides(load_config(), **{**base, **overrides})
 
 
 def build_roles(cfg, primary, judge) -> RoleClients:
     return RoleClients(
         specs=resolve_roles(cfg),
-        clients={name: primary for name in ("question", "reasoning", "answer")},
+        clients=dict.fromkeys(("question", "reasoning", "answer"), primary),
         temperature=0.4,
         max_tokens=128,
         decision_specs={"judge": cfg.model(cfg.decisions.calls["judge"].model)},

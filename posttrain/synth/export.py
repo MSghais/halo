@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from posttrain.datasets.fr_regulated.build_examples import make_messages
-from posttrain.synth.check import check_template_answer, extract_final, gold_answer, is_checkable_answer, normalize_answer
+from posttrain.synth.check import (
+    check_template_answer,
+    extract_final,
+    gold_answer,
+    is_checkable_answer,
+    normalize_answer,
+)
 from posttrain.synth.log import log
 from posttrain.synth.writer import OUT_ROOT
 
