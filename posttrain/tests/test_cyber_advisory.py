@@ -104,6 +104,8 @@ class ParseTests(unittest.TestCase):
         [vuln] = _advisory(OLDER, URL.replace("25-289-08", "22-081-01")).vulns
         self.assertEqual((vuln.cve_id, vuln.cwe, vuln.cwe_name, vuln.cvss_score),
                          ("CVE-2022-25347", "CWE-22", "PATH TRAVERSAL", 9.8))
+        mixed = OLDER.replace("PATH TRAVERSAL CWE-22", "Path Traversal CWE-22")
+        self.assertEqual(_advisory(mixed, URL.replace("25-289-08", "22-081-01")).vulns[0].cwe_name, "PATH TRAVERSAL")
 
     def test_refuses_pages_that_are_not_ics_advisories(self):
         self.assertIsNone(parse_ics_advisory(_page(CURRENT, "https://www.cisa.gov/news-events/alerts/2025/x")))

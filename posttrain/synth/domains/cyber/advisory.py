@@ -70,7 +70,8 @@ def _vuln(block: str) -> AdvisoryVuln | None:
     cves = sorted(set(_CVE.findall(block)))
     if not heading or len(scores) != 1 or len(cves) != 1:
         return None
-    name, cwe = heading.group(1).strip(), heading.group(2)
+    # Advisories differ in heading case; one case keeps it from marking the right option.
+    name, cwe = heading.group(1).strip().upper(), heading.group(2)
     paragraphs = [p.strip() for p in body.split("\n\n")]
     prose = [
         clean_text(p) for p in paragraphs
