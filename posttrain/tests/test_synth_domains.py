@@ -53,6 +53,22 @@ class CyberPackTests(unittest.TestCase):
         self.assertEqual(required_benchmarks("physics"), DOMAIN_BENCHMARKS["physics"])
         self.assertIsNone(required_benchmarks("insurance"))
 
+    def test_heimdall_excludes_the_seven_public_cyber_evals(self):
+        from posttrain.datasets.catalog_lib import load_catalog
+
+        entry = next(row for row in load_catalog()["entries"] if row["id"] == "cyber_heimdall")
+        overlap = entry["train"]["convert"]["exclude_overlap"]
+        keys = {(row["hf_path"], row.get("subset"), row["split"]) for row in overlap}
+        self.assertEqual(keys, {
+            ("AI4Sec/cti-bench", "cti-mcq", "test"),
+            ("AI4Sec/cti-bench", "cti-rcm", "test"),
+            ("tihanyin/CyberMetric", "CyberMetric-2000-v1.json", "test"),
+            ("zefang-liu/secqa", "secqa_v1", "test"),
+            ("zefang-liu/secqa", "secqa_v2", "test"),
+            ("cais/mmlu", "computer_security", "test"),
+            ("cais/wmdp", "wmdp-cyber", "test"),
+        })
+
     def test_every_seed_command_is_a_subcommand(self):
         commands = seed_commands()
         self.assertEqual(set(commands), {"cve", "catalog", "assessment", "advisory"})

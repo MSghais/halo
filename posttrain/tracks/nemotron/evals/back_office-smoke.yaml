@@ -1,5 +1,7 @@
 name: back-office-smoke
 domain: back_office
+tasks: [finance_filings, admin_fr]
+chat_tasks: [finance_filings, admin_fr]
 seeds: [1234]
 limit: 5
 num_fewshot: 0

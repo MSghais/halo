@@ -55,6 +55,44 @@ class PresetConfigTests(unittest.TestCase):
                 spec = load_eval_spec(ROOT / "posttrain" / preset["eval_spec"])
                 self.assertEqual(spec["limit"], summary)
                 self.assertEqual(set(spec["limits"]), set(spec["tasks"]))
+                if track == "inkling":
+                    self.assertNotIn("tracks/qwen/", rel)
+                    self.assertIn("cyber_eval", spec["tasks"])
+
+    def test_nemotron_full_eval_specs(self):
+        from posttrain.experiments import load_eval_spec
+
+        cases = {
+            "finance": (["finance_filings"], None, True),
+            "accounting": (["mmlu_professional_accounting"], None, False),
+            "admin": (
+                ["admin_fr", "french_bench_boolqa", "french_bench_grammar", "french_bench_vocab",
+                 "french_bench_reading_comp", "french_bench_arc_challenge", "french_bench_hellaswag"],
+                ["admin_fr"],
+                True,
+            ),
+            "back_office": (
+                ["finance_filings", "admin_fr", "french_bench_boolqa", "french_bench_grammar",
+                 "french_bench_vocab", "french_bench_reading_comp", "french_bench_arc_challenge",
+                 "french_bench_hellaswag"],
+                ["finance_filings", "admin_fr"],
+                True,
+            ),
+        }
+        for domain, (tasks, chat_tasks, chat_flag) in cases.items():
+            with self.subTest(domain=domain):
+                spec = load_eval_spec(ROOT / f"posttrain/tracks/nemotron/evals/{domain}.yaml")
+                self.assertEqual(spec["tasks"], tasks)
+                self.assertEqual(spec["seeds"], [1234])
+                self.assertEqual(spec["limit"], 0)
+                self.assertEqual(spec["apply_chat_template"], chat_flag)
+                if chat_tasks is None:
+                    self.assertNotIn("chat_tasks", spec)
+                    self.assertTrue(all(v == chat_flag for v in spec["task_chat"].values()))
+                else:
+                    self.assertEqual(spec["chat_tasks"], chat_tasks)
+                    for task in tasks:
+                        self.assertEqual(spec["task_chat"][task], task in chat_tasks)
 
     def test_rejects_bad_names_and_missing_presets(self):
         for track, domain, name in (
@@ -182,7 +220,7 @@ class PresetCommandTests(unittest.TestCase):
         self.assertEqual((track.track_id, track.gpu), ("ft-inkling", "H200"))
         spec = load_eval_spec(ROOT / "posttrain/tracks/inkling/evals/cyber-heldout.yaml")
         self.assertIn("cyber_eval", spec["tasks"])
-        self.assertEqual(spec["seeds"], [1234, 1235, 1236])
+        self.assertEqual(spec["seeds"], [1234])
         self.assertEqual(spec["limit"], 0)
         self.assertNotIn("tracks/qwen/", str(ROOT / "posttrain" / "tracks/inkling/evals/cyber-heldout.yaml"))
         result = self.run_helper(

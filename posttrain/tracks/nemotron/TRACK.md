@@ -18,10 +18,10 @@ checked on CPU only.
 
 | Domain | Train | Eval (lm-eval) | Prepare |
 | --- | --- | --- | --- |
-| `finance` | NVIDIA SEC-filing document-grounded QA, rows ≤ 4,000 chars (3,359 of 63,056 kept, all ≤ 2,048 tokens) | MMLU accounting, micro, macro + BoolQ | `prepare.py --domain finance` |
-| `accounting` | Finance-Instruct-500k, rows ≤ 6,000 chars, MMLU accounting/economics test items dropped | MMLU professional accounting + BoolQ | `prepare.py --domain accounting` |
-| `admin` | French public-administration open-book pack (local JSONL) | `admin_fr` | none |
-| `back_office` | finance + accounting + admin files above, concatenated (about 80% accounting) | finance MMLU slices, BoolQ, `admin_fr`, French guard | run the finance and accounting prepares first |
+| `finance` | NVIDIA SEC-filing document-grounded QA; held-out documents removed by `finance_filings_split` | `finance_filings` (primary) | `prepare.py --domain finance` or `datasets/finance_filings.py` |
+| `accounting` | Finance-Instruct-500k, rows ≤ 6,000 chars, MMLU accounting/economics test items dropped | `mmlu_professional_accounting` only | `prepare.py --domain accounting` |
+| `admin` | French public-administration open-book pack (local JSONL) | `admin_fr` + six FrenchBench tasks (chat on for `admin_fr` only) | none |
+| `back_office` | finance + accounting + admin files above, concatenated (about 80% accounting) | `finance_filings`, `admin_fr`, FrenchBench guard | run the finance and accounting prepares first |
 | `general_worker` | synth workplace tool traces only (`--data synth`) | CoworkerBench (Harbor, `agent_eval_app.py`) | `python -m posttrain.synth.generate tool_trace --domain general_worker` |
 
 ## Commands

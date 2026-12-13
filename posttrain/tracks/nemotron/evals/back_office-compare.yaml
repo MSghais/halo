@@ -1,13 +1,20 @@
+# Capped preview of filings + admin + FrenchBench. Not a reported score.
 name: back-office-compare
 domain: back_office
+tasks: [finance_filings, admin_fr, french_bench_boolqa, french_bench_grammar,
+        french_bench_vocab, french_bench_reading_comp, french_bench_arc_challenge,
+        french_bench_hellaswag]
+chat_tasks: [finance_filings, admin_fr]
 seeds: [1234]
 num_fewshot: 0
 apply_chat_template: true
 batch_size: 16
 limits:
-  mmlu_professional_accounting: 200
-  mmlu_high_school_microeconomics: 0
-  mmlu_high_school_macroeconomics: 0
-  boolq: 200
+  finance_filings: 200
   admin_fr: 50
   french_bench_boolqa: 0
+  french_bench_grammar: 0
+  french_bench_vocab: 0
+  french_bench_reading_comp: 0
+  french_bench_arc_challenge: 0
+  french_bench_hellaswag: 0

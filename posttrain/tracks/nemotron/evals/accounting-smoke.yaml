@@ -1,5 +1,6 @@
 name: accounting-smoke
 domain: accounting
+tasks: [mmlu_professional_accounting]
 seeds: [1234]
 limit: 5
 num_fewshot: 0

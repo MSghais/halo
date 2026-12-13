@@ -1,6 +1,7 @@
-# MMLU professional accounting + BoolQ guard (the accounting domain's catalog tasks).
+# MMLU professional accounting only (282 items). BoolQ is not reported.
 name: accounting-knowledge
 domain: accounting
+tasks: [mmlu_professional_accounting]
 seeds: [1234]
 limit: 0
 num_fewshot: 0
