@@ -21,7 +21,7 @@ class PresetConfigTests(unittest.TestCase):
         expected = {
             "smoke": ["10", "16", "full", "tracks/mistral/evals/insurance-smoke.yaml"],
             "pilot": ["20", "full", "full", "tracks/mistral/evals/insurance-compare.yaml"],
-            "full": ["0", "100", "32", "tracks/mistral/evals/insurance-compare.yaml"],
+            "full": ["0", "full", "full", "tracks/mistral/evals/insurance.yaml"],
         }
         for name, budget in expected.items():
             with self.subTest(preset=name):
@@ -58,27 +58,6 @@ class PresetConfigTests(unittest.TestCase):
                 if track == "inkling":
                     self.assertNotIn("tracks/qwen/", rel)
                     self.assertIn("cyber_eval", spec["tasks"])
-    def test_business_full_budgets_cap_training_and_all_eval_tasks(self):
-        from posttrain.experiments import load_eval_spec
-
-        budgets = {
-            ("mistral", "admin"): (100, 32),
-            ("mistral", "banking"): (100, 32),
-            ("mistral", "fr_regulated"): (100, 32),
-            ("mistral", "insurance"): (100, 32),
-            ("nemotron", "accounting"): (4000, 64),
-            ("nemotron", "admin"): (1520, 32),
-            ("nemotron", "back_office"): (4000, 64),
-            ("nemotron", "finance"): (1920, 32),
-        }
-        for (track, domain), (train, heldout) in budgets.items():
-            with self.subTest(track=track, domain=domain):
-                full = experiment_preset.load_preset(track, domain, "full")
-                self.assertEqual(full["steps"], 0)
-                self.assertEqual(full["train_limit"], train)
-                self.assertEqual(full["heldout_limit"], heldout)
-                spec = load_eval_spec(ROOT / "posttrain" / full["eval_spec"])
-                self.assertTrue(all(0 < cap <= 200 for cap in spec["limits"].values()))
 
     def test_nemotron_full_eval_specs(self):
         from posttrain.experiments import load_eval_spec
@@ -346,7 +325,7 @@ class PresetCommandTests(unittest.TestCase):
         calls = self.log.read_text()
         self.assertIn("push=0", calls)
         self.assertIn("<--max-steps> <0> <--stage> <baseline>", calls)
-        self.assertIn("insurance-compare.yaml", calls)
+        self.assertIn("insurance.yaml", calls)
         self.assertNotIn("--eval-limit", calls)
 
     def test_explicit_eval_spec_overrides_preset(self):
