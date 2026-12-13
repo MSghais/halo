@@ -11,7 +11,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Reference row (optimization tracks): n/a
 - Best-use tracks: modal, openrouter, nebius
 - Team lead: @MSghais
-- Branch of the public fork that holds the final code: work
+- Branch of the public fork that holds the final code: ft-mistral
 
 ## What changed and why
 
