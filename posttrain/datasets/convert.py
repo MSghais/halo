@@ -244,9 +244,14 @@ def iter_rows(
     subset: str | None,
     revision: str | None = None,
     data_files: str | list[str] | None = None,
+    json_columns: list[str] | None = None,
 ) -> Iterator[dict]:
-    """Stream Hub rows one at a time; ``data_files`` reads only those repo files."""
-    from datasets import load_dataset
+    """Stream Hub rows one at a time; ``data_files`` reads only those repo files.
+
+    ``json_columns`` reads those columns as untyped JSON, for a JSONL source whose nested
+    schema changes between rows (the builder cannot cast it to the first rows' schema).
+    """
+    from datasets import Features, Json, load_dataset
 
     kwargs: dict[str, Any] = {"path": hf_path, "split": split, "streaming": True}
     if revision:
@@ -255,14 +260,22 @@ def iter_rows(
         kwargs["name"] = subset
     if data_files:
         kwargs["data_files"] = data_files
+    if json_columns:
+        kwargs["features"] = Features({col: Json() for col in json_columns})
     for row in load_dataset(**kwargs):
         yield dict(row)
 
 
 def stream_rows(
-    hf_path: str, *, split: str, subset: str | None, n: int | None, revision: str | None = None
+    hf_path: str,
+    *,
+    split: str,
+    subset: str | None,
+    n: int | None,
+    revision: str | None = None,
+    json_columns: list[str] | None = None,
 ) -> list[dict]:
-    rows = iter_rows(hf_path, split=split, subset=subset, revision=revision)
+    rows = iter_rows(hf_path, split=split, subset=subset, revision=revision, json_columns=json_columns)
     return list(itertools.islice(rows, n))
 
 
@@ -950,12 +963,16 @@ def convert_entry(
             file=sys.stderr,
         )
     converter = detect_converter(entry)
+    stream_kwargs: dict[str, Any] = {}
+    if train.get("json_columns"):
+        stream_kwargs["json_columns"] = list(train["json_columns"])
     rows = (stream_rows_fn or stream_rows)(
         train["hf_path"],
         split=train.get("split") or "train",
         subset=train.get("subset"),
         n=n,
         revision=train.get("revision"),
+        **stream_kwargs,
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{entry_id}.messages.jsonl"

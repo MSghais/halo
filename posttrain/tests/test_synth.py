@@ -2096,7 +2096,7 @@ class WebCoverageTests(unittest.TestCase):
                 side = Path(tmp) / "sidecar.jsonl"
                 train.write_text(
                     '{"id":"code-1","messages":[{"role":"user","content":"q"},'
-                    '{"role":"assistant","content":"Final: 1"}]}\n',
+                    '{"role":"assistant","content":"One.\\nFinal: 1"}]}\n',
                     encoding="utf-8",
                 )
                 rows = [
@@ -2106,8 +2106,8 @@ class WebCoverageTests(unittest.TestCase):
                             "kept": True,
                             "sample": i,
                             "question": "q",
-                            "gold": "",
-                            "assistant": "Final: 1",
+                            "gold": "1",
+                            "assistant": "One.\nFinal: 1",
                             "domain": "code",
                             "mode": "code",
                             "source": {"license": label},

@@ -2,7 +2,9 @@
 # (those are Base checkpoints for logit distillation and must share a tokenizer).
 # ``name`` (the key) is the canonical id stored on datasets. ``served`` maps each
 # provider → the exact model id that provider expects; confirm against that provider
-# before a full run. Legacy shape ``provider`` + ``model`` still loads.
+# before a full run. Legacy shape ``provider`` + ``model`` still loads. ``provider`` is the
+# first choice when its key is set; otherwise the first served provider with a key is used,
+# in the order listed (Nebius, then Baseten, then OpenRouter for the teachers).
 version: 1
 
 models:
@@ -15,16 +17,23 @@ models:
     provider: nebius
     served:
       nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017
+      baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017
       openrouter: deepseek/deepseek-v4.1-flash-1017
   glm-5.4:
     provider: nebius
     served:
       nebius: zai-org/GLM-5.4
+      baseten: zai-org/GLM-5.4
       openrouter: z-ai/glm-5.4
-  minimax-m3.1-flash:
+  minimax-m3:
+    # Nebius serves MiniMax-M3 only; Baseten serves no MiniMax.
     provider: nebius
     served:
-      nebius: MiniMaxAI/MiniMax-M3.1-Flash
+      nebius: MiniMaxAI/MiniMax-M3
+      openrouter: minimax/minimax-m3
+  minimax-m3.1-flash:
+    provider: openrouter
+    served:
       openrouter: minimax/minimax-m3.1-flash
   inkling-2-small:
     provider: nebius
@@ -35,7 +44,13 @@ models:
     provider: nebius
     served:
       nebius: moonshotai/Kimi-K3.1-Pro
+      baseten: moonshotai/Kimi-K3.1-Pro
       openrouter: moonshotai/kimi-k3.1-pro
+  gpt-5.4-mini:
+    # Judge: a family outside every teacher in teacher_pool.
+    provider: openrouter
+    served:
+      openrouter: openai/gpt-5.4-mini
   gpt-oss-safeguard-20b:
     # Policy classifier: reads a written policy and labels the text against it.
     provider: openrouter
@@ -47,10 +62,13 @@ roles:
   question: null
   reasoning: null
   answer: null
-  # Ordered fallback teachers after the primary reasoning role fails a blind gold match.
+  # Ordered teachers: fallback after a blind gold mismatch (first two), or all of them
+  # under teacher_fanout.
   teacher_pool:
     - deepseek-v4-flash
+    - kimi-k3.1-pro
     - glm-5.4
+    - minimax-m3
 
 # Decision calls that keep or drop a generated row; skipped with limits.judge: false / --no-judge.
 # Each names a model and the provider to call it through, and returns a JSON verdict.
@@ -59,7 +77,7 @@ roles:
 #   label: does the assistant answer, refuse or abstain, as its seed's label_type says? (grounded)
 decisions:
   judge:
-    model: glm-5.4
+    model: gpt-5.4-mini
     provider: openrouter
   label:
     model: gpt-oss-safeguard-20b

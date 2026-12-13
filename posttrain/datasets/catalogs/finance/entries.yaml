@@ -44,6 +44,8 @@ entries:
     split: train
     # Not plain messages: convert drops reasoning_content, the per-turn type key and long rows.
     format: messages_with_reasoning
+    # metadata gains keys partway through the file (63,056 rows); read both columns as JSON.
+    json_columns: [metadata, messages]
     convert:
       kind: messages
       column: messages

@@ -346,7 +346,7 @@ def _run_stack(
     rerun_baseline: bool,
     train_limit: str,
     heldout_limit: str,
-    nproc: int,
+    nproc: int = 1,
 ) -> None:
     stamp = f"{TRACK.name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     tag = request.get("tag") or ""

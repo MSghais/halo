@@ -157,7 +157,13 @@ def validate_code_release(train: Sequence[Mapping[str, Any]], sidecar: Sequence[
         attempt = kept.get((rid, user, assistant))
         if attempt is None:
             errors.append(f"{rid}: no matching kept sidecar attempt")
-        elif not check_predicted_output(assistant, str(attempt.get("gold") or ""))["ok"]:
+            continue
+        try:
+            matches = check_predicted_output(assistant, str(attempt.get("gold") or ""))["ok"]
+        except (ValueError, SyntaxError):
+            errors.append(f"{rid}: gold is not a Python literal")
+            continue
+        if not matches:
             errors.append(f"{rid}: Final does not equal the executed value")
         elif not has_trace(assistant):
             errors.append(f"{rid}: Final answer without a trace")
