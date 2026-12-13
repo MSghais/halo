@@ -83,6 +83,7 @@ from posttrain.layout import (  # noqa: E402
     run_config_path,
     training_files,
 )
+from posttrain.lora_sweep import validate_sweep  # noqa: E402
 from posttrain.limits import parse_row_limit  # noqa: E402
 from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint  # noqa: E402
 
@@ -577,6 +578,7 @@ def remote_launch(
     config_text: str = "",
     train_limit: str = "",
     heldout_limit: str = "",
+    sweep_lrs: str = "",
 ) -> dict:
     config_rel = _require_config(config)
     runs_vol.reload()
@@ -595,6 +597,19 @@ def remote_launch(
 
     snapshot = run_dir / "training-config.yaml"
     snapshot.write_text(config_text or (REPO_ROOT / config_rel).read_text(), encoding="utf-8")
+    if sweep_lrs:
+        from huggingface_hub import HfApi
+
+        recipe = YAML(typ="safe").load(snapshot)
+        validate_sweep(recipe, sweep_lrs, method, nproc, overrides)
+        if trackio or (push_settings and push_settings["push"]):
+            raise ValueError("sweeps require --no-hf-push and --report-to-none")
+        recipe["model_revision"] = HfApi().model_info(
+            recipe["model_name_or_path"], revision=recipe.get("model_revision") or "main"
+        ).sha
+        if not re.fullmatch(r"[0-9a-f]{40}", recipe["model_revision"] or ""):
+            raise ValueError("sweep requires a pinned Hub model")
+        YAML().dump(recipe, snapshot)
     data_selection = _materialize_row_limits(snapshot, run_dir, method, train_limit, heldout_limit)
     launched_config = str(snapshot)
     env = dict(os.environ)
@@ -629,6 +644,8 @@ def remote_launch(
         overrides=_parse_overrides(overrides),
     )
 
+    if sweep_lrs:
+        cmd = [sys.executable, "-m", "posttrain.lora_sweep", sweep_lrs, *cmd[3:]]
     sidecar = _sidecar_meta(config_rel)
     meta = {
         "run_id": rid,
@@ -642,6 +659,7 @@ def remote_launch(
         "config_snapshot": str(snapshot),
         "data_selection": data_selection,
         "tokenization_cache": token_cache,
+        "sweep_lrs": sweep_lrs or None,
         "launched_config": launched_config,
         "trackio": tracking,
         "trackio_run": trackio_run if trackio else None,
@@ -722,7 +740,10 @@ def remote_launch(
         except Exception as exc:  # noqa: BLE001 — preserve the completed checkpoint
             meta["trackio_publish_error"] = f"{type(exc).__name__}: {exc}"
             sys.stderr.write(f"Trackio export failed for {rid}: {exc}\n")
-    meta["heldout_loss"] = _read_heldout_loss(run_dir / "output")
+    if sweep_lrs:
+        meta["sweep_trials"] = json.loads((run_dir / "output" / "trials.json").read_text())
+    else:
+        meta["heldout_loss"] = _read_heldout_loss(run_dir / "output")
     if push_settings and push_settings["push"]:
         # A failed upload must not fail a finished training run; the model is on the volume.
         try:
@@ -796,6 +817,7 @@ def launch(
     trackio_run: str = "unique",
     train_limit: str = "",
     heldout_limit: str = "",
+    sweep_lrs: str = "",
 ) -> None:
     """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
 
@@ -822,6 +844,10 @@ def launch(
             "single-GPU only until NCCL/shm is verified."
         )
     push_settings = _push_settings()
+    if sweep_lrs:
+        validate_sweep(YAML(typ="safe").load(TRACK.config_path(config)), sweep_lrs, method, nproc, overrides)
+        if push_settings["push"] or not report_to_none:
+            raise ValueError("sweeps require --no-hf-push and --report-to-none")
     if push_settings["push"]:
         visibility = "PUBLIC" if push_settings["public"] else "private"
         print(f"after training: push to a {visibility} Hugging Face repo (HALO_HF_PUSH=0 to skip)")
@@ -837,6 +863,7 @@ def launch(
         trackio=trackio,
         trackio_run=trackio_run,
         push_settings=push_settings,
+        sweep_lrs=sweep_lrs,
         train_limit=train_limit,
         heldout_limit=heldout_limit,
     )

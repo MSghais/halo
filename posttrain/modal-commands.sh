@@ -43,6 +43,7 @@ Modal only:
   --foreground                keep Modal attached (default: --detach)
   --no-prepare                do not auto-convert a domain that is not halo_ready
   --no-hf-push                skip pushing the trained model to Hugging Face
+  -- --report-to-none --sweep-lrs 5e-5,1e-4   train only, Qwen4 LoRA, requires --no-hf-push
 
 Needs local-commands.sh (rejected here): --sources, --jsonl, --domains-multiple,
   --dataset-dir.

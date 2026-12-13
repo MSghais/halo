@@ -31,6 +31,7 @@ class SweepTests(unittest.TestCase):
         starts = []
         trainers = []
         sft = Mock()
+        sft.distributed_trainer_kwargs.return_value = {}
 
         def construct(**kwargs):
             trainer = SimpleNamespace(model=kwargs["model"], args=kwargs["args"], save_model=Mock(),
