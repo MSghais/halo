@@ -665,3 +665,42 @@ def publish(
     print(json.dumps(remote_publish.remote(
         run_id=run_id, repo_id=repo_id, card=text, private=not public, revision=revision
     ), indent=2))
+
+
+@app.function(**_EVAL_RESOURCES, secrets=[_hf_secret])
+def cyber_workflows(run_id: str, revision: str, n_tasks: int = 3) -> dict:
+    """Compare Qwen4 with its LoRA adapter on the same simulated ticket workflows."""
+    from lm_eval.api.instance import Instance  # noqa: PLC0415
+    from posttrain.hub.agentic import cyber  # noqa: PLC0415
+
+    if not re.fullmatch(r"[a-zA-Z0-9_@.-]+", run_id) or run_id in {".", ".."}:
+        raise ValueError("Expected a single training run ID")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or not 1 <= n_tasks <= len(cyber.CASES):
+        raise ValueError("Supply the pinned base revision and a valid workflow count")
+    runs_vol.reload()
+    run = Path(RUNS_PATH) / run_id
+    meta = json.loads((run / "meta.json").read_text())
+    if meta["student_id"] != "qwen4-35b-a3b" or meta["exit_code"] != 0:
+        raise ValueError("Expected a successful Qwen4-35B-A3B training run")
+    args = _model_args(_resolve_run_checkpoint(run, ""), None, "Qwen/Qwen4-35B-A3B")
+    if args["kind"] != "adapter":
+        raise ValueError("This paired evaluation requires a LoRA checkpoint")
+    lm = _qwen4_evaluator({**args, "revision": revision}, "1")
+
+    def choose(prompt, letters):
+        requests = [Instance(request_type="loglikelihood", doc={}, arguments=(prompt, " " + letter), idx=i)
+                    for i, letter in enumerate(letters)]
+        scores = lm.loglikelihood(requests)
+        return max(zip(letters, scores, strict=True), key=lambda item: item[1][0])[0]
+
+    with lm.model.disable_adapter():
+        base = cyber.evaluate(choose, n_tasks)
+    tuned = cyber.evaluate(choose, n_tasks)
+    result = {"benchmark": "cyber_workflows_v1", "run_id": run_id, "revision": revision,
+              "base": base, "tuned": tuned, "claim": False}
+    dest = run / "eval" / datetime.now(timezone.utc).strftime("cyber-workflows-%Y%m%dT%H%M%S%fZ")
+    dest.mkdir(parents=True)
+    (dest / "results.json").write_text(json.dumps(result, indent=2) + "\n")
+    runs_vol.commit()
+    print(json.dumps(result, indent=2))
+    return result

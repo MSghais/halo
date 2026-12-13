@@ -110,3 +110,22 @@ items with balanced answer positions, scored by letter log likelihood.
 Report each task's accuracy and sample size. Use 100 for the per-task limit to
 cover all scenarios. Keep these cases out of training. A score measures decisions
 under the stated rules. It cannot establish performance in a live environment.
+
+### Qwen4 defensive workflow smoke
+
+From posttrain, use the training run ID and matching base revision from the
+experiment state. The same GPU scores both conditions by disabling the LoRA
+adapter for the baseline and restoring it for the second pass.
+
+```bash
+POSTTRAIN_TRACK=qwen POSTTRAIN_STUDENT=qwen4-35b-a3b uv run --group hub modal run \
+  modal/release_app.py::cyber_workflows --run-id "$RUN_ID" --revision "$REVISION" --n-tasks 3
+```
+
+Three cases cover access renewal, backup readiness and privacy review. Six
+add the opposite decisions. At each step the model ranks a changing menu
+of simulated actions by next-letter log likelihood. A pass requires reading
+the ticket, retrieving its current evidence and choosing the correct update.
+Report supported and passed counts separately. No external tools are executed.
+Native tool calling requires a separate evaluation.
+Traces stay under the run's `eval/cyber-workflows-*/results.json` on Modal.

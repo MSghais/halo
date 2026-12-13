@@ -109,6 +109,12 @@ benchmarks:
     task_type: text-generation
 
   # ---------------- cyber (custom tasks: hub/tasks/cyber)
+  assessment_holdout:
+    display: Assessment scope and evidence (local)
+    split: test
+    metric: acc,none
+    custom: true
+    task_type: multiple-choice
   cyber_access:
     display: Scoped access decisions (synthetic)
     split: test
