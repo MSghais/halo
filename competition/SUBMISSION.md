@@ -9,29 +9,36 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: mistralai/Ministral-3-8B-Instruct-2512-BF16
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
-- Best-use tracks: none yet
+- Best-use tracks: modal, openrouter, nebius
 - Team lead: @MSghais
-- Planned public fork branch: ft-mistral
+- Branch of the public fork that holds the final code: ft-mistral
 
 ## What changed and why
 
-The Mistral recipes in posttrain/tracks/mistral/ use the shared dataset catalog to prepare domain mixes for Halo SFT.
+The Mistral recipes in `posttrain/tracks/mistral/` use the shared dataset catalog to prepare
+domain mixes for Halo SFT. The draft publish path is fr_regulated LoRA SFT on Ministral 3 8B Instruct.
 
 ## Result
 
-No measured comparison yet.
+Not measured yet. Leave `result` empty in `competition/submission.yaml` until a before/after
+eval on a frozen task.
 
 ## How to reproduce
 
-The evaluation command is pending.
+```bash
+bash posttrain/modal-commands.sh experiment --track mistral --student ministral3-8b-instruct --domain fr_regulated --method sft --adapter lora --preset pilot
+```
+
+Eval / config: `posttrain/tracks/mistral/evals/fr_regulated-smoke.yaml`. Replace `run.command` with a short judge-facing eval after the
+measured run.
 
 ## What it builds on
 
-No third-party work listed yet.
+nothing
 
 ## Limits
 
-The draft makes no claim about model quality.
+Draft publish fields only. No prune/quantize claim. No final_review.
 
 ## Acknowledgment
 
