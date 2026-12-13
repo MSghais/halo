@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from posttrain.synth.check import check_template_answer
+from posttrain.synth.check import check_template_answer, is_bare_final
 from posttrain.synth.decontam import EvalCorpus, annotate_decontam, build_eval_corpus, required_benchmarks
 from posttrain.synth.domains.cyber.controls import check_control_explanation
 from posttrain.synth.domains.math.verification import check_math_answer
@@ -31,6 +31,8 @@ def _attempt_errors(attempt: Mapping[str, Any]) -> list[str]:
         errors.append(f"{rid}: failed student difficulty filter")
     if not check.get("final"):
         errors.append(f"{rid}: missing complete Final answer")
+    if is_bare_final(str(attempt.get("assistant") or "")):
+        errors.append(f"{rid}: Final answer without reasoning")
     return errors
 
 
