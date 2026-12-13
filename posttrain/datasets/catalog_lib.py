@@ -21,10 +21,16 @@ except ImportError:  # pragma: no cover
     yaml = None  # type: ignore[assignment]
 
 DATASETS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = DATASETS_DIR.parents[1]
 CATALOGS_DIR = DATASETS_DIR / "catalogs"
 CATALOG_PATH = CATALOGS_DIR / "catalog.yaml"
 BENCHMARKS_PATH = DATASETS_DIR.parent / "hub" / "benchmarks.yaml"
 READY_DIR = DATASETS_DIR / "out" / "ready"
+# Agent-trace ``train.format`` values (renderers in ``agent_traces``): a domain lists these
+# under ``trace_sources``, and ``compose_config.py --traces-mix domain`` adds them to a mix.
+TRACE_EVENTS_FORMAT = "claude_code_events"
+TRACE_MESSAGES_FORMAT = "tool_messages"
+TRACE_FORMATS = (TRACE_EVENTS_FORMAT, TRACE_MESSAGES_FORMAT)
 
 
 def require_yaml() -> None:
@@ -200,6 +206,70 @@ def resolve_domain_halo_dataset(catalog: dict, domain_id: str) -> list:
         if not ent or not ent.get("halo_ready"):
             continue
         out.extend(as_list(halo_snippet(ent.get("train"))))
+    return out
+
+
+def domain_trace_entries(catalog: dict, domain_id: str) -> list[dict]:
+    """Catalog entries a domain's ``trace_sources`` name, in order.
+
+    Raises ValueError on an unknown domain, a ref no entry carries, an entry whose
+    ``train.format`` is not in ``TRACE_FORMATS``, whose ``train_policy`` is not ``ok``, or
+    that names no ``train.halo_dataset``.
+    """
+    domains = catalog.get("domains") or {}
+    if domain_id not in domains:
+        raise ValueError(f"unknown catalog domain {domain_id!r} (have: {', '.join(sorted(domains))})")
+    by_id = {e["id"]: e for e in catalog.get("entries") or [] if e.get("id")}
+    out: list[dict] = []
+    for row in domains[domain_id].get("trace_sources") or []:
+        ref = row.get("ref")
+        ent = by_id.get(ref)
+        if ent is None:
+            raise ValueError(f"domain {domain_id!r} trace_sources ref {ref!r} has no catalog entry")
+        train = ent.get("train") or {}
+        if train.get("format") not in TRACE_FORMATS:
+            raise ValueError(
+                f"trace source {ref!r} has train.format {train.get('format')!r}; expected one of {TRACE_FORMATS}"
+            )
+        if train.get("train_policy") != "ok":
+            raise ValueError(f"trace source {ref!r} has train_policy {train.get('train_policy')!r}; need 'ok'")
+        if not as_list(train.get("halo_dataset")):
+            raise ValueError(f"trace source {ref!r} names no train.halo_dataset")
+        out.append(ent)
+    return out
+
+
+def trace_dataset_status(entry: dict) -> list[tuple[str, int]]:
+    """(checkout-relative path, row count) of each converted trace JSONL; 0 when missing."""
+    out: list[tuple[str, int]] = []
+    for rel in as_list((entry.get("train") or {}).get("halo_dataset")):
+        path = REPO_ROOT / rel
+        rows = 0
+        if path.is_file():
+            with path.open("rb") as handle:
+                rows = sum(1 for line in handle if line.strip())
+        out.append((rel, rows))
+    return out
+
+
+def resolve_domain_trace_dataset(catalog: dict, domain_id: str) -> list[str]:
+    """Converted trace JSONLs for a domain's ``trace_sources``, as checkout-relative paths.
+
+    Raises ValueError as ``domain_trace_entries`` does, on a domain with no trace sources, and
+    on a missing or empty JSONL (with the convert command that builds it).
+    """
+    entries = domain_trace_entries(catalog, domain_id)
+    if not entries:
+        raise ValueError(f"domain {domain_id!r} lists no trace_sources")
+    out: list[str] = []
+    for ent in entries:
+        for rel, rows in trace_dataset_status(ent):
+            if not rows:
+                raise ValueError(
+                    f"trace source {ent['id']!r}: {rel} is missing or empty; "
+                    f"run: uv run --group local python datasets/convert.py --entry {ent['id']} -n <N>"
+                )
+            out.append(rel)
     return out
 
 

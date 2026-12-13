@@ -1,7 +1,8 @@
-# Budgets for the accounting domain on Nemotron 3.5 Lightning (EP8); limits never create extra rows.
+# Budgets for accounting on Nemotron 3.5 Lightning (EP8: 32 rows a step).
+# Limits cap the rows prepare.py wrote (--limit 20000 streamed rows); they never create rows.
 domain: accounting
 eval_spec: tracks/nemotron/evals/accounting.yaml
 presets:
   smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
-  pilot: {steps: 100, train_limit: 2048, heldout_limit: 64, eval_limit: 100}
+  pilot: {steps: 100, train_limit: 3200, heldout_limit: 64, eval_limit: 100}
   full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}

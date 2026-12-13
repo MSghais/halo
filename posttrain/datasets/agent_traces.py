@@ -1,33 +1,46 @@
-"""Claude Code-style agent traces (event JSONL) → Halo ``messages`` rows.
+"""Agent traces → Halo ``messages`` rows, in one rendering for every trace source.
 
-Hub agent-trace datasets such as ``choucsan/mimo-claude-code-traces-1k`` and
-``jedisct1/security-audits`` store one session per ``.jsonl`` file and one *event* per line
-(``type`` = user / assistant / system / mode / last-prompt …, linked by ``parentUuid``).
-``datasets.load_dataset`` cannot read them as a table, so this module downloads the files with
-``huggingface_hub`` and folds each session into one chat row.
+Two source shapes (``train.format`` in the catalog, names in ``catalog_lib.TRACE_FORMATS``):
+
+- ``claude_code_events``: one session per Hub ``.jsonl`` file, one *event* per line (``type`` =
+  user / assistant / system …, linked by ``parentUuid``), as Claude Code and Swival export them.
+  ``datasets.load_dataset`` cannot read these as a table, so the files are downloaded with
+  ``huggingface_hub`` and each session folds into one row (``events_to_messages``).
+- ``tool_messages``: one trajectory per Hub row, a list of chat turns (``chat_to_messages``):
+  OpenAI ``tool_calls`` / ``tool`` role, ShareGPT ``from``/``value``, or Toucan's
+  ``tool_call`` / ``tool_response`` roles.
 
 Rendering (the catalog Ministral jinja only accepts system / user / assistant roles):
 
 - assistant turn = ``<think>…</think>`` (optional) + text + one
-  ``<tool_call>{"name": …, "arguments": …}</tool_call>`` block per ``tool_use``
+  ``<tool_call>{"name": …, "arguments": …}</tool_call>`` block per call
 - tool results    = a **user** turn of ``<tool_response name=… is_error=…>…</tool_response>``
   blocks, so the loss mask (``assistant_message_template``) never trains on tool output
-- consecutive same-role events are merged; sidechain (sub-agent) and meta events are dropped;
+- consecutive same-role turns are merged; sidechain (sub-agent) and meta events are dropped;
   trailing non-assistant turns are trimmed so every row ends on an assistant turn.
-
-Used by ``convert.py`` for catalog entries with ``train.format: claude_code_events``.
 """
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import hashlib
 import json
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
-FORMAT = "claude_code_events"
+# Chat-turn roles that mean the same thing under another name.
+_ROLE_ALIASES = {
+    "human": "user",
+    "gpt": "assistant",
+    "function": "tool",
+    "observation": "tool",
+    "tool_response": "tool",
+}
+_THINK_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -91,22 +104,68 @@ def _tool_args(raw: Any) -> Any:
     return raw
 
 
+def _parse_literal(text: str) -> Any:
+    """JSON, else a Python literal (Toucan writes tool calls as dict reprs); raises ValueError."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return ast.literal_eval(text)
+
+
+def _tool_call_block(name: str, arguments: Any, stats: SessionStats) -> str:
+    stats.n_tool_calls += 1
+    stats.tool_names[name] = stats.tool_names.get(name, 0) + 1
+    call = {"name": name, "arguments": _tool_args(arguments)}
+    return f"<tool_call>\n{json.dumps(call, ensure_ascii=False)}\n</tool_call>"
+
+
+def _tool_response_block(
+    name: str, body: str, is_error: bool, opts: RenderOptions, stats: SessionStats
+) -> str:
+    stats.n_tool_errors += int(is_error)
+    body, cut = _truncate(body, opts.max_tool_result_chars)
+    stats.n_truncated_results += int(cut)
+    return (
+        f'<tool_response name="{name}" is_error="{str(is_error).lower()}">\n'
+        f"{body}\n</tool_response>"
+    )
+
+
+class _Turns:
+    """Role-merged turn list that finishes into a trainable row or ``[]``."""
+
+    def __init__(self) -> None:
+        self.turns: list[tuple[str, str]] = []
+
+    def push(self, role: str, text: str) -> None:
+        text = text.strip()
+        if not text:
+            return
+        if self.turns and self.turns[-1][0] == role:
+            self.turns[-1] = (role, f"{self.turns[-1][1]}\n\n{text}")
+        else:
+            self.turns.append((role, text))
+
+    def finish(self, opts: RenderOptions, stats: SessionStats) -> list[dict[str, str]]:
+        turns = self.turns
+        while turns and turns[-1][0] != "assistant":
+            turns.pop()
+        roles = [r for r, _ in turns]
+        if "user" not in roles or "assistant" not in roles:
+            return []
+        stats.total_chars = sum(len(c) for _, c in turns)
+        if opts.max_total_chars and stats.total_chars > opts.max_total_chars:
+            return []
+        return [{"role": r, "content": c} for r, c in turns]
+
+
 def events_to_messages(
     events: Iterable[dict], opts: RenderOptions = RenderOptions()
 ) -> tuple[list[dict[str, str]], SessionStats]:
     """Fold one session's events into ``[{role, content}, …]``. Returns ([], stats) if unusable."""
     stats = SessionStats()
-    turns: list[tuple[str, str]] = []
+    out = _Turns()
     tool_names_by_id: dict[str, str] = {}
-
-    def push(role: str, text: str) -> None:
-        text = text.strip()
-        if not text:
-            return
-        if turns and turns[-1][0] == role:
-            turns[-1] = (role, f"{turns[-1][1]}\n\n{text}")
-        else:
-            turns.append((role, text))
 
     for ev in events:
         if not isinstance(ev, dict) or ev.get("isSidechain") or ev.get("isMeta"):
@@ -117,8 +176,8 @@ def events_to_messages(
         if etype == "system":
             # swival-style harness prompt lives at top-level ``content``; Claude Code
             # ``system`` events (summaries, hooks) are metadata and carry no content.
-            if isinstance(ev.get("content"), str) and not turns:
-                push("system", ev["content"])
+            if isinstance(ev.get("content"), str) and not out.turns:
+                out.push("system", ev["content"])
             continue
 
         if etype == "assistant":
@@ -141,19 +200,16 @@ def events_to_messages(
                     name = str(block.get("name") or "tool")
                     if block.get("id"):
                         tool_names_by_id[str(block["id"])] = name
-                    stats.n_tool_calls += 1
-                    stats.tool_names[name] = stats.tool_names.get(name, 0) + 1
-                    call = {"name": name, "arguments": _tool_args(block.get("input"))}
-                    parts.append(f"<tool_call>\n{json.dumps(call, ensure_ascii=False)}\n</tool_call>")
+                    parts.append(_tool_call_block(name, block.get("input"), stats))
             if parts:
                 stats.n_assistant_turns += 1
-                push("assistant", "\n".join(parts))
+                out.push("assistant", "\n".join(parts))
             continue
 
         if etype == "user":
             content = msg.get("content")
             if isinstance(content, str):
-                push("user", content)
+                out.push("user", content)
                 continue
             if not isinstance(content, list):
                 continue
@@ -162,31 +218,90 @@ def events_to_messages(
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "tool_result":
-                    is_error = bool(block.get("is_error"))
-                    stats.n_tool_errors += int(is_error)
-                    body, cut = _truncate(_block_text(block.get("content")), opts.max_tool_result_chars)
-                    stats.n_truncated_results += int(cut)
                     name = tool_names_by_id.get(str(block.get("tool_use_id")), "tool")
                     parts.append(
-                        f'<tool_response name="{name}" is_error="{str(is_error).lower()}">\n'
-                        f"{body}\n</tool_response>"
+                        _tool_response_block(
+                            name,
+                            _block_text(block.get("content")),
+                            bool(block.get("is_error")),
+                            opts,
+                            stats,
+                        )
                     )
                 elif block.get("type") == "text":
                     parts.append(block.get("text") or "")
-            push("user", "\n".join(parts))
+            out.push("user", "\n".join(parts))
             continue
         # mode / permission-mode / last-prompt / summary: metadata only.
 
-    while turns and turns[-1][0] != "assistant":
-        turns.pop()
-    roles = [r for r, _ in turns]
-    if "user" not in roles or "assistant" not in roles:
-        return [], stats
-    messages = [{"role": r, "content": c} for r, c in turns]
-    stats.total_chars = sum(len(c) for _, c in turns)
-    if opts.max_total_chars and stats.total_chars > opts.max_total_chars:
-        return [], stats
-    return messages, stats
+    return out.finish(opts, stats), stats
+
+
+def _tools_preamble(tools: list) -> str:
+    """The tool list a ``tools`` column declares, as the system prompt shows it."""
+    specs = [t.get("function", t) if isinstance(t, dict) else t for t in tools]
+    return "Available tools:\n" + json.dumps(specs, ensure_ascii=False)
+
+
+def chat_to_messages(
+    turns: list[dict],
+    opts: RenderOptions = RenderOptions(),
+    *,
+    tools: list | None = None,
+) -> tuple[list[dict[str, str]], SessionStats]:
+    """Render one trajectory of chat turns into ``[{role, content}, …]``; ([], stats) if unusable.
+
+    ``tools`` (a row's declared tool schemas) is appended to the system prompt. Raises
+    ValueError on a role outside system / user / assistant / tool / tool_call and their aliases.
+    """
+    stats = SessionStats()
+    out = _Turns()
+    tool_names_by_id: dict[str, str] = {}
+    if tools:
+        out.push("system", _tools_preamble(tools))
+
+    for turn in turns:
+        raw_role = str(turn.get("role") or turn.get("from") or "")
+        role = _ROLE_ALIASES.get(raw_role, raw_role)
+        text = _block_text(turn.get("content", turn.get("value")))
+
+        if role in ("system", "user"):
+            if role == "system" and out.turns and out.turns[0][0] == "system" and tools:
+                # Row system prompt first, declared tool list after it.
+                out.turns[0] = ("system", f"{text.strip()}\n\n{out.turns[0][1]}")
+            else:
+                out.push(role, text)
+        elif role == "assistant":
+            parts: list[str] = []
+            reasoning = turn.get("reasoning_content") or turn.get("reasoning")
+            if opts.keep_thinking and isinstance(reasoning, str) and reasoning.strip():
+                parts.append(f"<think>\n{reasoning.strip()}\n</think>")
+            if not opts.keep_thinking:
+                text = _THINK_RE.sub("", text)
+            if text.strip():
+                parts.append(text.strip())
+            for call in turn.get("tool_calls") or []:
+                fn = call.get("function") or call
+                name = str(fn.get("name") or "tool")
+                if call.get("id"):
+                    tool_names_by_id[str(call["id"])] = name
+                parts.append(_tool_call_block(name, fn.get("arguments"), stats))
+            if parts:
+                stats.n_assistant_turns += 1
+                out.push("assistant", "\n".join(parts))
+        elif role == "tool_call":
+            call = _parse_literal(text)
+            out.push("assistant", _tool_call_block(str(call.get("name") or "tool"), call.get("arguments"), stats))
+        elif role == "tool":
+            if text.lstrip().startswith("<tool_response"):
+                out.push("user", text)
+                continue
+            name = str(turn.get("name") or tool_names_by_id.get(str(turn.get("tool_call_id"))) or "tool")
+            out.push("user", _tool_response_block(name, text, bool(turn.get("is_error")), opts, stats))
+        else:
+            raise ValueError(f"unknown chat role {raw_role!r}")
+
+    return out.finish(opts, stats), stats
 
 
 def read_events(path: Path) -> list[dict]:
