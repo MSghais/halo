@@ -355,3 +355,94 @@ entries:
     Convert with --max-total-chars sized to max_length; sessions over it are skipped.
 
     '
+- id: agent_nemotron_terminal
+  domain: code
+  sector: software
+  task: sft_agentic
+  knowledge: terminal_agent_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/nvidia/Nemotron-Terminal-Corpus
+  train:
+    hf_path: nvidia/Nemotron-Terminal-Corpus
+    revision: 67a3e039a1b07079c04dcf9d0d03fc5798e24fd9
+    subset: skill_based_medium
+    split: train
+    format: tool_messages
+    convert:
+      column: conversations
+      id_column: trial_name
+      model_column: model
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_nemotron_terminal.messages.jsonl
+  eval: null
+  notes: 'CC-BY-4.0. Terminus-2 trajectories (the Terminal-Bench harness agent) by
+    DeepSeek-V3.2 with thinking; one row per trial, assistant turns are Terminus JSON
+    (analysis, plan, keystrokes) with inline <think>. 89k rows in skill_based_medium;
+    other configs: skill_based_easy / _mixed, dataset_adapters. Synthetic tasks with no
+    decontamination claim: check overlap with the Terminal-Bench 2 task list before
+    training. Attribution required on derivatives.
+
+    '
+- id: agent_swe_rebench_openhands
+  domain: code
+  sector: software
+  task: sft_agentic
+  knowledge: swe_agent_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories
+  train:
+    hf_path: nebius/SWE-rebench-openhands-trajectories
+    revision: 35455389ab51bf5e2306bfd436ef72d0f98bf882
+    split: train
+    format: tool_messages
+    convert:
+      column: trajectory
+      keep_if:
+        resolved: 1
+      tools_column: tools
+      id_column: trajectory_id
+      category_column: repo
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_swe_rebench_openhands.messages.jsonl
+  eval: null
+  notes: 'CC-BY-4.0. 67k OpenHands 0.54 trajectories by Qwen3-Coder-480B on SWE-rebench
+    issues from 1,823 repos; keep_if keeps the 32k resolved ones. About 64 turns each,
+    so size --max-total-chars to max_length. SWE-rebench avoids SWE-bench instances
+    by construction. Attribution required on derivatives.
+
+    '
+- id: agent_swe_glm_pi
+  domain: code
+  sector: software
+  task: sft_agentic
+  knowledge: swe_agent_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/whitecircle/swe-rebench-v2-glm-5.1-pi-agent-successful-traces
+  train:
+    hf_path: whitecircle/swe-rebench-v2-glm-5.1-pi-agent-successful-traces
+    revision: 0212a89e22d2ab767d1ee81e179491db511342bc
+    split: train
+    format: tool_messages
+    convert:
+      column: messages
+      id_column: task_id
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_swe_glm_pi.messages.jsonl
+  eval: null
+  notes: 'CC-BY-4.0. 7,777 successful GLM-5.1 runs of the pi harness (read, bash,
+    edit, write; listed in its system prompt) on SWE-rebench-V2 Python tasks. Small
+    toolset suits small students. Attribution required on derivatives.
+
+    '

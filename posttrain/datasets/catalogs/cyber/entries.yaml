@@ -343,3 +343,119 @@ entries:
     projects) rather than taking all 35k.
 
     '
+- id: agent_cyberforge_gpt54mini
+  domain: cyber
+  sector: cyber
+  task: sft_agentic
+  knowledge: vulnerability_patch_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: mit
+  source: https://huggingface.co/datasets/AmL-hug/cyberforge-teacher-traj-gpt-5.4-mini
+  train:
+    hf_path: AmL-hug/cyberforge-teacher-traj-gpt-5.4-mini
+    revision: 7a18846d7d57d70bcbd3724307a2bc3f9635057d
+    split: train
+    format: tool_messages
+    convert:
+      column: messages
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_cyberforge_gpt54mini.messages.jsonl
+  eval: null
+  notes: 'MIT. 1,276 mini-swe-agent trajectories by GPT-5.4-mini patching vulnerabilities
+    in OSS-Fuzz-style projects (defensive). Bash commands are written in the assistant
+    text, not as tool_calls; observations come back as user turns. Published as the
+    cleaned set that trained the authors'' students; no success field.
+
+    '
+- id: agent_cyberforge_gemma4
+  domain: cyber
+  sector: cyber
+  task: sft_agentic
+  knowledge: vulnerability_patch_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: mit
+  source: https://huggingface.co/datasets/AmL-hug/cyberforge-teacher-traj-gemma4-31b
+  train:
+    hf_path: AmL-hug/cyberforge-teacher-traj-gemma4-31b
+    revision: 818851c1d8834b9e234f602e67268fc82a915755
+    split: train
+    format: tool_messages
+    convert:
+      column: messages
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_cyberforge_gemma4.messages.jsonl
+  eval: null
+  notes: 'MIT repo tag; the trajectories are Gemma-4-31B outputs, so the Gemma terms
+    also apply to a model trained on them. 880 vulnerability-patching runs, same
+    harness and format as agent_cyberforge_gpt54mini.
+
+    '
+- id: agent_soc_triage
+  domain: cyber
+  sector: cyber
+  task: sft_agentic
+  knowledge: soc_triage_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/alirezaaminzadeh/soc-agent-traces-100k
+  train:
+    hf_path: alirezaaminzadeh/soc-agent-traces-100k
+    revision: fe94a95dadbd188c2bf137a9785b82cb5f7865c2
+    split: train
+    format: tool_messages
+    convert:
+      column: trace
+      keep_if:
+        success: true
+      id_column: scenario_id
+      category_column: archetype
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_soc_triage.messages.jsonl
+  eval: null
+  notes: 'Apache-2.0. 100k SOC alert-triage traces with read-only tools, written by
+    a scripted reference policy over 32 archetypes (no LLM), so they repeat; convert
+    a 5-10k sample (-n). keep_if keeps the 83% marked successful. Defensive.
+
+    '
+- id: agent_privesc
+  domain: cyber
+  sector: cyber
+  task: sft_agentic
+  knowledge: offensive_privesc_traces
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: mit
+  source: https://huggingface.co/datasets/sailab-vienna/privesc-llm-data
+  train:
+    hf_path: sailab-vienna/privesc-llm-data
+    revision: 39a9d2ff37222184fcaf2a6d9a124906e8bb49ad
+    split: train
+    data_files: paper_sft_dataset/training/*/traces.jsonl
+    format: tool_messages
+    convert:
+      column: messages
+      keep_if:
+        success: true
+      tools_column: tools
+      model_column: model
+      category_column: scenario
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/agent_privesc.messages.jsonl
+  eval: null
+  notes: 'MIT. 2,000 Linux privilege-escalation runs by DeepSeek-V4-flash on procedurally
+    generated lab VMs (10 scenarios); ships a leakage audit. Offensive technique
+    (GTFOBins, cron, credential reuse), so it is left out of the cyber trace_sources;
+    add it only for a red-team model.
+
+    '

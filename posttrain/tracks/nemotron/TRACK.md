@@ -18,7 +18,7 @@ checked on CPU only.
 
 | Domain | Train | Eval (lm-eval) | Prepare |
 | --- | --- | --- | --- |
-| `finance` | NVIDIA SEC-filing document-grounded QA, rows ≤ 4,000 chars (about 11% kept, all ≤ 2,048 tokens) | MMLU accounting, micro, macro + BoolQ | `prepare.py --domain finance` |
+| `finance` | NVIDIA SEC-filing document-grounded QA, rows ≤ 4,000 chars (3,359 of 63,056 kept, all ≤ 2,048 tokens) | MMLU accounting, micro, macro + BoolQ | `prepare.py --domain finance` |
 | `accounting` | Finance-Instruct-500k, rows ≤ 6,000 chars, MMLU accounting/economics test items dropped | MMLU professional accounting + BoolQ | `prepare.py --domain accounting` |
 | `admin` | French public-administration open-book pack (local JSONL) | `admin_fr` | none |
 | `back_office` | finance + accounting + admin files above, concatenated (about 80% accounting) | finance MMLU slices, BoolQ, `admin_fr`, French guard | run the finance and accounting prepares first |
@@ -29,7 +29,7 @@ checked on CPU only.
 Run from `posttrain/`. `--limit` caps the rows streamed, before the length filter.
 
 ```bash
-uv run --group local python datasets/prepare.py --domain finance --limit 20000
+uv run --group local python datasets/prepare.py --domain finance --limit 0
 uv run --group local python datasets/prepare.py --domain accounting --limit 20000
 uv run python scripts/compose_config.py --track nemotron compose \
   --method sft --domain finance --student nemotron-3.5-lightning

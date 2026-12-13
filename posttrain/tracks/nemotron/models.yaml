@@ -1,6 +1,7 @@
 # Student registry for compose_config.py (NVIDIA track ft-nemotron).
 # Lightning is NemotronHForCausalLM (Mamba-2 + MoE + attention, 128 experts top-6, text only).
-# LoRA SFT comes from Halo's EP8 recipe; compose keeps its EP, adapter and token settings.
+# LoRA SFT comes from Halo's EP8 recipe; compose keeps its adapter and token settings and
+# config_overrides fits it to one GPU (63 GB of bf16 weights fit a 141 GB H200 under LoRA).
 version: 1
 
 students:
@@ -10,9 +11,14 @@ students:
     role: track
     sft_lora_recipe: examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-lora.yaml
     assistant_message_template: "<|im_start|>assistant\n"
+    # One GPU leaves room under the account's GPU cap for parallel runs. The effective batch
+    # stays at the recipe's 32 sequences: 1 x 32 x 1 GPU. For 2 GPUs: H200:2, --nproc 2,
+    # expert_parallel_size 2, gradient_accumulation_steps 16.
+    config_overrides:
+      expert_parallel_size: 1
+      gradient_accumulation_steps: 32
     modal:
-      # expert_parallel_size 8: launch with --nproc 8 on all eight GPUs.
-      gpu: H200:8
+      gpu: H200
       memory: 262144
 
 teachers: {}

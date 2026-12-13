@@ -22,7 +22,8 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --adapter NAME | --mode NAME   lora (default), qlora, or full; Modal emits --adapter
   --domain NAME               catalog domain (required for compose/parse/train/experiment/baseline)
   --method NAME               sft (default), dpo, kto, grpo/offline (alias: offline), teacher-distill
-  --data SOURCE               catalog (default) or synth
+  --data SOURCE               catalog (default), synth, or traces (the domain's trace_sources
+                              alone; sft / teacher-distill)
   --synth-data-used MODE      none (default), only, train or train-eval (sft / teacher-distill;
                               not with --data synth or a stack preset). only: synth train.jsonl
                               alone, held-out loss on synth rows (same as --data synth). train /
@@ -159,6 +160,9 @@ prepare_method_data() {
         require_synth_export \
           "datasets/out/synth/${domain}/train.jsonl" \
           "run synth generate for domain $domain"
+      elif [[ "$data" == traces ]]; then
+        # compose_config.py refuses a missing or empty trace JSONL with its convert command.
+        return 0
       else
         if [[ "$domain" == cyber ]]; then
           local file=datasets/out/cyber_heimdall.messages.jsonl
@@ -399,7 +403,10 @@ case "$adapter" in
 esac
 case "$data" in
   catalog|synth) ;;
-  *) fail "unsupported --data: $data (expected catalog or synth)" ;;
+  traces)
+    [[ "$method" == sft || "$method" == teacher-distill ]] ||
+      fail "--data traces trains on the domain's trace_sources; it needs sft or teacher-distill" ;;
+  *) fail "unsupported --data: $data (expected catalog, synth or traces)" ;;
 esac
 if [[ "$method" == teacher-distill ]]; then
   [[ -n "$teacher" ]] || fail "teacher-distill requires --teacher <id> (use models --track $track / teachers in models.yaml)"

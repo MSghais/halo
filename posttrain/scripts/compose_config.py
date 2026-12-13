@@ -26,7 +26,7 @@ Does not launch Modal. Domains with halo_ready: false need a prepare sidecar
 (``datasets/prepare.py``) listing Hub messages datasets. Distill refuses
 tokenizer_family mismatch. ``--data synth`` for sft / teacher-distill reads
 ``datasets/out/synth/<domain>/train.jsonl``. ``--traces-mix domain`` adds the converted
-agent traces the domain lists under ``trace_sources``. DPO and offline GRPO always read
+agent traces the domain lists under ``trace_sources``; ``--data traces`` trains on them alone. DPO and offline GRPO always read
 ``datasets/out/synth/<domain>/{dpo,grpo_offline}.jsonl``
 (built by ``python -m posttrain.synth.export --domain <domain>``).
 """
@@ -101,7 +101,7 @@ SYNTH_EXPORT_METHODS = {
     "grpo/offline": "grpo_offline",
 }
 
-# Chat methods that may take --data synth → train.jsonl.
+# Chat methods that may take --data synth / traces and the synth / traces mixes.
 MESSAGE_SYNTH_METHODS = frozenset({"sft", "teacher-distill"})
 # Halo's parser accepts assistant_message_template only on conversation-render
 # configs. DPO, KTO and offline GRPO reject the key as unused.
@@ -118,7 +118,8 @@ _RECIPE_MODEL_KEYS = (
     "lora_alpha",
     "lora_target_modules",
 )
-DATA_SOURCES = ("catalog", "synth")
+# catalog: the domain mix; synth: its synth train.jsonl; traces: its converted trace_sources.
+DATA_SOURCES = ("catalog", "synth", "traces")
 # Add the domain's synth train.jsonl to the catalog mix: ``train`` keeps synth rows out of the
 # held-out split (Modal folds them into train), ``train-eval`` splits them like every source.
 SYNTH_MIXES = ("none", "train", "train-eval")
@@ -366,6 +367,8 @@ def compose_payload(
         raise ValueError(f"unsupported adapter: {adapter!r}; expected {ADAPTERS}")
     if synth_mix not in SYNTH_MIXES:
         raise ValueError(f"unsupported synth mix: {synth_mix!r}; expected {SYNTH_MIXES}")
+    if data == "traces" and method not in MESSAGE_SYNTH_METHODS:
+        raise ValueError(f"--data traces is not supported for method {method!r}")
     if synth_mix != "none" and (data != "catalog" or method not in MESSAGE_SYNTH_METHODS):
         raise ValueError(
             f"--synth-mix {synth_mix} adds synth rows to a catalog mix; "
@@ -388,6 +391,8 @@ def compose_payload(
         if method not in MESSAGE_SYNTH_METHODS:
             raise ValueError(f"--data synth is not supported for method {method!r}")
         halo_dataset = resolve_synth_export(domain_id, "train")
+    elif data == "traces":
+        halo_dataset = resolve_domain_trace_dataset(catalog, domain_id)
     elif dom.get("halo_ready"):
         halo_dataset = resolve_domain_halo_dataset(catalog, domain_id)
     else:
@@ -478,6 +483,8 @@ def compose_payload(
             raise ValueError(
                 f"track {track.name!r} has no template for method {method!r}: {exc}"
             ) from exc
+    # Per-student fields that follow its GPU count (models.yaml modal.gpu), e.g. a smaller EP.
+    cfg.update(student.get("config_overrides") or {})
     apply_adapter(cfg, method=method, adapter=adapter)
     cfg["model_name_or_path"] = student["model_name_or_path"]
     cfg["dataset"] = rewrite_dataset_paths(halo_dataset, track)
@@ -815,7 +822,8 @@ def main(argv: list[str] | None = None) -> int:
         "--data",
         default="catalog",
         choices=DATA_SOURCES,
-        help="catalog mix (default) or synth train.jsonl for sft / teacher-distill",
+        help="catalog mix (default), synth train.jsonl or the domain's trace_sources alone (traces), "
+        "for sft / teacher-distill",
     )
     compose_p.add_argument(
         "--synth-mix",
@@ -845,7 +853,8 @@ def main(argv: list[str] | None = None) -> int:
         "--data",
         default="catalog",
         choices=DATA_SOURCES,
-        help="catalog mix (default) or synth train.jsonl for sft / teacher-distill",
+        help="catalog mix (default), synth train.jsonl or the domain's trace_sources alone (traces), "
+        "for sft / teacher-distill",
     )
 
     args = p.parse_args(argv)

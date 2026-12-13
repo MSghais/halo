@@ -150,10 +150,10 @@ def _sidecar_meta(config: str) -> dict:
 
 
 def _data_source(sidecar: dict) -> str | None:
-    """Hub repo suffix telling synth-only, HF + synth and agent-trace runs apart; None for a
-    catalog-only run."""
-    if sidecar.get("data") == "synth":
-        return "synth-only"
+    """Hub repo suffix telling synth-only, traces-only, HF + synth and HF + trace runs apart;
+    None for a catalog-only run."""
+    if sidecar.get("data") in ("synth", "traces"):
+        return f"{sidecar['data']}-only"
     mix = sidecar.get("synth_mix")
     source = f"hf-synth-{mix}" if mix and mix != "none" else None
     if sidecar.get("traces_mix", "none") != "none":
