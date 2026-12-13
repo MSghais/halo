@@ -27,7 +27,6 @@ gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
 max_length: 2048
-packing: false
 test_size: 0.02
 conversation_field: messages
 

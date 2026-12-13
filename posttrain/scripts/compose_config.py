@@ -346,6 +346,50 @@ def _require_domain(catalog: dict, domain_id: str) -> dict:
     return dict(domains[domain_id])
 
 
+def apply_train_batch(cfg: dict, student: dict, method: str) -> None:
+    """Set ``method``'s one-GPU train batch from the student's ``train_batch`` entry in models.yaml.
+
+    Raises ValueError on a key other than the two batch fields or a value that is not a
+    positive integer.
+    """
+    batch = (student.get("train_batch") or {}).get(method)
+    if batch is None:
+        return
+    allowed = {"per_device_train_batch_size", "gradient_accumulation_steps"}
+    if not isinstance(batch, dict) or not batch or set(batch) - allowed:
+        raise ValueError(f"train_batch.{method} takes only {sorted(allowed)}, got {batch!r}")
+    for key, value in batch.items():
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"train_batch.{method}.{key} must be a positive integer, got {value!r}")
+    cfg.update(batch)
+
+
+def spread_over_gpus(cfg: dict, gpus: int) -> None:
+    """Fit a one-GPU recipe to ``gpus`` GPUs at the same effective batch.
+
+    Divides ``gradient_accumulation_steps`` by ``gpus``, else ``per_device_train_batch_size``
+    when only it divides, and, on a recipe that sets ``expert_parallel_size``, spreads the
+    experts over all of them. Raises ValueError when ``gpus`` divides neither.
+    """
+    if gpus < 1:
+        raise ValueError(f"--gpus must be a positive integer, got {gpus}")
+    if gpus == 1:
+        return
+    accumulation = cfg.get("gradient_accumulation_steps", 1)
+    batch = cfg.get("per_device_train_batch_size", 1)
+    if accumulation % gpus == 0:
+        cfg["gradient_accumulation_steps"] = accumulation // gpus
+    elif batch % gpus == 0:
+        cfg["per_device_train_batch_size"] = batch // gpus
+    else:
+        raise ValueError(
+            f"--gpus {gpus} divides neither gradient_accumulation_steps={accumulation} nor "
+            f"per_device_train_batch_size={batch}; pick a GPU count that keeps the effective batch whole"
+        )
+    if "expert_parallel_size" in cfg:
+        cfg["expert_parallel_size"] = gpus
+
+
 def compose_payload(
     *,
     method: str,
@@ -358,6 +402,7 @@ def compose_payload(
     adapter: str = "lora",
     synth_mix: str = "none",
     traces_mix: str = "none",
+    gpus: int = 1,
 ) -> tuple[dict, dict, str]:
     if method not in METHODS:
         raise ValueError(f"unsupported method: {method}; expected {METHODS}")
@@ -485,8 +530,10 @@ def compose_payload(
             raise ValueError(
                 f"track {track.name!r} has no template for method {method!r}: {exc}"
             ) from exc
-    # Per-student fields that follow its GPU count (models.yaml modal.gpu), e.g. a smaller EP.
+    # Per-student fields for one GPU (models.yaml modal.gpu), e.g. a smaller EP.
     cfg.update(student.get("config_overrides") or {})
+    apply_train_batch(cfg, student, method)
+    spread_over_gpus(cfg, gpus)
     apply_adapter(cfg, method=method, adapter=adapter)
     cfg["model_name_or_path"] = student["model_name_or_path"]
     cfg["dataset"] = rewrite_dataset_paths(halo_dataset, track)
@@ -542,6 +589,7 @@ def compose_payload(
         "model_name_or_path": student["model_name_or_path"],
         "teacher_model": (teacher or {}).get("model_name_or_path"),
         "stem": stem,
+        "gpus": gpus,
         "claim": False,
         "checkout_root": str(REPO_ROOT),
         "note": (
@@ -592,14 +640,14 @@ def _rel_config(path: Path, track: Track) -> str:
     return path.relative_to(track.configs_dir).as_posix()
 
 
-def _print_next(method: str, rel: str, track: Track) -> None:
+def _print_next(method: str, rel: str, track: Track, gpus: int = 1) -> None:
     checkout_cfg = checkout_relative(track.configs_dir / rel)
     dry = (
         f"python posttrain/scripts/launch_halo.py --track {track.name} "
         f"--method {method} --config {rel} --dry-run"
     )
     halo = (
-        f"halo launch {method} {checkout_cfg} -n 1 -- "
+        f"halo launch {method} {checkout_cfg} -n {gpus} -- "
         "--max_steps=10 --report_to=none"
     )
     modal = (
@@ -710,6 +758,7 @@ def cmd_compose(args: argparse.Namespace) -> int:
             adapter=args.adapter,
             synth_mix=args.synth_mix,
             traces_mix=args.traces_mix,
+            gpus=args.gpus,
         )
     except (ValueError, FileNotFoundError) as e:
         print(e, file=sys.stderr)
@@ -720,7 +769,7 @@ def cmd_compose(args: argparse.Namespace) -> int:
     print(f"wrote {yaml_path}")
     print(f"wrote {meta_path}")
     print(f"config={rel}")
-    _print_next(args.method, rel, track)
+    _print_next(args.method, rel, track, args.gpus)
     return 0
 
 
@@ -838,6 +887,13 @@ def main(argv: list[str] | None = None) -> int:
         default="none",
         choices=TRACE_MIXES,
         help="domain: add the converted agent traces the domain lists under trace_sources",
+    )
+    compose_p.add_argument(
+        "--gpus",
+        type=int,
+        default=1,
+        help="GPUs to train on (default 1): divides gradient_accumulation_steps by it and, "
+        "on an MoE recipe, sets expert_parallel_size to it",
     )
 
     matrix_p = sub.add_parser(

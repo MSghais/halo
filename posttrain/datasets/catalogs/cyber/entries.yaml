@@ -19,12 +19,22 @@ entries:
       system: system
       user: user
       assistant: assistant
+      exclude_overlap:
+      - {hf_path: AI4Sec/cti-bench, subset: cti-mcq, split: test}
+      - {hf_path: AI4Sec/cti-bench, subset: cti-rcm, split: test}
+      - {hf_path: tihanyin/CyberMetric, subset: CyberMetric-2000-v1.json, split: test}
+      - {hf_path: zefang-liu/secqa, subset: secqa_v1, split: test}
+      - {hf_path: zefang-liu/secqa, subset: secqa_v2, split: test}
+      - {hf_path: cais/mmlu, subset: computer_security, split: test}
+      - {hf_path: cais/wmdp, subset: wmdp-cyber, split: test}
     train_policy: ok
     halo_dataset:
     - posttrain/datasets/out/cyber_heimdall.messages.jsonl
   eval: null
   notes: 'Apache-2.0 single-author synthetic defensive set. Filler beside Primus and
-    the filtered Trendyol set. Run convert.py before training.
+    the filtered Trendyol set. Convert drops 13-gram overlap with the seven public
+    cyber evals (CTI, CyberMetric-2000, SecQA, MMLU computer security, WMDP-cyber).
+    Run convert.py before training.
 
     '
 - id: cyber_primus_instruct

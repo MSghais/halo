@@ -20,6 +20,8 @@ _FIELD_MAP = {
     "max_length": "max_length",
     "num_train_epochs": "num_train_epochs",
     "seed": "seed",
+    "per_device_train_batch_size": "per_device_train_batch_size",
+    "gradient_accumulation_steps": "gradient_accumulation_steps",
 }
 _VARIANT_RE = re.compile(r"[a-z0-9][a-z0-9.-]*")
 
@@ -44,6 +46,10 @@ def _slug_part(field: str, value: object) -> str:
         return f"ep{text}"
     if field == "seed":
         return f"seed{int(value)}"
+    if field == "per_device_train_batch_size":
+        return f"bs{int(value)}"
+    if field == "gradient_accumulation_steps":
+        return f"ga{int(value)}"
     raise ValueError(f"unsupported field: {field}")
 
 
@@ -131,6 +137,8 @@ def patch_recipe(
     max_length: int | str | None = None,
     num_train_epochs: float | None = None,
     seed: int | None = None,
+    per_device_train_batch_size: int | None = None,
+    gradient_accumulation_steps: int | None = None,
 ) -> str:
     """Apply set knobs to ``path`` and return a variant slug (empty when unchanged)."""
     raw = path.read_text(encoding="utf-8")
@@ -157,6 +165,14 @@ def patch_recipe(
         updates["num_train_epochs"] = num_train_epochs
     if seed is not None:
         updates["seed"] = seed
+    for field, value in (
+        ("per_device_train_batch_size", per_device_train_batch_size),
+        ("gradient_accumulation_steps", gradient_accumulation_steps),
+    ):
+        if value is not None:
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{field} must be a positive integer")
+            updates[field] = value
 
     if not updates:
         return ""
@@ -201,6 +217,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--max-length", type=lambda s: s if s == "auto" else int(s), default=None)
     parser.add_argument("--num-train-epochs", type=float, default=None)
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--per-device-train-batch-size", type=int, default=None)
+    parser.add_argument("--gradient-accumulation-steps", type=int, default=None)
     args = parser.parse_args(argv)
     try:
         slug = patch_recipe(
@@ -211,6 +229,8 @@ def main(argv: list[str] | None = None) -> None:
             max_length=args.max_length,
             num_train_epochs=args.num_train_epochs,
             seed=args.seed,
+            per_device_train_batch_size=args.per_device_train_batch_size,
+            gradient_accumulation_steps=args.gradient_accumulation_steps,
         )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         parser.error(str(exc))

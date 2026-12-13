@@ -1,7 +1,8 @@
 name: finance-smoke
 domain: finance
+tasks: [finance_filings]
 seeds: [1234]
 limit: 5
 num_fewshot: 0
-apply_chat_template: false
+apply_chat_template: true
 batch_size: 16

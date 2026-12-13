@@ -1,7 +1,11 @@
-# Finance MMLU slices + BoolQ, the admin open-book eval and the French retention guard.
-# One chat-template setting covers every task: admin_fr needs the template.
+# Held-out filings + admin open-book, with FrenchBench as the retention guard.
+# chat_tasks turn the template on for generative tasks only.
 name: back-office
 domain: back_office
+tasks: [finance_filings, admin_fr, french_bench_boolqa, french_bench_grammar,
+        french_bench_vocab, french_bench_reading_comp, french_bench_arc_challenge,
+        french_bench_hellaswag]
+chat_tasks: [finance_filings, admin_fr]
 seeds: [1234]
 limit: 0
 num_fewshot: 0

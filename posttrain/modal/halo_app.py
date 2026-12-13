@@ -31,8 +31,9 @@ repo. Local env vars:
                                    or halo-<run id> when those are missing)
     HALO_HF_PUBLIC=1               create the repo public (default 0)
 
-Runs the Halo the image holds, not the checkout's halo/. Logs / meta.json under /runs
-are not claims.
+Runs the Halo the image holds, not the checkout's halo/. Training stdout/stderr is the
+function's own stdout (terminal, ``modal app logs``, Modal Logs tab) and the same bytes
+under ``/runs/<run id>/run.log``. Logs / meta.json under /runs are not claims.
 """
 
 from __future__ import annotations
@@ -67,12 +68,14 @@ from posttrain.launch import (  # noqa: E402
     hub_repo_name,
     publish_trackio_run,
     resolve_arm,
+    run_logged,
     trackio_run_name,
     write_trackio_config,
 )
 from posttrain.layout import (  # noqa: E402
     CONTAINER_MOUNT_IGNORE,
     CONTAINER_REPO_ROOT,
+    GPUS_ENV,
     POSTTRAIN_DIR,
     REPO_ROOT,
     TRACK_ENV,
@@ -88,7 +91,7 @@ from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint 
 from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
 from posttrain.tracking import volume_snapshot  # noqa: E402
 
-TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"))
+TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"), gpus=int(os.environ.get(GPUS_ENV, "1")))
 
 APP_NAME = "halo-competition"
 HF_CACHE_PATH = "/root/.cache/huggingface"
@@ -112,6 +115,7 @@ image = (
             "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
             TRACK_ENV: TRACK.name,
             "POSTTRAIN_STUDENT": os.environ.get("POSTTRAIN_STUDENT", ""),
+            GPUS_ENV: str(TRACK.gpus),
         }
     )
     .add_local_dir(
@@ -649,7 +653,7 @@ def remote_parse_config(
 
 
 @app.function(
-    gpu=TRACK.gpu,
+    gpu=TRACK.modal_gpu,
     cpu=8,
     memory=TRACK.memory,
     timeout=6 * 60 * 60,
@@ -676,6 +680,11 @@ def remote_launch(
     heldout_limit: str = "",
     sweep_lrs: str = "",
 ) -> dict:
+    if nproc != TRACK.gpus:
+        raise ValueError(
+            f"nproc={nproc} but the container holds {TRACK.gpus} GPU(s): "
+            f"deploy with {GPUS_ENV}={nproc} (modal-commands.sh --gpus {nproc})"
+        )
     config_rel = _require_config(config)
     runs_vol.reload()
     if train_limit or heldout_limit:
@@ -783,25 +792,15 @@ def remote_launch(
     _write_meta(run_dir, meta)
 
     t0 = time.time()
-    with log_path.open("w", encoding="utf-8") as log_f:
-        log_f.write(f"$ {' '.join(shlex.quote(c) for c in cmd)}\n\n")
-        log_f.flush()
-        proc = subprocess.run(
-            cmd,
-            check=False,
-            stdout=log_f,
-            stderr=subprocess.STDOUT,
-            text=True,
-            cwd=REPO_ROOT,
-            env=env,
-        )
+    log_path.write_text(f"$ {' '.join(shlex.quote(c) for c in cmd)}\n\n", encoding="utf-8")
+    exit_code = run_logged(cmd, log_path, cwd=REPO_ROOT, env=env)
     elapsed = time.time() - t0
 
     meta.update(
         {
             "finished_at": datetime.now(timezone.utc).isoformat(),
             "elapsed_sec": round(elapsed, 2),
-            "exit_code": proc.returncode,
+            "exit_code": exit_code,
             "log_path": str(log_path),
         }
     )
@@ -810,7 +809,7 @@ def remote_launch(
     runs_vol.commit()
     hf_cache_vol.commit()
 
-    if proc.returncode != 0:
+    if exit_code != 0:
         tail = ""
         try:
             text = log_path.read_text(encoding="utf-8", errors="replace")
@@ -818,7 +817,7 @@ def remote_launch(
         except OSError:
             pass
         raise RuntimeError(
-            f"halo launch failed ({proc.returncode}); see {log_path}\n{tail}"
+            f"halo launch failed ({exit_code}); see {log_path}\n{tail}"
         )
 
     if trackio and tracking:
@@ -923,7 +922,7 @@ def launch(
     heldout_limit: str = "",
     sweep_lrs: str = "",
 ) -> None:
-    """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
+    """Run `halo launch` on ``nproc`` GPUs of the track's type (one by default; set POSTTRAIN_GPUS to match). Default max_steps=10 for path checks.
 
     Logs to a per-run Trackio SQLite unless ``--no-trackio`` (YAML ``report_to`` stands) or
     ``--report-to-none`` (forces ``--report_to=none``, and wins over Trackio). Finished runs
@@ -942,11 +941,10 @@ def launch(
     except (FileNotFoundError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
     print(f"arm: {arm}")
-    if nproc != 1:
-        print(
-            "warning: nproc>1 on Modal is untested here; "
-            "single-GPU only until NCCL/shm is verified."
-        )
+    if nproc != TRACK.gpus:
+        raise SystemExit(f"--nproc {nproc} needs {GPUS_ENV}={nproc}; modal-commands.sh --gpus {nproc} sets both")
+    if nproc > 1:
+        print(f"warning: {nproc} GPUs on Modal is untested here; path-check with a few steps first.")
     push_settings = _push_settings()
     if sweep_lrs:
         validate_sweep(YAML(typ="safe").load(TRACK.config_path(config)), sweep_lrs, method, nproc, overrides)

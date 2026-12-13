@@ -43,12 +43,18 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --eval-tasks T              override eval-spec tasks on experiment/baseline
   --eval-spec PATH            evaluation YAML (math defaults to tracks/mistral/evals/math-smoke.yaml)
   --lr X | --lora-r N | --lora-alpha N | --max-length N|auto | --epochs E | --seed N
+  --batch-size N | --grad-accum N   per-GPU train batch and accumulation steps (any method;
+                              rows per step = batch-size x grad-accum x GPUs; set after --gpus)
                               patch the composed recipe; train gets an auto --variant
   --tag NAME                  experiment-id prefix; on train, Halo --variant (lowercase)
   --dry-run                   print commands only; no files, downloads or Modal calls
 
 Modal only:
-  --track NAME                mistral (default, or POSTTRAIN_TRACK) / qwen / inkling
+  --track NAME                mistral (default, or POSTTRAIN_TRACK) / qwen / inkling / nemotron
+  --gpus N                    GPUs to train on (default 1). Requests N of the track's GPU on
+                              Modal, launches N ranks, divides gradient_accumulation_steps by N
+                              (same rows per step) and sets expert_parallel_size N on an MoE
+                              recipe (Nemotron: 1, 2 or 8)
   --max-length auto           size Qwen4 SFT from local JSONL conversations before row caps
   --teacher ID                required for teacher-distill
   --foreground                keep Modal attached (default: --detach)
@@ -189,7 +195,7 @@ prepare_method_data() {
 
 compose_one() {
   local method="$1" data="$2" adapter="$3"
-  local compose_args=(compose --method "$method" --student "$student" --domain "$domain" --data "$data" --adapter "$adapter")
+  local compose_args=(compose --method "$method" --student "$student" --domain "$domain" --data "$data" --adapter "$adapter" --gpus "$gpus")
   [[ "$synth_used" == none ]] || compose_args+=(--synth-mix "$synth_used")
   [[ "$traces_used" == none ]] || compose_args+=(--traces-mix "$traces_used")
   if [[ -n "$teacher" ]]; then
@@ -214,6 +220,8 @@ patch_composed() {
   [[ -n "$max_length" ]] && patch_args+=(--max-length "$max_length")
   [[ -n "$epochs" ]] && patch_args+=(--num-train-epochs "$epochs")
   [[ -n "$seed" ]] && patch_args+=(--seed "$seed")
+  [[ -n "$batch_size" ]] && patch_args+=(--per-device-train-batch-size "$batch_size")
+  [[ -n "$grad_accum" ]] && patch_args+=(--gradient-accumulation-steps "$grad_accum")
   if (( ${#patch_args[@]} == 5 )); then
     # uv run python scripts/patch_recipe.py <path> — no knobs.
     printf ''
@@ -231,6 +239,8 @@ patch_composed() {
     [[ -n "$max_length" ]] && parts+=("len${max_length}")
     [[ -n "$epochs" ]] && parts+=("ep${epochs}")
     [[ -n "$seed" ]] && parts+=("seed${seed}")
+    [[ -n "$batch_size" ]] && parts+=("bs${batch_size}")
+    [[ -n "$grad_accum" ]] && parts+=("ga${grad_accum}")
     local IFS=-
     printf '%s' "${parts[*]}"
     return 0
@@ -277,9 +287,12 @@ eval_tasks=""
 lr=""
 lora_r=""
 lora_alpha=""
+batch_size=""
+grad_accum=""
 max_length=""
 epochs=""
 seed=""
+gpus=1
 tag=""
 dry=0
 detached=1
@@ -290,7 +303,7 @@ eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed|--synth-data-used|--traces-used)
+    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed|--batch-size|--grad-accum|--gpus|--synth-data-used|--traces-used)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
@@ -314,6 +327,9 @@ while (( $# )); do
         --max-length) max_length="$2" ;;
         --epochs) epochs="$2" ;;
         --seed) seed="$2" ;;
+        --batch-size) batch_size="$2" ;;
+        --grad-accum) grad_accum="$2" ;;
+        --gpus) gpus="$2" ;;
       esac
       shift 2 ;;
     --dry-run) dry=1; shift ;;
@@ -346,7 +362,7 @@ fi
 
 for option in "${extra[@]}"; do
   case "${option%%=*}" in
-    --config|--method|--max-steps|--eval-spec|--stage|--stages|--train-limit|--heldout-limit|--eval-limit|--n-train|--n-eval)
+    --config|--method|--max-steps|--eval-spec|--stage|--stages|--train-limit|--heldout-limit|--eval-limit|--n-train|--n-eval|--nproc)
       fail "$option is controlled by this helper; use its command/options" ;;
   esac
 done
@@ -375,7 +391,7 @@ fi
 if [[ -n "$train_limit$heldout_limit" ]] && [[ "$command" == models || "$command" == domains || "$command" == compose ]]; then
   fail "dataset limits apply to parse/train/experiment/baseline"
 fi
-if [[ -n "$lr$lora_r$lora_alpha$max_length$epochs$seed" ]] && [[ "$command" == models || "$command" == domains ]]; then
+if [[ -n "$lr$lora_r$lora_alpha$max_length$epochs$seed$batch_size$grad_accum" ]] && [[ "$command" == models || "$command" == domains ]]; then
   fail "recipe knobs apply to compose/parse/train/experiment/baseline"
 fi
 
@@ -385,6 +401,9 @@ fi
 [[ -z "$lora_alpha" || "$lora_alpha" =~ ^[0-9]+$ ]] || fail "--lora-alpha must be a nonnegative integer"
 [[ -z "$max_length" || "$max_length" == auto || "$max_length" =~ ^[1-9][0-9]*$ ]] || fail "--max-length must be a positive integer or auto"
 [[ -z "$seed" || "$seed" =~ ^[0-9]+$ ]] || fail "--seed must be a nonnegative integer"
+[[ -z "$batch_size" || "$batch_size" =~ ^[1-9][0-9]*$ ]] || fail "--batch-size must be a positive integer"
+[[ -z "$grad_accum" || "$grad_accum" =~ ^[1-9][0-9]*$ ]] || fail "--grad-accum must be a positive integer"
+[[ "$gpus" =~ ^[1-9][0-9]*$ ]] || fail "--gpus must be a positive integer"
 if [[ -n "$lr" ]] && ! [[ "$lr" =~ ^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then
   fail "--lr must be a number"
 fi
@@ -437,9 +456,11 @@ esac
 export POSTTRAIN_TRACK="$track"
 export POSTTRAIN_STUDENT="$student"
 export HALO_HF_PUSH="$hf_push"
+export POSTTRAIN_GPUS="$gpus"
 compose=(uv run python scripts/compose_config.py --track "$track")
 if (( dry )); then
-  printf 'cd %q\nexport POSTTRAIN_TRACK=%q HALO_HF_PUSH=%q POSTTRAIN_STUDENT=%q\n' "$HERE" "$track" "$hf_push" "$student"
+  printf 'cd %q\nexport POSTTRAIN_TRACK=%q HALO_HF_PUSH=%q POSTTRAIN_STUDENT=%q POSTTRAIN_GPUS=%q\n' \
+    "$HERE" "$track" "$hf_push" "$student" "$gpus"
 fi
 case "$command" in
   models|domains)
@@ -590,7 +611,7 @@ if [[ "$preset_kind" == stack ]]; then
   [[ "$command" != baseline ]] || stage=baseline
   modal=(uv run --group hub "${modal[@]:2}")
   run "${modal[@]}" modal/experiment_app.py::run --eval-spec "$eval_spec" \
-    --stages "$stages_json" --stage "$stage" "${size_args[@]}" "${eval_args[@]}" "${extra[@]}"
+    --stages "$stages_json" --stage "$stage" --nproc "$gpus" "${size_args[@]}" "${eval_args[@]}" "${extra[@]}"
   exit 0
 fi
 
@@ -608,12 +629,12 @@ case "$command" in
       "${size_args[@]}" "${extra[@]}" ;;
   train)
     run "${modal[@]}" modal/halo_app.py::launch --method "$method" --config "$config" \
-      --max-steps "$steps" ${variant:+--variant "$variant"} "${size_args[@]}" "${extra[@]}" ;;
+      --max-steps "$steps" --nproc "$gpus" ${variant:+--variant "$variant"} "${size_args[@]}" "${extra[@]}" ;;
   experiment|baseline)
     stage=all
     [[ "$command" != baseline ]] || stage=baseline
     # The card builder needs jinja2 and huggingface_hub, which live in the hub group.
     modal=(uv run --group hub "${modal[@]:2}")
     run "${modal[@]}" modal/experiment_app.py::run --config "$config" --eval-spec "$eval_spec" \
-      --method "$method" --max-steps "$steps" --stage "$stage" "${size_args[@]}" "${eval_args[@]}" "${extra[@]}" ;;
+      --method "$method" --max-steps "$steps" --stage "$stage" --nproc "$gpus" "${size_args[@]}" "${eval_args[@]}" "${extra[@]}" ;;
 esac
