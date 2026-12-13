@@ -42,18 +42,24 @@ entries:
     hf_path: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1
     revision: 292812d664c918bcd2e9103a4b17ed6883ae8458
     split: train
-    format: messages
-    conversation_field: messages
-    train_policy: review_required
+    # Not plain messages: convert drops reasoning_content, the per-turn type key and long rows.
+    format: messages_with_reasoning
+    # metadata gains keys partway through the file (63,056 rows); read both columns as JSON.
+    json_columns: [metadata, messages]
+    convert:
+      kind: messages
+      column: messages
+      max_total_chars: 4000
+    train_policy: ok
     halo_dataset: null
   eval: null
-  requirements:
-  - Inspect raw records and validate loading; the Hub viewer reported heterogeneous
-    metadata schemas.
-  - Review OpenMDW-1.1 redistribution terms and preserve source provenance.
-  - Bound context and answer lengths and check overlap against the selected evaluations.
-  notes: 'Candidate auxiliary English finance document reasoning. Validate the message
-    schema and conversion before enabling in Halo; not an insurance evaluation.
+  notes: 'One 1 GB JSONL of 10-K / 10-Q excerpt + question -> short answer, every row
+    answerable, tagged by metadata.question_type (retrieval, numerical and ratio
+    analysis, adjustments, trends, beat-or-miss, risk factors, projections). User turns
+    run 1k-13k chars, and filing tables tokenize near 2 chars a token, so
+    max_total_chars 4000 keeps rows under max_length 2048: about 11% of a 1,780-row
+    head sample. assistant.reasoning_content is dropped.
+    OpenMDW-1.1 is permissive; keep the attribution in any published card.
 
     '
 - id: eval_finance_mmlu

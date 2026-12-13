@@ -7,6 +7,11 @@ train_sources:
   include_in_halo: false
 - ref: code_opencodeinstruct_clean
   include_in_halo: false
+trace_sources:
+- ref: agent_mimo_cc_traces
+- ref: agent_nemotron_terminal
+- ref: agent_swe_rebench_openhands
+- ref: agent_swe_glm_pi
 eval_benchmarks:
 - ref: eval_humaneval
   role: primary

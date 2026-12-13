@@ -80,7 +80,7 @@ class BlindControllerTests(unittest.TestCase):
 
     def test_independent_teacher_cannot_be_writer_or_judge(self):
         cfg = load_config()
-        for name in ("deepseek-v4-flash", "glm-5.4"):
+        for name in ("deepseek-v4-flash", "gemini-3.8-flash"):
             cfg = replace(cfg, limits=replace(cfg.limits, independent_teacher=name))
             with self.assertRaisesRegex(ValueError, "distinct solvers"):
                 gate_template_row(build_roles(cfg, ScriptedCompleter([])), cfg=cfg, question="Q?", gold="42")

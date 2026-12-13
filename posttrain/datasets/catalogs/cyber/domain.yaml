@@ -13,6 +13,11 @@ train_sources:
   include_in_halo: false
 - ref: cyber_primus_reasoning
   include_in_halo: false
+trace_sources:
+- ref: agent_security_audits
+- ref: agent_cyberforge_gpt54mini
+- ref: agent_cyberforge_gemma4
+- ref: agent_soc_triage
 eval_benchmarks:
 - ref: eval_cyber_knowledge
   role: primary

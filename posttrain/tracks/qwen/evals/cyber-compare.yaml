@@ -1,0 +1,18 @@
+name: cyber-compare
+domain: cyber
+tasks: [cti_mcq, cti_rcm, cybermetric_2000, secqa_v2, mmlu_computer_security,
+        cyber_access, cyber_patch, cyber_recovery, cyber_eval]
+seeds: [1234]
+num_fewshot: 0
+apply_chat_template: false
+batch_size: 16
+limits:
+  cti_mcq: 200
+  cybermetric_2000: 200
+  secqa_v2: 0
+  mmlu_computer_security: 0
+  cyber_access: 0
+  cyber_patch: 0
+  cyber_recovery: 0
+  cyber_eval: 0
+  cti_rcm: 50

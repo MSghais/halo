@@ -26,7 +26,7 @@ class Qwen4SftTest(unittest.TestCase):
         spec = load_eval_spec(track.dir / "evals" / "cyber.yaml")
         self.assertEqual(spec["batch_size"], "16")
         self.assertTrue(cfg["eval_on_start"])
-        self.assertEqual(cfg["eval_strategy"], "epoch")
+        self.assertEqual((cfg["eval_strategy"], cfg["eval_steps"]), ("steps", 0.25))
         self.assertEqual(cfg["tokenizer_subfolder"], "tokenizer-compat")
         self.assertIn("in_proj_b", cfg["lora_target_modules"])
         self.assertEqual(cfg["dataset"], ["posttrain/datasets/out/cyber_heimdall.messages.jsonl"])
@@ -64,6 +64,36 @@ class Qwen4SftTest(unittest.TestCase):
         self.assertEqual(kto["undesirable_weight"], 5.0)
         self.assertIsNone(stack_method_refusal(1, "kto"))
         self.assertIn("kto", stack_method_refusal(1, "sft"))
+
+    def test_assistant_marker_only_on_conversation_methods(self):
+        student = "qwen3.5-9b"
+        track = load_track("qwen", student=student)
+        catalog = load_catalog()
+        marker = "<|im_start|>assistant\n"
+        export = "posttrain/datasets/out/synth/cyber/placeholder.jsonl"
+        with (
+            patch("posttrain.scripts.compose_config.resolve_synth_export", return_value=export),
+            patch("posttrain.scripts.compose_config.count_kto_labels", return_value=(10, 2)),
+        ):
+            sft, _, _ = compose_payload(
+                method="sft", domain_id="cyber", student_id=student, teacher_id=None,
+                catalog=catalog, track=track, adapter="full",
+            )
+            distill, _, _ = compose_payload(
+                method="teacher-distill", domain_id="cyber", student_id="qwen3.5-4b",
+                teacher_id=student, catalog=catalog, track=track, adapter="lora",
+            )
+            preference = [
+                compose_payload(
+                    method=method, domain_id="cyber", student_id=student, teacher_id=None,
+                    catalog=catalog, track=track, adapter="full",
+                )[0]
+                for method in ("dpo", "kto", "grpo/offline")
+            ]
+        self.assertEqual(sft["assistant_message_template"], marker)
+        self.assertEqual(distill["assistant_message_template"], marker)
+        for cfg in preference:
+            self.assertNotIn("assistant_message_template", cfg)
 
 
 class CyberExportTest(unittest.TestCase):

@@ -22,19 +22,24 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --adapter NAME | --mode NAME   lora (default), qlora, or full; Modal emits --adapter
   --domain NAME               catalog domain (required for compose/parse/train/experiment/baseline)
   --method NAME               sft (default), dpo, kto, grpo/offline (alias: offline), teacher-distill
-  --data SOURCE               catalog (default) or synth
+  --data SOURCE               catalog (default), synth, or traces (the domain's trace_sources
+                              alone; sft / teacher-distill)
   --synth-data-used MODE      none (default), only, train or train-eval (sft / teacher-distill;
                               not with --data synth or a stack preset). only: synth train.jsonl
                               alone, held-out loss on synth rows (same as --data synth). train /
                               train-eval add it to the catalog (HF) mix: train keeps held-out loss
                               on catalog rows; train-eval splits synth like every source
+  --traces-used MODE          none (default) or domain: add the converted agent traces the domain
+                              lists under trace_sources to the catalog mix (sft / teacher-distill;
+                              not with --data synth or a stack preset)
   --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
-                              for insurance, banking, admin, fr_regulated. Qwen and Inkling cyber support budget presets.
+                              for insurance, banking, admin, fr_regulated. Qwen cyber adds sft-kto and sft-grpo;
+                              Inkling cyber adds sft-grpo. smoke / pilot / full stay budgets on both.
   --steps N                   training steps (default 10, or preset); 0 uses the recipe budget
   --train-limit N|full        training rows (alias: --n-train; default: recipe dataset)
   --heldout-limit N|full      held-out loss rows (alias: --n-eval; default: recipe split)
-  --eval-limit N|full         examples per benchmark task (default: eval spec; 0 = full)
+  --eval-limit N|full         replace every task's suite cap with one number (0 = full)
   --eval-tasks T              override eval-spec tasks on experiment/baseline
   --eval-spec PATH            evaluation YAML (math defaults to tracks/mistral/evals/math-smoke.yaml)
   --lr X | --lora-r N | --lora-alpha N | --max-length N|auto | --epochs E | --seed N
@@ -72,6 +77,7 @@ Examples:
   bash posttrain/modal-commands.sh experiment --domain cyber --synth-data-used only --steps 50
   bash posttrain/modal-commands.sh experiment --domain code --synth-data-used train --steps 50
   bash posttrain/modal-commands.sh train --domain code --synth-data-used train-eval --steps 50
+  bash posttrain/modal-commands.sh experiment --domain code --traces-used domain --steps 50
   bash posttrain/modal-commands.sh experiment --domain math --steps 100 \
     --train-limit 1000 --heldout-limit 100 --eval-limit 50
   bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
@@ -107,6 +113,7 @@ run() {
 config_stem() {
   local method_slug="${1//\//-}" adapter="$2" suffix=""
   [[ "$synth_used" == none ]] || suffix="__synth-$synth_used"
+  [[ "$traces_used" == none ]] || suffix="${suffix}__traces"
   if [[ "$1" == teacher-distill ]]; then
     printf 'generated/%s__%s__%s__%s__%s%s.yaml' "$student" "$domain" "$method_slug" "$teacher" "$adapter" "$suffix"
   else
@@ -154,6 +161,9 @@ prepare_method_data() {
         require_synth_export \
           "datasets/out/synth/${domain}/train.jsonl" \
           "run synth generate for domain $domain"
+      elif [[ "$data" == traces ]]; then
+        # compose_config.py refuses a missing or empty trace JSONL with its convert command.
+        return 0
       else
         if [[ "$domain" == cyber ]]; then
           local file=datasets/out/cyber_heimdall.messages.jsonl
@@ -181,6 +191,7 @@ compose_one() {
   local method="$1" data="$2" adapter="$3"
   local compose_args=(compose --method "$method" --student "$student" --domain "$domain" --data "$data" --adapter "$adapter")
   [[ "$synth_used" == none ]] || compose_args+=(--synth-mix "$synth_used")
+  [[ "$traces_used" == none ]] || compose_args+=(--traces-mix "$traces_used")
   if [[ -n "$teacher" ]]; then
     compose_args+=(--teacher "$teacher")
   fi
@@ -254,6 +265,7 @@ adapter_set=0
 teacher=""
 data=catalog
 synth_used=none
+traces_used=none
 steps=""
 preset=""
 split_preset=""
@@ -278,7 +290,7 @@ eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed|--synth-data-used)
+    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed|--synth-data-used|--traces-used)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
@@ -289,6 +301,7 @@ while (( $# )); do
         --teacher) teacher="$2" ;;
         --data) data="$2" ;;
         --synth-data-used) synth_used="$2" ;;
+        --traces-used) traces_used="$2" ;;
         --steps) steps="$2" ;;
         --split-preset) split_preset="$2" ;;
         --preset) preset="$2" ;;
@@ -391,7 +404,10 @@ case "$adapter" in
 esac
 case "$data" in
   catalog|synth) ;;
-  *) fail "unsupported --data: $data (expected catalog or synth)" ;;
+  traces)
+    [[ "$method" == sft || "$method" == teacher-distill ]] ||
+      fail "--data traces trains on the domain's trace_sources; it needs sft or teacher-distill" ;;
+  *) fail "unsupported --data: $data (expected catalog, synth or traces)" ;;
 esac
 if [[ "$method" == teacher-distill ]]; then
   [[ -n "$teacher" ]] || fail "teacher-distill requires --teacher <id> (use models --track $track / teachers in models.yaml)"
@@ -409,6 +425,14 @@ case "$synth_used" in
       synth_used=none
     fi ;;
   *) fail "unsupported --synth-data-used: $synth_used (expected none, only, train, or train-eval)" ;;
+esac
+case "$traces_used" in
+  none) ;;
+  domain)
+    [[ "$data" == catalog && ( "$method" == sft || "$method" == teacher-distill ) ]] ||
+      fail "--traces-used domain adds agent traces to the catalog mix; it needs --data catalog with sft or teacher-distill"
+    [[ "$command" != models && "$command" != domains ]] || fail "--traces-used applies to compose/parse/train/experiment/baseline" ;;
+  *) fail "unsupported --traces-used: $traces_used (expected none or domain)" ;;
 esac
 export POSTTRAIN_TRACK="$track"
 export POSTTRAIN_STUDENT="$student"
@@ -447,7 +471,6 @@ if [[ -n "$preset" ]]; then
   preset_steps=""
   preset_train_limit=""
   preset_heldout_limit=""
-  preset_eval_limit=""
   preset_eval_spec=""
   stage_count=0
   while IFS= read -r line; do
@@ -460,7 +483,6 @@ if [[ -n "$preset" ]]; then
       steps) preset_steps="$value" ;;
       train_limit) preset_train_limit="$value" ;;
       heldout_limit) preset_heldout_limit="$value" ;;
-      eval_limit) preset_eval_limit="$value" ;;
       eval_spec) preset_eval_spec="$value" ;;
       stage_count) stage_count="$value" ;;
       stage_*_method) stage_methods+=("$value") ;;
@@ -473,15 +495,15 @@ if [[ -n "$preset" ]]; then
   [[ -n "$eval_spec" ]] || eval_spec="$preset_eval_spec"
   [[ -n "$train_limit" ]] || train_limit="$preset_train_limit"
   [[ -n "$heldout_limit" ]] || heldout_limit="$preset_heldout_limit"
-  [[ -n "$eval_limit" ]] || eval_limit="$preset_eval_limit"
   if [[ "$preset_kind" == budget ]]; then
     [[ "$method" == sft && "$data" == catalog ]] || fail "budget presets require --method sft --data catalog"
     [[ -n "$steps" ]] || steps="$preset_steps"
-    printf 'Preset %s (%s/%s): steps=%s train-limit=%s heldout-limit=%s eval-limit=%s; limits cap available rows.\n' \
-      "$preset" "$track" "$domain" "$steps" "$train_limit" "$heldout_limit" "$eval_limit"
+    printf 'Preset %s (%s/%s): steps=%s train-limit=%s heldout-limit=%s eval-spec=%s; suite owns per-task caps.\n' \
+      "$preset" "$track" "$domain" "$steps" "$train_limit" "$heldout_limit" "$eval_spec"
   elif [[ "$preset_kind" == stack ]]; then
     [[ -z "$steps" ]] || fail "stack presets own per-stage steps; omit --steps"
     [[ "$synth_used" == none ]] || fail "stack presets own their data; omit --synth-data-used"
+    [[ "$traces_used" == none ]] || fail "stack presets own their data; omit --traces-used"
     if [[ "$method" != sft || "$data" != catalog ]]; then
       fail "stack presets own methods and data; omit --method / --data"
     fi
@@ -493,9 +515,9 @@ if [[ -n "$preset" ]]; then
         fi
       done
     fi
-    printf 'Preset %s (%s/%s stack): %s -> %s; train-limit=%s heldout-limit=%s eval-limit=%s\n' \
+    printf 'Preset %s (%s/%s stack): %s -> %s; train-limit=%s heldout-limit=%s eval-spec=%s\n' \
       "$preset" "$track" "$domain" "${stage_methods[0]}" "${stage_methods[1]}" \
-      "$train_limit" "$heldout_limit" "$eval_limit"
+      "$train_limit" "$heldout_limit" "$eval_spec"
   else
     fail "unknown preset kind: $preset_kind"
   fi

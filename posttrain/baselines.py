@@ -65,16 +65,35 @@ def _samples(directory, name):
     return directory / ("samples_" + re.sub(r"[^a-zA-Z0-9._-]+", "_", name).strip("_") + ".jsonl")
 
 
+def _task_limit(settings, task):
+    limits = settings.get("task_limits")
+    if isinstance(limits, dict) and task in limits:
+        return int(limits[task])
+    return int(settings.get("limit") or 0)
+
+
+def _summary_task_limit(summary, task):
+    limits = summary.get("task_limits")
+    if isinstance(limits, dict) and task in limits:
+        return int(limits[task])
+    return int(summary.get("limit") or 0)
+
+
 class BaselineCache:
     def __init__(self, root, settings, judged):
         self.root = root
         self.settings = settings
         self.limit = settings["limit"]
+        self.task_limits = {
+            task: _task_limit(settings, task) for task in settings["tasks"]
+        }
         self.keys = {}
         for task in settings["tasks"]:
             # Bump the protocol when model loading, scoring or prompt construction changes.
+            # Limit stays out of the key so a larger cached run can prime a smaller one.
             identity = {**settings, "protocol": 2, "tasks": [task]}
             del identity["limit"]
+            identity.pop("task_limits", None)
             if task not in judged:
                 identity["judge_model"] = None
             self.keys[task] = baseline_cache_key(identity, task_files(task))
@@ -96,6 +115,8 @@ class BaselineCache:
                     "halo_image", "lm_eval_version",
                 ))):
             raise ValueError(f"incompatible baseline for {task}")
+        # Limit equality is the caller's job: save checks the request, lookup matches the
+        # index filename so a larger cached run can still prime a smaller one.
         samples = {}
         for name in _rows(summary, task):
             result = summary["tasks"][name]
@@ -116,22 +137,22 @@ class BaselineCache:
 
     def save(self, directory, tasks):
         summary = json.loads((directory / "results.json").read_text())
-        if (summary["limit"] or 0) != self.limit:
-            raise ValueError("baseline limit mismatch")
         for task in tasks:
+            if _summary_task_limit(summary, task) != self.task_limits[task]:
+                raise ValueError(f"baseline limit mismatch for {task}")
             entry = self._entry(task, directory, summary)
             index = self._index(task)
             index.mkdir(parents=True, exist_ok=True)
             with NamedTemporaryFile(mode="w", dir=index, delete=False) as stream:
                 json.dump(entry, stream)
-            Path(stream.name).replace(index / f"{self.limit}.json")
+            Path(stream.name).replace(index / f"{self.task_limits[task]}.json")
 
     def lookup(self):
         self.hits.clear()
         self.responses.clear()
         for task in self.keys:
             index = self._index(task)
-            exact = index / f"{self.limit}.json"
+            exact = index / f"{self.task_limits[task]}.json"
             for path in sorted(index.glob("*.json"), key=lambda p: (p != exact, -int(p.stem) if p.stem.isdigit() else 1)):
                 try:
                     entry = json.loads(path.read_text())
@@ -139,7 +160,9 @@ class BaselineCache:
                         raise ValueError("invalid source directory")
                     directory = self.root / "eval" / entry["source"]
                     summary = json.loads((directory / "results.json").read_text())
-                    if (summary["limit"] or 0) != int(path.stem) or self._entry(task, directory, summary) != entry:
+                    if _summary_task_limit(summary, task) != int(path.stem):
+                        raise ValueError("baseline limit mismatch")
+                    if self._entry(task, directory, summary) != entry:
                         raise ValueError("baseline checksum or limit mismatch")
                 except (OSError, KeyError, TypeError, ValueError) as error:
                     logger.warning("Ignoring invalid baseline %s because %s", path, error)

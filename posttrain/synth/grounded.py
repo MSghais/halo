@@ -23,11 +23,12 @@ from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.check import check_refuse_or_abstain
 from posttrain.synth.claims import verify_claims_against_span
 from posttrain.synth.config import SynthConfig
+from posttrain.synth.controller import resolve_teacher_roles
 from posttrain.synth.domains.insurance import evidence
 from posttrain.synth.export import read_jsonl
 from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
-from posttrain.synth.teachers import RoleClients, classify_label_behavior, run_grounded_chain
+from posttrain.synth.teachers import ClientFactory, RoleClients, classify_label_behavior, run_grounded_chain
 from posttrain.synth.webseeds import (
     plan_leaves,
     require_grounded_web,
@@ -217,7 +218,11 @@ def generate_grounded(
     seeds: Iterable[dict[str, Any]] | None = None,
     search_client: Any | None = None,
     known_paths: Sequence[Path] = (),
+    factory: ClientFactory | None = None,
 ) -> dict[str, Any]:
+    """Write grounded open-book rows. Under ``limits.teacher_fanout`` every fan-out teacher answers
+    each seed's one question (the first teacher's, when a question model writes it), and every
+    passing answer is kept in the sidecar; the first one is the SFT row."""
     templates = load_question_templates()
     # Empty question role uses stems; only an explicit question model writes questions.
     use_q_model = cfg.roles.get("question") is not None
@@ -292,6 +297,8 @@ def generate_grounded(
     source_bits: set[str] = set()
     sample_all = bool(cfg.limits.sample_all)
     use_judge = bool(cfg.limits.judge)
+    fanout = bool(cfg.limits.teacher_fanout)
+    solvers = resolve_teacher_roles(roles, cfg, factory)
     for raw in seed_list:
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="grounded")
         rid = seed["id"]
@@ -309,104 +316,109 @@ def generate_grounded(
             source_bits.add(str(source["doc_id"]))
 
         wrote_train = False
-        for sample_i in range(max(1, cfg.limits.samples)):
-            question, assistant, teachers, phash = run_grounded_chain(
-                roles,
-                excerpt=excerpt,
-                label_type=label,
-                persona=persona,
-                citation_id=cid,
-                support_span=span,
-                question=None if use_q_model else q_seed,
-                use_question_model=use_q_model,
-                response_instruction=evidence.response_instruction(label, cid) if domain == "insurance" else "",
-            )
-            for t in teachers.values():
-                teacher_names.add(t["name"])
-            if not use_q_model:
-                question = q_seed or question
-            row = slim_row(
-                rid=rid,
-                domain=domain,
-                split="train",
-                doc_id=seed["doc_id"],
-                label_type=label,
-                persona=persona,
-                citation_ids=[cid],
-                support_span=span if label == "answer" else "",
-                excerpt=excerpt,
-                question=question,
-                answer=assistant,
-            )
-            errs = check_row(row, 0, "synth")
-            if not question.strip():
-                errs.append("empty_question")
-            behavior = check_refuse_or_abstain(assistant, label)
-            ok = not errs and bool(behavior.get("ok"))
-            detail_parts = []
-            if errs:
-                detail_parts.append("; ".join(errs))
-            if not behavior.get("ok"):
-                detail_parts.append(str(behavior.get("detail")))
-            classified: dict | None = None
-            claim_check: dict[str, Any] | None = None
-            # The paid classifier runs only on a row the structural checks already pass.
-            if use_judge and ok:
-                classified = classify_label_behavior(
-                    roles, question=question, assistant=assistant, label_type=label
-                )
-                teachers["label"] = classified.pop("teacher")
-                teacher_names.add(teachers["label"]["name"])
-                if not classified["ok"]:
-                    ok = False
-                    detail_parts.append(str(classified["detail"]))
-            # Answer rows: every factual claim must be entailed by the seed support span.
-            if ok and label == "answer":
-                claim_check = verify_claims_against_span(
-                    assistant=assistant,
+        pinned = None  # the question a fan-out run's first teacher answered
+        for teacher_spec, teacher_roles in solvers:
+            for sample_i in range(max(1, cfg.limits.samples)):
+                write_question = use_q_model and pinned is None
+                question, assistant, teachers, phash = run_grounded_chain(
+                    teacher_roles,
+                    excerpt=excerpt,
+                    label_type=label,
+                    persona=persona,
+                    citation_id=cid,
                     support_span=span,
+                    question=None if write_question else (pinned or q_seed),
+                    use_question_model=write_question,
+                    response_instruction=evidence.response_instruction(label, cid) if domain == "insurance" else "",
                 )
-                if not claim_check["ok"]:
-                    ok = False
-                    detail_parts.append(str(claim_check.get("detail")))
-            check_method = "fr_regulated.check_row+label_behavior"
-            if classified is not None:
-                check_method += "+llm_label"
-            if claim_check is not None:
-                check_method += "+span_claims"
-            side = {
-                "id": rid,
-                "mode": "grounded",
-                "domain": domain,
-                "kept": ok,
-                "sample": sample_i,
-                "check": {
-                    "method": check_method,
-                    "ok": ok,
-                    "detail": "; ".join(detail_parts) if detail_parts else "pass",
-                    "behavior": behavior,
-                    **({"label": classified} if classified is not None else {}),
-                    **({"claims": claim_check} if claim_check is not None else {}),
-                },
-                "teachers": teachers,
-                "source": source,
-                "prompt_hash": phash,
-                "question": question,
-                "assistant": assistant,
-                "label_type": label,
-                "persona": persona,
-                "excerpt": excerpt,
-                "support_span": span if label == "answer" else "",
-                "citation_id": cid,
-                **flatten_meta_for_sidecar(meta),
-            }
-            if ok and not wrote_train:
-                writer.write(train_row=row, sidecar=side)
-                wrote_train = True
-                if not sample_all:
+                for t in teachers.values():
+                    teacher_names.add(t["name"])
+                if not use_q_model:
+                    question = q_seed or question
+                if fanout and pinned is None:
+                    pinned = question
+                row = slim_row(
+                    rid=rid,
+                    domain=domain,
+                    split="train",
+                    doc_id=seed["doc_id"],
+                    label_type=label,
+                    persona=persona,
+                    citation_ids=[cid],
+                    support_span=span if label == "answer" else "",
+                    excerpt=excerpt,
+                    question=question,
+                    answer=assistant,
+                )
+                errs = check_row(row, 0, "synth")
+                if not question.strip():
+                    errs.append("empty_question")
+                behavior = check_refuse_or_abstain(assistant, label)
+                ok = not errs and bool(behavior.get("ok"))
+                detail_parts = []
+                if errs:
+                    detail_parts.append("; ".join(errs))
+                if not behavior.get("ok"):
+                    detail_parts.append(str(behavior.get("detail")))
+                classified: dict | None = None
+                claim_check: dict[str, Any] | None = None
+                # The paid classifier runs only on a row the structural checks already pass.
+                if use_judge and ok:
+                    classified = classify_label_behavior(
+                        teacher_roles, question=question, assistant=assistant, label_type=label
+                    )
+                    teachers["label"] = classified.pop("teacher")
+                    teacher_names.add(teachers["label"]["name"])
+                    if not classified["ok"]:
+                        ok = False
+                        detail_parts.append(str(classified["detail"]))
+                # Answer rows: every factual claim must be entailed by the seed support span.
+                if ok and label == "answer":
+                    claim_check = verify_claims_against_span(
+                        assistant=assistant,
+                        support_span=span,
+                    )
+                    if not claim_check["ok"]:
+                        ok = False
+                        detail_parts.append(str(claim_check.get("detail")))
+                check_method = "fr_regulated.check_row+label_behavior"
+                if classified is not None:
+                    check_method += "+llm_label"
+                if claim_check is not None:
+                    check_method += "+span_claims"
+                side = {
+                    "id": rid,
+                    "mode": "grounded",
+                    "domain": domain,
+                    "kept": ok,
+                    "sample": sample_i,
+                    **({"teacher": teacher_spec.name} if fanout else {}),
+                    "check": {
+                        "method": check_method,
+                        "ok": ok,
+                        "detail": "; ".join(detail_parts) if detail_parts else "pass",
+                        "behavior": behavior,
+                        **({"label": classified} if classified is not None else {}),
+                        **({"claims": claim_check} if claim_check is not None else {}),
+                    },
+                    "teachers": teachers,
+                    "source": source,
+                    "prompt_hash": phash,
+                    "question": question,
+                    "assistant": assistant,
+                    "label_type": label,
+                    "persona": persona,
+                    "excerpt": excerpt,
+                    "support_span": span if label == "answer" else "",
+                    "citation_id": cid,
+                    **flatten_meta_for_sidecar(meta),
+                }
+                writer.write(train_row=row if ok and not wrote_train else None, sidecar=side)
+                wrote_train = wrote_train or ok
+                if ok and not sample_all:
                     break
-            else:
-                writer.write(train_row=None, sidecar=side)
+            if wrote_train and not fanout and not sample_all:
+                break
 
     return {
         "domain": domain,

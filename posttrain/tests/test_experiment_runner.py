@@ -209,7 +209,7 @@ class ExperimentRunnerTests(unittest.TestCase):
             ({"trackio": False}, False, True),
             ({"report_to_none": True}, False, True),
             ({"rerun_baseline": True}, True, False),
-            ({"train_limit": "100", "heldout_limit": "full", "eval_limit": "full"}, True, False),
+            ({"train_limit": "100", "heldout_limit": "full"}, True, False),
             ({"train_limit": "full", "heldout_limit": "10", "eval_limit": "7"}, True, False),
         )
         for extra, expect_trackio, expect_none in cases:

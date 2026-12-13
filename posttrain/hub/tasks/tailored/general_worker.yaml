@@ -1,0 +1,4 @@
+task: tailored_general_worker
+include: _base_yaml
+dataset_kwargs:
+  domain: general_worker

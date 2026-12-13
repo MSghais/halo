@@ -1,0 +1,8 @@
+name: fr-regulated-smoke
+domain: fr_regulated
+tasks: [insurance_fr, banking_fr, admin_fr, french_bench_boolqa]
+seeds: [1234]
+limit: 5
+num_fewshot: 0
+apply_chat_template: true
+batch_size: 32

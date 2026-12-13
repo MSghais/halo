@@ -5,7 +5,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from posttrain.experiments import baseline_cache_key, compare_evaluations, heldout_loss, lm_eval_model_name, load_eval_spec
+from posttrain.experiments import (
+    baseline_cache_key,
+    compare_evaluations,
+    heldout_loss,
+    lm_eval_model_name,
+    load_eval_spec,
+    resolve_task_limits,
+    summary_limit,
+)
 
 
 def evaluation(seed, score, subject="baseline"):
@@ -167,8 +175,30 @@ class SpecificationTests(unittest.TestCase):
     def test_defaults(self, *_):
         spec = self.load("name: math\ndomain: math\ntasks: [gsm8k]\nseeds: [1, 2, 3]\n")
         self.assertEqual(spec["limit"], 0)
+        self.assertEqual(spec["limits"], {"gsm8k": 0})
         self.assertEqual(spec["batch_size"], "auto")
         self.assertEqual(spec["tasks"], ["gsm8k"])
+
+    def test_scalar_limit_applies_to_every_task(self, *_):
+        spec = self.load("name: math\ndomain: math\ntasks: [gsm8k]\nseeds: [1]\nlimit: 50\n")
+        self.assertEqual(spec["limits"], {"gsm8k": 50})
+        self.assertEqual(spec["limit"], 50)
+
+    def test_limits_map_must_name_every_task(self, *_):
+        base = "name: m\ndomain: math\ntasks: [gsm8k, mmlu]\nseeds: [1]\n"
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.load(base + "limits:\n  gsm8k: 10\n")
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            self.load(base + "limits:\n  gsm8k: 10\n  mmlu: 20\n  extra: 1\n")
+        spec = self.load(base + "limits:\n  gsm8k: 10\n  mmlu: 0\n")
+        self.assertEqual(spec["limits"], {"gsm8k": 10, "mmlu": 0})
+        self.assertEqual(spec["limit"], 10)
+
+    def test_summary_limit_is_zero_only_when_every_task_is_uncapped(self, *_):
+        self.assertEqual(summary_limit({"a": 0, "b": 0}), 0)
+        self.assertEqual(summary_limit({"a": 50, "b": 0}), 50)
+        self.assertEqual(summary_limit({"a": 50, "b": 200}), 200)
+        self.assertEqual(resolve_task_limits(["a", "b"], 5), {"a": 5, "b": 5})
 
     def test_rejects_typo_boolean_seed_and_duplicate_seed(self, *_):
         valid = "name: math\ndomain: math\ntasks: [gsm8k]\nseeds: [1]\n"
