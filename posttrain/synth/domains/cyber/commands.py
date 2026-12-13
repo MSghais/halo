@@ -8,12 +8,14 @@ from typing import Any
 
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.domains import SeedCommand
+from posttrain.synth.domains.cyber.assessment import build_assessments
 from posttrain.synth.domains.cyber.cve import CVE_TASKS, build_cve_seeds
 from posttrain.synth.domains.cyber.nvd import open_nvd_client
 from posttrain.synth.domains.cyber.sources import CATALOG_SOURCES
 from posttrain.synth.log import log
 from posttrain.synth.meta import domain_spec
 from posttrain.websearch.catalogs import load_catalog
+from posttrain.websearch.client import open_client
 
 
 def _cve_arguments(parser: argparse.ArgumentParser) -> None:
@@ -55,7 +57,28 @@ def fetch_catalog_seeds(args: argparse.Namespace, cfg: SynthConfig) -> tuple[lis
     return seeds, f"{pinned.name} ({pinned.page_url}, {fetched.license})"
 
 
+def _assessment_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.set_defaults(n=20)
+    parser.add_argument("--offline", action="store_true", help="use cached NIST sources only (teachers still online)")
+
+
+def fetch_assessments(args: argparse.Namespace, cfg: SynthConfig) -> tuple[list[dict], str]:
+    if args.domain != "cyber_assessment":
+        raise ValueError("assessment requires --domain cyber_assessment")
+    client = open_client(offline=args.offline)
+    seeds = build_assessments(client, n=cfg.limits.n, seed=cfg.limits.seed, offline=args.offline)
+    log(f"assessment: {len(seeds)} seeds, Tavily usage={client.usage}")
+    return seeds, "Fictional control reviews using NIST SP 800-53 and the NIST glossary via Tavily"
+
+
 SEED_COMMANDS = (
+    SeedCommand(
+        name="assessment",
+        help="paired red-team scope and blue-team evidence reviews using Tavily and NIST",
+        default_domain="cyber_assessment",
+        add_arguments=_assessment_arguments,
+        fetch_seeds=fetch_assessments,
+    ),
     SeedCommand(
         name="cve",
         help="CVE triage from NVD records: program-computed CVSS, KEV, CWE and patch-priority gold",

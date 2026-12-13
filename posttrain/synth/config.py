@@ -70,6 +70,7 @@ class Limits:
     sample_all: bool = False
     judge: bool = True
     teacher_fallback: bool = True
+    independent_teacher: str | None = None
     critic_revise: bool = True
     student_model: str = "inkling-2-small"
     score_student: bool = False
@@ -302,6 +303,27 @@ def resolve_teacher_pool(cfg: SynthConfig) -> list[ModelSpec]:
         if name and name not in names:
             names.append(str(name))
     return [cfg.model(n) for n in names]
+
+
+def resolve_independent_teacher(cfg: SynthConfig) -> ModelSpec | None:
+    """Require two standalone solvers and a separate judge before any provider calls."""
+    name = cfg.limits.independent_teacher
+    if not name:
+        return None
+    if not cfg.limits.judge:
+        raise ValueError("Independent verification requires a reasoning judge")
+    roles = resolve_roles(cfg)
+    if roles["answer"] != roles["reasoning"]:
+        raise ValueError("Independent verification requires a single writer per solution")
+    second = cfg.model(name)
+    judge = cfg.model(cfg.decisions.calls["judge"].model)
+    seen: set[str] = set()
+    for spec in (roles["reasoning"], second, judge):
+        ids = {spec.name, spec.model, *spec.served.values()}
+        if seen.intersection(ids):
+            raise ValueError("Independent verification requires distinct solvers and judge")
+        seen.update(ids)
+    return second
 
 
 def resolve_decisions(cfg: SynthConfig) -> dict[str, tuple[ModelSpec, str]]:

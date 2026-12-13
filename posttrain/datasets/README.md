@@ -252,3 +252,66 @@ python scripts/compose_config.py compose \
 Registry: [`../tracks/mistral/models.yaml`](../tracks/mistral/models.yaml).
 Operator card: [`../COMMANDS.md`](../COMMANDS.md) §4. Domains that are not `halo_ready` need
 `datasets/prepare.py` (or `modal-commands.sh train`, which runs it) before compose.
+
+## Sample a Qwen4 defensive cyber mix
+
+Run from the checkout root with the workshop environment. Each repeated
+`--sample SOURCE=N` selects exactly N unique prompts without replacement
+before splitting. Omit a source to exclude it. The sampler refuses shortages,
+resolves duplicate prompts in source name order and checks both partitions
+against the cyber evaluation suite. It targets 20% validation rows per source
+with `--heldout-fraction 0.2`, keeping shared scenario IDs, CVEs and prompt
+n-gram matches together. Singletons stay in training. The resulting local
+DatasetDict uses its fixed `test` partition for loss at step zero and after
+training. Use the same generated recipe and full held-out split across runs.
+Changing the sample can change validation membership. The companion metadata
+records validation counts and a SHA256 fingerprint. This loss measures fit on
+the sampled data distribution. Score the separate cyber suite for capability.
+
+```bash
+posttrain/.venv/bin/python posttrain/datasets/convert.py --entry ultraterminal_cyber -n 100
+posttrain/.venv/bin/python -m posttrain.scripts.cyber_mix --seed 1234 \
+  --sample cyber_heimdall=106 --sample cyber_controls=6 --sample cyber_attack=6 \
+  --sample cyber_cve=5 --sample ultraterminal_cyber=4 --sample ultracyber=1 \
+  --reviewed posttrain/datasets/out/ultracyber.reviewed.txt
+```
+
+Use the printed YAML directly with Halo. The ordinary domain command still
+composes Heimdall alone. The generated companion metadata records the sampling
+seed, eligible counts, selected counts and conversation hashes. Reuse identical
+input exports and ordering to reproduce a mix.
+
+- Heimdall requires its full converted export. The controls, ATT&CK and CVE
+  sources use supported rows from the respective local synth enriched exports
+  for classification, risk scoring and prioritization.
+- UltraTerminal uses Cedar authorization seeds to derive permit/forbid inventories.
+  These labels describe declared effects only. They do not predict request outcomes.
+- UltraCyber reads kept repair rows from `datasets/out/synth/cyber/sidecar.jsonl`
+  at the catalog train revision. Review the prompt and answer for defensive scope,
+  correctness and self-contained context. For each accepted row, put the value of
+  `digest([{"role":"user","content":row["question"]},{"role":"assistant","content":row["assistant"]}])`
+  from `posttrain.scripts.cyber_mix` on its own line in the review file.
+  A changed answer requires fresh review.
+
+### Assessment sampling
+
+The optional source `red_scope` reads `assessment-reviewed/cyber_assessment/enriched.jsonl`
+under datasets/out. It requires the NIST source ID, a supported verdict and a
+final option matching the reference. The reviewed export is local. Omit this
+source on a fresh checkout until the export is available. The separate
+`red_reporting` source provides 12 original synthetic finding-writing examples
+in the checkout. Both support independent quotas.
+
+From the repo root, with the local pilot exports available, run
+
+```bash
+posttrain/.venv/bin/python -m posttrain.scripts.cyber_mix \
+  --sample red_scope=10 --sample red_reporting=12 --sample cyber_heimdall=32 \
+  --sample ultraterminal_cyber=58 --sample cyber_controls=6 --sample cyber_cve=5 \
+  --sample cyber_attack=6 --sample ultracyber=1 --reviewed posttrain/datasets/out/ultracyber.reviewed.txt
+```
+
+Pair the printed recipe with `tracks/qwen/evals/cyber-assessment.yaml`.
+The two assessment tasks use 8 scope and evidence questions and 12 paired
+reporting questions. The latter change a condition within each pair. Keep
+both sets out of training. Report per-task results as small diagnostic samples.

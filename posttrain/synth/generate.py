@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from huggingface_hub import HfApi
 
 from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.code import generate_code
-from posttrain.synth.config import apply_cli_overrides, load_config
+from posttrain.synth.config import apply_cli_overrides, load_config, resolve_independent_teacher
 from posttrain.synth.decontam import build_eval_corpus
 from posttrain.synth.domains import seed_commands
 from posttrain.synth.export import read_jsonl, write_exports, write_jsonl
@@ -155,14 +156,20 @@ def build_parser() -> argparse.ArgumentParser:
     _add_shared_flags(wp)
     wp.add_argument("--domain", default="general_worker")
 
+    template_parsers = [tp]
     for command in seed_commands().values():
         dp = sub.add_parser(command.name, help=command.help)
+        template_parsers.append(dp)
         _add_shared_flags(dp)
         if command.default_domain:
             dp.add_argument("--domain", default=command.default_domain)
         else:
             dp.add_argument("--domain", required=True)
         command.add_arguments(dp)
+    for parser in template_parsers:
+        parser.add_argument(
+            "--independent-teacher", help="require a second blind reference match instead of fallback"
+        )
     return p
 
 
@@ -200,6 +207,11 @@ def main(argv: list[str] | None = None) -> int:
         student_model=getattr(args, "student_model", None),
         score_student=getattr(args, "score_student", None),
     )
+    if getattr(args, "independent_teacher", None):
+        if args.teacher_pool or args.no_teacher_fallback:
+            raise ValueError("--independent-teacher replaces fallback; omit fallback flags")
+        cfg = replace(cfg, limits=replace(cfg.limits, independent_teacher=args.independent_teacher))
+        resolve_independent_teacher(cfg)
     template_source = None
     template_seeds: list[dict[str, Any]] | None = None
     corpus = None

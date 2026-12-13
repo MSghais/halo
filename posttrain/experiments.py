@@ -123,6 +123,13 @@ def heldout_loss(log_history: Sequence[Mapping], global_step: int) -> dict | Non
     points = [(row.get("step"), row["eval_loss"]) for row in log_history if "eval_loss" in row]
     if not points:
         return None
+    for step, loss in points:
+        if not isinstance(step, int) or not 0 <= step <= global_step:
+            raise ValueError(f"Invalid evaluation step {step}")
+        if not isinstance(loss, (int, float)) or not math.isfinite(loss) or loss < 0:
+            raise ValueError(f"Invalid held-out loss at step {step}")
+    if any(a[0] > b[0] for a, b in zip(points, points[1:])):
+        raise ValueError("Evaluation steps are out of order")
     (first_step, base), (last_step, trained) = points[0], points[-1]
     if first_step != 0:
         raise ValueError(f"first held-out evaluation is at step {first_step}; set eval_on_start: true for a base value")
@@ -130,6 +137,7 @@ def heldout_loss(log_history: Sequence[Mapping], global_step: int) -> dict | Non
         raise ValueError("held-out loss was evaluated only at step 0; lower eval_steps")
     return {
         "base": base, "trained": trained, "delta": trained - base,
+        "final_checkpoint_evaluated": last_step == global_step,
         "last_step": last_step, "global_step": global_step, "points": len(points),
     }
 

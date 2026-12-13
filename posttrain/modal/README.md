@@ -62,8 +62,9 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
 | `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
 
 `--adapter` and `--mode` are the same flag (default `lora`); Modal writes `--adapter` into the
-composed recipe and the Hub repo name (`<student>-<domain>-<method>-<adapter>`). Preset is the
-row/step budget (or a method stack), not LoRA vs full. A stack scores the pinned base, the
+composed recipe and the Hub repo name (`<student>-<domain>-<method>-<adapter>`).
+Budget presets append `-smoke`, `-pilot` or `-full`, as in `qwen4-35b-a3b-cyber-sft-lora-pilot`.
+The experiment tag and `--split-preset` leave the name unchanged. A stack scores the pinned base, the
 first-stage checkpoint and the final standalone export on the same eval. It publishes that
 final export in one repo whose name and card record both stages. Explicit flags override
 preset values in either argument order. Budget presets select the domain eval spec and require
@@ -119,7 +120,7 @@ evaluates the checkpoint, then compares every matched seed. After that compariso
 a model card that leads with held-out loss and base-versus-tuned scores, then a Trackio
 training curve when logging was on, then training data and hyperparameters. Unless
 `HALO_HF_PUSH=0`, it uploads the checkpoint and that card to a private Hub repo named
-`<student>-<domain>` (for example `ministral3-8b-instruct-insurance`). Run from
+`<student>-<domain>-<method>-<adapter>[-<budget-preset>]`. Run from
 `posttrain/` after the one-time setup below:
 
 ```bash
@@ -157,13 +158,20 @@ skipped. Explicit `tasks` must hold every primary task of the domain, and a doma
 primary benchmark maps to no task is refused. For a full evaluation, use `limit: 0` and
 three distinct seeds. That alone does not establish submission readiness.
 
-The baseline stage reuses a base model's scores: `remote_evaluate` caches every baseline
-at a pinned commit under `/runs/baselines/<model>/cache/<key>.json`, the key covering the
-model and tokenizer revisions, tasks, `limit`, `num_fewshot`, `batch_size`, chat template,
-seed, lm-eval version, image and the evaluator's code and `hub/tasks/` files. A later
-experiment with the same settings reads it (`cache.hit: true` in its baseline result)
-instead of evaluating again; `--rerun-baseline` forces a fresh evaluation. The training
-step always runs, and so does the trained evaluation.
+Before training, the experiment checks the runs volume on CPU for each pinned baseline
+task and seed. It verifies the summary, sample counts, fingerprints and file checksums.
+A complete hit skips the GPU. A partial hit evaluates only missing tasks and combines
+the scores and samples in the requested run. See `cache.sources` and `cache.evaluated`
+in the baseline result. Training and trained evaluation still run.
+
+The index lives under `/runs/baselines/<model>/cache/v2/<task-key>/<limit>.json`.
+The key covers model and tokenizer revisions, seed, batch size, few-shot and template
+settings, image, lm-eval version, judge model for judged tasks, and the task's local
+definition, templates, functions and data. Bump the protocol in `posttrain/baselines.py`
+when changing shared loading or scoring behavior. For a different limit, lm-eval
+can replay matching deterministic text requests and recompute metrics over the requested
+examples. A different limit still allocates a GPU. Use `--rerun-baseline` on a new
+experiment to refresh results, including after an unpinned upstream dataset changes.
 
 The SFT recipes split `test_size` off the training data and evaluate it with
 `eval_on_start: true`, so step 0 is the base model's held-out loss. The training result
@@ -503,7 +511,7 @@ Set these in the local shell:
 |---------|---------|--------|
 | `HALO_HF_PUSH` | `1` | `0` skips the push |
 | `HALO_HF_NAMESPACE` | token's user | Owner (user or org) of the repo |
-| `HALO_HF_REPO` | `<owner>/<student>-<domain>` | Exact repo id; later runs of the same pair add commits. Falls back to `halo-<run id>` when student or domain is missing |
+| `HALO_HF_REPO` | Generated from the recipe and budget preset | Overrides the entire repo ID. Later runs with the same ID add commits. Falls back to `halo-<run id>` when student or domain is missing |
 | `HALO_HF_PUBLIC` | `0` | `1` creates the repo public |
 
 ```bash
@@ -611,3 +619,32 @@ modal run modal/halo_app.py::dry_run \
 modal run modal/halo_app.py::launch \
   --method sft --config path_smoke_gemma4_lora.yaml --max-steps 10
 ```
+
+## Repeated Qwen4 trials
+
+The shell wrapper mounts the JSONL inputs named by the composed recipes. Experiment
+baselines with a pinned revision check the runs volume on CPU before scheduling
+evaluation. The evaluator source participates in the key, so changes to that file
+require a fresh baseline.
+
+For capped local JSONL experiments, the CPU parser prepares train and held-out
+splits. The GPU worker reuses matching splits and records the result in
+`meta.json` under `data_selection`. Pinned SFT runs on those splits give Halo's
+Arrow map cache a persistent directory under `hf-cache/datasets/halo-maps`.
+The `tokenization_cache` field records the directory. Halo decides reuse for
+each transform. A directory alone does not establish a cache hit.
+
+For exploratory learning-rate comparisons, run from the checkout root:
+
+```bash
+bash posttrain/modal-commands.sh train --track qwen --student qwen4-35b-a3b \
+  --domain cyber --adapter lora --split-preset smoke --steps 10 --tag lr-sweep \
+  --no-hf-push -- --report-to-none --sweep-lrs 5e-5,1e-4
+```
+
+This opt-in path uses one GPU, the image's Halo SFT helpers and trainer, and one
+loaded Qwen4 model. It restores the initial LoRA weights and buffers for each
+trial, checks frozen parameter versions, and creates a fresh trainer. Only the
+learning rate varies. Find adapters under `output/trial-NNN/` and the per-trial
+evaluation history in `output/trials.json` on the runs volume. Repeat the chosen
+setting with the standard experiment command for a matched evaluation.

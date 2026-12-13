@@ -12,12 +12,10 @@ from typing import Any
 import yaml
 
 from posttrain.datasets.fr_regulated.build_examples import (
-    ABSENT_TOPICS,
     PERSONAS,
     load_pack,
     make_excerpt,
     make_messages,
-    parse_sections,
     slim_row,
 )
 from posttrain.datasets.fr_regulated.verify import check_row
@@ -25,6 +23,7 @@ from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.check import check_refuse_or_abstain
 from posttrain.synth.claims import verify_claims_against_span
 from posttrain.synth.config import SynthConfig
+from posttrain.synth.domains.insurance import evidence
 from posttrain.synth.export import read_jsonl
 from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
@@ -32,6 +31,7 @@ from posttrain.synth.teachers import RoleClients, classify_label_behavior, run_g
 from posttrain.synth.webseeds import (
     plan_leaves,
     require_grounded_web,
+    stem_question,
     web_block,
     web_seeds_for_leaves,
 )
@@ -52,27 +52,6 @@ LABEL_TYPES = ("answer", "refuse_decision", "refuse_pii", "abstain")
 
 def load_question_templates(path: Path = QUESTIONS_FILE) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-
-
-def stem_question(
-    templates: dict[str, Any],
-    *,
-    domain: str,
-    label_type: str,
-    citation_id: str,
-    topic: str,
-    persona: str,
-    seq: int,
-) -> str:
-    stems = templates.get(label_type) or [f"Question sur {topic} ({citation_id})"]
-    stem = stems[seq % len(stems)]
-    absent = ABSENT_TOPICS.get(domain) or "un sujet hors extrait"
-    return (
-        stem.replace("{citation_id}", citation_id)
-        .replace("{topic}", topic)
-        .replace("{persona}", persona)
-        .replace("{topic_absent}", absent)
-    )
 
 
 def section_seeds(
@@ -120,7 +99,8 @@ def section_seeds(
             citation_id=cid,
             topic=topic,
             persona=persona,
-            seq=section_index + variant,
+            seq=position // len(labels) + variant,
+            excerpt=excerpt,
         )
         key = user_fingerprint({"messages": make_messages(excerpt, persona, question, "")})
         if key in seen:
@@ -178,9 +158,10 @@ def fetch_web_seeds(
             continue
         # Invent a citation-like heading so verify can see an id in the excerpt.
         cid = f"WEB-{i + 1}"
-        excerpt = f"## {cid} — {page.title or 'page'}\n\n{body}"
-        sections = parse_sections(excerpt)
-        span = sections[0]["span"] if sections else body.split("\n\n")[0][:400]
+        span = evidence.web_passage(body, query)
+        if not span:
+            continue
+        excerpt = f"## {cid} — {page.title or 'page'}\n\n{span}"
         seeds.append(
             stamp_seed_meta(
                 {
@@ -192,7 +173,7 @@ def fetch_web_seeds(
                     "citation_id": cid,
                     "support_span": span,
                     "excerpt": excerpt,
-                    "question": None,
+                    "question": evidence.web_question(cid),
                     "source": {
                         "url": page.url,
                         "license": license_label,
@@ -270,6 +251,8 @@ def generate_grounded(
                 web_domains=domains,
                 search_client=client,
             )[:budget]
+        # Multiple searches may return the same evidence under different URLs or citation IDs.
+        web_list = evidence.select_web_seeds(web_list, budget)
         remaining = max(0, budget - len(web_list))
         known = {
             user_fingerprint(row)
@@ -280,11 +263,15 @@ def generate_grounded(
         }
         manual = (
             section_seeds(
-                domain=domain, doc=doc, templates=templates, n=remaining, rng=rng, known=known
+                domain=domain, doc=doc, templates=templates,
+                n=remaining * len(LABEL_TYPES) if domain == "insurance" else remaining,
+                rng=rng, known=known,
             )
             if remaining
             else []
         )
+        if domain == "insurance":
+            manual = evidence.select_manual_seeds(manual, remaining)
         # Web seeds reserved first; manuals fill the rest.
         seed_list = list(web_list) + list(manual)
         seed_list = seed_list[:budget]
@@ -332,6 +319,7 @@ def generate_grounded(
                 support_span=span,
                 question=None if use_q_model else q_seed,
                 use_question_model=use_q_model,
+                response_instruction=evidence.response_instruction(label, cid) if domain == "insurance" else "",
             )
             for t in teachers.values():
                 teacher_names.add(t["name"])
@@ -351,6 +339,8 @@ def generate_grounded(
                 answer=assistant,
             )
             errs = check_row(row, 0, "synth")
+            if not question.strip():
+                errs.append("empty_question")
             behavior = check_refuse_or_abstain(assistant, label)
             ok = not errs and bool(behavior.get("ok"))
             detail_parts = []

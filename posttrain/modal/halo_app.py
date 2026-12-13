@@ -37,6 +37,7 @@ are not claims.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -56,8 +57,6 @@ from ruamel.yaml import YAML
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
-from posttrain.tracking import volume_snapshot  # noqa: E402
 from posttrain.experiments import heldout_loss  # noqa: E402
 from posttrain.launch import (  # noqa: E402
     RUNS_REMOTE,
@@ -80,9 +79,14 @@ from posttrain.layout import (  # noqa: E402
     checkout_relative,
     load_track,
     run_config_path,
+    split_files,
+    training_files,
 )
 from posttrain.limits import parse_row_limit  # noqa: E402
+from posttrain.lora_sweep import validate_sweep  # noqa: E402
 from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint  # noqa: E402
+from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
+from posttrain.tracking import volume_snapshot  # noqa: E402
 
 TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"))
 
@@ -96,6 +100,7 @@ runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=Tru
 # Start without clearing the NGC entrypoint (Halo #223 maintainer: it already execs args).
 # If a run exits after the banner only, switch to .entrypoint([]).
 # Trackio is not in the Halo image; Transformers 5.24 TrackioCallback needs it.
+mount_configs = os.environ.get("POSTTRAIN_MOUNT_CONFIGS")
 image = (
     modal.Image.from_registry(TRACK.halo_image)
     .pip_install("trackio>=0.21.1,<1")
@@ -112,11 +117,17 @@ image = (
     .add_local_dir(
         str(POSTTRAIN_DIR),
         remote_path=f"{CONTAINER_REPO_ROOT}/posttrain",
-        ignore=CONTAINER_MOUNT_IGNORE,
+        ignore=(*CONTAINER_MOUNT_IGNORE, "datasets/out") if mount_configs else CONTAINER_MOUNT_IGNORE,
     )
 )
 
-app = modal.App(APP_NAME, image=image)
+if mount_configs:
+    for local_path in training_files(TRACK, mount_configs):
+        image = image.add_local_file(str(local_path), remote_path=f"{CONTAINER_REPO_ROOT}/{checkout_relative(local_path)}")
+
+# The image mounts posttrain/ on PYTHONPATH. Only a file-based CLI entrypoint
+# needs Modal's source mount, otherwise each function walks the entire package.
+app = modal.App(APP_NAME, image=image, include_source=not __package__)
 
 _hf_secret = modal.Secret.from_name("huggingface")
 
@@ -335,8 +346,9 @@ def _halo_parser_dataclasses(method: str):
     from halo.configs.script_arguments import ModelArguments
 
     if method in ("sft",):
-        from halo.configs.sft import SFTScriptArguments
         from trl import SFTConfig
+
+        from halo.configs.sft import SFTScriptArguments
 
         return (SFTScriptArguments, SFTConfig, ModelArguments, ParallelismArguments)
     if method in ("teacher-distill", "teacher_distill", "distill"):
@@ -349,8 +361,9 @@ def _halo_parser_dataclasses(method: str):
             ParallelismArguments,
         )
     if method in ("dpo", "preference/dpo"):
-        from halo.configs.preference import DPOScriptArguments
         from trl import DPOConfig
+
+        from halo.configs.preference import DPOScriptArguments
 
         return (DPOScriptArguments, DPOConfig, ModelArguments, ParallelismArguments)
     if method in ("grpo/offline", "offline"):
@@ -368,14 +381,67 @@ def _halo_parser_dataclasses(method: str):
     )
 
 
+def _split_cache_dir(source, method, test_size, ratio, fields, seed, limits) -> Path | None:
+    # Only immutable local inputs are safe to reuse. A Hub name can change between runs.
+    paths = [source] if isinstance(source, str) else source
+    if isinstance(paths, list) and paths and all(
+        isinstance(path, str) and path.endswith(".jsonl") and Path(path).is_file() for path in paths
+    ):
+        hashes = []
+        for path in paths:
+            with Path(path).open("rb") as stream:
+                hashes.append(hashlib.file_digest(stream, "sha256").hexdigest())
+        inputs = [1, TRACK.halo_image, method, source, hashes, test_size, ratio, fields, seed, limits]
+        key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+        return Path(RUNS_PATH) / "dataset-splits" / key
+    return None
+
+
+def _tokenization_cache(snapshot: Path, selection: dict | None) -> str | None:
+    """Namespace Halo's Arrow map cache by frozen split, image and pinned tokenizer."""
+    if not selection or selection["cache"] == "uncached":
+        return None
+    recipe = YAML(typ="safe").load(snapshot)
+    revision = recipe.get("model_revision")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision or ""):
+        return None
+    identity = [
+        TRACK.halo_image, selection["path"], recipe["model_name_or_path"], revision,
+        recipe.get("tokenizer_subfolder"), recipe.get("max_length"), recipe.get("chat_template"),
+    ]
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    return f"{HF_CACHE_PATH}/datasets/halo-maps/{digest}"
+
+
+def _schedule_cyber_loss(snapshot: Path, max_steps: int, overrides: str | None) -> None:
+    """Align the fixed validation schedule with the effective training budget."""
+    recipe = YAML(typ="safe").load(snapshot)
+    if any(str(path).startswith("posttrain/datasets/out/cyber_mix_") for path in recipe.get("dataset", [])) and (
+        recipe.get("test_size") is None
+    ):
+        steps = max_steps or recipe.get("max_steps", 0)
+        for override in _parse_overrides(overrides):
+            key, _, value = override.lstrip("-").partition("=")
+            if key in {"dataset", "test_size", "dataset_ratio", "eval_strategy", "eval_steps", "eval_on_start"}:
+                raise ValueError(f"Cannot override {key} for a fixed cyber holdout")
+            if key == "max_steps":
+                steps = int(value)
+        if steps > 0:
+            # At most four intervals, with the final update always evaluated.
+            intervals = max(n for n in range(1, 5) if steps % n == 0)
+            recipe.update(eval_strategy="steps", eval_steps=steps // intervals, eval_on_start=True)
+            YAML().dump(recipe, snapshot)
+
+
 def _materialize_row_limits(
-    snapshot: Path, run_dir: Path, method: str, train_limit: str, heldout_limit: str,
+    snapshot: Path, run_dir: Path | None, method: str, train_limit: str, heldout_limit: str,
 ) -> dict | None:
-    """Freeze native Halo splits with deterministic row caps and rewrite the launch snapshot."""
+    """Warm capped local splits on CPU when run_dir is None, or bind them to a training snapshot."""
     if not train_limit and not heldout_limit:
         return None
     from halo.data.sources.loading import load_datasets_auto  # noqa: PLC0415 — supplied by the Halo image
 
+    started = time.monotonic()
     limits = {
         "train": parse_row_limit(train_limit) if train_limit else 0,
         "test": parse_row_limit(heldout_limit) if heldout_limit else 0,
@@ -385,34 +451,69 @@ def _materialize_row_limits(
     args_class = _halo_parser_dataclasses(method)[0]
     source = values["dataset"]
     test_size = values.get("test_size", getattr(args_class, "test_size", None))
-    if test_size is None or not 0 < test_size < 1:
+    paths = [source] if isinstance(source, str) else source
+    if len(paths) == 1 and (REPO_ROOT / paths[0] / "dataset_dict.json").is_file():
+        split_files(REPO_ROOT / paths[0])
+        if test_size is not None:
+            raise ValueError("A fixed held-out split requires test_size: null")
+    elif test_size is None or not 0 < test_size < 1:
         raise ValueError("row limits require 0 < test_size < 1 in the recipe to create a disjoint held-out split")
     os.chdir(REPO_ROOT)
-    datasets, preprocessed = load_datasets_auto(
-        source, test_size,
-        values.get("dataset_ratio", getattr(args_class, "dataset_ratio", None)),
-        conversation_field=values.get("conversation_field", getattr(args_class, "conversation_field", None)),
-        template_columns={
+    ratio = values.get("dataset_ratio", getattr(args_class, "dataset_ratio", None))
+    fields = {
+        "conversation_field": values.get("conversation_field", getattr(args_class, "conversation_field", None)),
+        "template_columns": {
             key: values.get(key, getattr(args_class, key, None))
             for key in ("tools_field", "reasoning_effort_field")
         },
-    )
-    if preprocessed:
-        raise ValueError("row limits require raw datasets; subset before preprocessing a tokenized dataset")
-    before = {split: len(datasets[split]) for split in limits}
-    for split, limit in limits.items():
-        if limit and limit < len(datasets[split]):
-            datasets[split] = datasets[split].shuffle(seed=values.get("seed", 42)).select(range(limit))
-    destination = run_dir / "dataset"
-    datasets.save_to_disk(str(destination))
-    values["dataset"] = str(destination)
-    values["test_size"] = None
-    values["dataset_ratio"] = None
-    yaml.dump(values, snapshot)
+    }
+    seed = values.get("seed", 42)
+    cache = _split_cache_dir(source, method, test_size, ratio, fields, seed, limits)
+    if cache is None and run_dir is None:
+        return None
+
+    manifest = cache / "ready.json" if cache else None
+    hit = manifest is not None and manifest.is_file()
+    if hit:
+        selection = json.loads(manifest.read_text())
+        if not (Path(selection["path"]) / "dataset_dict.json").is_file():
+            raise FileNotFoundError(f"Incomplete cached dataset at {selection['path']}")
+    else:
+        if cache:
+            cache.mkdir(parents=True, exist_ok=True)
+            # Concurrent builders write distinct datasets. Publish only after all shards are visible.
+            destination = Path(tempfile.mkdtemp(dir=cache))
+        else:
+            destination = run_dir / "dataset"
+        datasets, preprocessed = load_datasets_auto(source, test_size, ratio, **fields)
+        if preprocessed:
+            raise ValueError("row limits require raw datasets; subset before preprocessing a tokenized dataset")
+        before = {split: len(datasets[split]) for split in limits}
+        for split, limit in limits.items():
+            if limit and limit < len(datasets[split]):
+                datasets[split] = datasets[split].shuffle(seed=seed).select(range(limit))
+        datasets.save_to_disk(str(destination))
+        selection = {
+            "available": before, "selected": {split: len(datasets[split]) for split in limits},
+            "path": str(destination),
+        }
+        if manifest:
+            runs_vol.commit()
+            temporary = destination.with_suffix(".json")
+            temporary.write_text(json.dumps(selection))
+            temporary.replace(manifest)
+            runs_vol.commit()
+    status = "hit" if hit else "miss" if cache else "uncached"
+    elapsed = time.monotonic() - started
+    print(f"Dataset split cache {status} in {elapsed:.2f}s: {selection['path']}")
+    if run_dir is not None:
+        values["dataset"] = selection["path"]
+        values["test_size"] = None
+        values["dataset_ratio"] = None
+        yaml.dump(values, snapshot)
     return {
         "source": source, "requested": {"train": train_limit or "full", "test": heldout_limit or "full"},
-        "available": before, "selected": {split: len(datasets[split]) for split in limits},
-        "path": str(destination),
+        **selection, "cache": status, "seconds": elapsed,
     }
 
 
@@ -463,6 +564,9 @@ def remote_parse_config(
         raise RuntimeError(
             f"HaloArgumentParser FAILED for method={method!r} config={config_remote}:\n{exc}"
         ) from exc
+    if config_text and (train_limit or heldout_limit):
+        runs_vol.reload()
+        _materialize_row_limits(Path(config_remote), None, method, train_limit, heldout_limit)
     objs = list(parsed if isinstance(parsed, (list, tuple)) else [parsed])
     kinds = [type(obj).__name__ for obj in objs]
     tracking = []
@@ -481,6 +585,7 @@ def remote_parse_config(
 
 @app.function(
     gpu=TRACK.gpu,
+    cpu=8,
     memory=TRACK.memory,
     timeout=6 * 60 * 60,
     volumes={
@@ -504,6 +609,7 @@ def remote_launch(
     config_text: str = "",
     train_limit: str = "",
     heldout_limit: str = "",
+    sweep_lrs: str = "",
 ) -> dict:
     config_rel = _require_config(config)
     runs_vol.reload()
@@ -522,9 +628,28 @@ def remote_launch(
 
     snapshot = run_dir / "training-config.yaml"
     snapshot.write_text(config_text or (REPO_ROOT / config_rel).read_text(), encoding="utf-8")
+    _schedule_cyber_loss(snapshot, max_steps, overrides)
+    if sweep_lrs:
+        from huggingface_hub import HfApi
+
+        recipe = YAML(typ="safe").load(snapshot)
+        validate_sweep(recipe, sweep_lrs, method, nproc, overrides)
+        if trackio or (push_settings and push_settings["push"]):
+            raise ValueError("sweeps require --no-hf-push and --report-to-none")
+        recipe["model_revision"] = HfApi().model_info(
+            recipe["model_name_or_path"], revision=recipe.get("model_revision") or "main"
+        ).sha
+        if not re.fullmatch(r"[0-9a-f]{40}", recipe["model_revision"] or ""):
+            raise ValueError("sweep requires a pinned Hub model")
+        YAML().dump(recipe, snapshot)
     data_selection = _materialize_row_limits(snapshot, run_dir, method, train_limit, heldout_limit)
     launched_config = str(snapshot)
     env = dict(os.environ)
+    token_cache = _tokenization_cache(snapshot, data_selection) if method == "sft" and not overrides else None
+    if token_cache:
+        hf_cache_vol.reload()
+        env["HF_DATASETS_CACHE"] = token_cache
+        print(f"Halo tokenization cache: {token_cache}")
     tracking = None
     if trackio:
         launched = run_dir / "config.trackio.yaml"
@@ -551,6 +676,8 @@ def remote_launch(
         overrides=_parse_overrides(overrides),
     )
 
+    if sweep_lrs:
+        cmd = [sys.executable, "-m", "posttrain.lora_sweep", sweep_lrs, *cmd[3:]]
     sidecar = _sidecar_meta(config_rel)
     meta = {
         "run_id": rid,
@@ -563,6 +690,8 @@ def remote_launch(
         "config": config_rel,
         "config_snapshot": str(snapshot),
         "data_selection": data_selection,
+        "tokenization_cache": token_cache,
+        "sweep_lrs": sweep_lrs or None,
         "launched_config": launched_config,
         "trackio": tracking,
         "trackio_run": trackio_run if trackio else None,
@@ -643,7 +772,10 @@ def remote_launch(
         except Exception as exc:  # noqa: BLE001 — preserve the completed checkpoint
             meta["trackio_publish_error"] = f"{type(exc).__name__}: {exc}"
             sys.stderr.write(f"Trackio export failed for {rid}: {exc}\n")
-    meta["heldout_loss"] = _read_heldout_loss(run_dir / "output")
+    if sweep_lrs:
+        meta["sweep_trials"] = json.loads((run_dir / "output" / "trials.json").read_text())
+    else:
+        meta["heldout_loss"] = _read_heldout_loss(run_dir / "output")
     if push_settings and push_settings["push"]:
         # A failed upload must not fail a finished training run; the model is on the volume.
         try:
@@ -717,6 +849,7 @@ def launch(
     trackio_run: str = "unique",
     train_limit: str = "",
     heldout_limit: str = "",
+    sweep_lrs: str = "",
 ) -> None:
     """Run `halo launch` on one GPU of the track's type. Default max_steps=10 for path checks.
 
@@ -743,6 +876,10 @@ def launch(
             "single-GPU only until NCCL/shm is verified."
         )
     push_settings = _push_settings()
+    if sweep_lrs:
+        validate_sweep(YAML(typ="safe").load(TRACK.config_path(config)), sweep_lrs, method, nproc, overrides)
+        if push_settings["push"] or not report_to_none:
+            raise ValueError("sweeps require --no-hf-push and --report-to-none")
     if push_settings["push"]:
         visibility = "PUBLIC" if push_settings["public"] else "private"
         print(f"after training: push to a {visibility} Hugging Face repo (HALO_HF_PUSH=0 to skip)")
@@ -758,6 +895,7 @@ def launch(
         trackio=trackio,
         trackio_run=trackio_run,
         push_settings=push_settings,
+        sweep_lrs=sweep_lrs,
         train_limit=train_limit,
         heldout_limit=heldout_limit,
     )

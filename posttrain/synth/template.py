@@ -10,18 +10,18 @@ from typing import Any
 
 from datasets import load_dataset
 
-from posttrain.datasets.harbor import (
-    HARBOR_BUNDLE as _HARBOR_BUNDLE,
-    VULN_REPRODUCTION_POOLS as _VULN_REPRODUCTION_POOLS,
-    build_harbor_bundle_reader as _build_harbor_bundle_reader,
-    read_harbor_instruction,
-    row_excluded_from_train as _row_excluded_from_train,
-)
+from posttrain.datasets.harbor import HARBOR_BUNDLE as _HARBOR_BUNDLE
+from posttrain.datasets.harbor import VULN_REPRODUCTION_POOLS as _VULN_REPRODUCTION_POOLS
+from posttrain.datasets.harbor import build_harbor_bundle_reader as _build_harbor_bundle_reader
+from posttrain.datasets.harbor import read_harbor_instruction as read_harbor_instruction
+from posttrain.datasets.harbor import row_excluded_from_train as _row_excluded_from_train
 from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.controller import gate_template_row
 from posttrain.synth.decontam import EvalCorpus, check_question_contamination
+from posttrain.synth.domains.cyber.controls import check_control_explanation
+from posttrain.synth.domains.math.verification import incomplete_question
 from posttrain.synth.export import read_jsonl
 from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.log import log, log_check
@@ -237,11 +237,13 @@ def generate_template(
     seed_i = 0
     sample_all = bool(cfg.limits.sample_all)
     for raw in stream:
+        if raw.get("train_policy") == "never":
+            raise ValueError("Evaluation records cannot be used as training seeds")
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="template")
         question = strip_eq_markup(str(seed["question"]))
         gold = seed["gold"]
         seed["question"] = question
-        rid = seed.get("id") or seed_id_from_question(question)
+        rid = seed.get("id") or seed_id_from_question(question, prefix=domain[:4])
         seed["id"] = rid
         fp = user_fingerprint({"question": question})
         if fp in known:
@@ -251,12 +253,15 @@ def generate_template(
         meta = seed["meta"]
         seed_i += 1
         decontam = check_question_contamination(question, corpus) if corpus is not None else None
-        if decontam is not None and not decontam["ok"]:
-            reject_reasons[str(decontam["detail"])] += 1
+        rejection = str(decontam["detail"]) if decontam is not None and not decontam["ok"] else None
+        if domain == "math" and incomplete_question(question):
+            rejection = "incomplete_question"
+        if rejection:
+            reject_reasons[rejection] += 1
             writer.write(train_row=None, sidecar={
                 "id": rid, "mode": "template", "domain": domain, "sample": 0,
                 "kept": False, "question": question, "gold": gold, "assistant": "",
-                "source": row_source, "check": {"ok": False, "decontam": decontam},
+                "source": row_source, "check": {"ok": False, "detail": rejection, "decontam": decontam},
                 **flatten_meta_for_sidecar(meta),
             })
             continue
@@ -269,8 +274,10 @@ def generate_template(
         for sample_i in range(max(1, cfg.limits.samples)):
             log(f"{rid} sample={sample_i}: calling teacher {roles.specs['reasoning'].name}")
             assistant, teachers, phash, check, hinted, controller = gate_template_row(
-                roles, cfg=cfg, question=question, gold=gold, factory=factory
+                roles, cfg=cfg, question=question, gold=gold, domain=domain, factory=factory
             )
+            if domain == "cyber_controls" and check["ok"]:
+                check = check_control_explanation(question, assistant, check)
             if decontam is not None:
                 check["decontam"] = decontam
             if token_budget is not None:

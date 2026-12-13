@@ -7,7 +7,9 @@ in a local checkout and in the Halo container, where the workshop is mounted at
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,6 +75,46 @@ class Track:
             if candidate.is_file():
                 return candidate.resolve()
         raise FileNotFoundError(f"missing config {config!r} under {checkout_relative(self.configs_dir)}/")
+
+
+def split_files(path: Path) -> list[Path]:
+    """Only mount the metadata and declared shards of a saved train/test DatasetDict."""
+    manifest = path / "dataset_dict.json"
+    files = [manifest]
+    if set(json.loads(manifest.read_text())["splits"]) != {"train", "test"}:
+        raise ValueError(f"Expected train and test splits: {path}")
+    for split in ("train", "test"):
+        state = path / split / "state.json"
+        files.extend([state, state.parent / "dataset_info.json"])
+        shards = json.loads(state.read_text())["_data_files"]
+        if not shards or any(not re.fullmatch(r"data-\d+-of-\d+\.arrow", item["filename"]) for item in shards):
+            raise ValueError(f"Invalid dataset shards: {state}")
+        files.extend(state.parent / item["filename"] for item in shards)
+    if any(not item.is_file() or item.resolve() != item for item in files):
+        raise ValueError(f"Missing or symlinked dataset input: {path}")
+    return files
+
+
+def training_files(track: Track, configs: str, *, root: Path | None = None) -> list[Path]:
+    """The selected generated data files, including both stages of a stack."""
+    root = root or REPO_ROOT
+    files = set()
+    for config in filter(None, configs.split(":")):
+        recipe = yaml.safe_load(track.config_path(config).read_text())
+        sources = recipe.get("dataset", [])
+        for source in [sources] if isinstance(sources, str) else sources:
+            if not isinstance(source, str) or not source.startswith("posttrain/datasets/out/"):
+                continue
+            path = root / source
+            if path.resolve() != path:
+                raise ValueError(f"Unsafe generated dataset path: {source}")
+            if path.is_file() and path.suffix == ".jsonl":
+                files.add(path)
+            elif path.is_dir() and recipe.get("test_size") is None:
+                files.update(split_files(path))
+            else:
+                raise ValueError(f"Expected generated JSONL or a fixed train/test split under datasets/out: {source}")
+    return sorted(files)
 
 
 def track_names() -> list[str]:

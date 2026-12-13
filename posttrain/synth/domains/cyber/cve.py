@@ -26,7 +26,7 @@ _CVSS31_WEIGHTS: dict[str, dict[str, float]] = {
 _CVSS31_PR = {"U": {"N": 0.85, "L": 0.62, "H": 0.27}, "C": {"N": 0.85, "L": 0.68, "H": 0.5}}
 _CVSS31_BASE = ("AV", "AC", "PR", "UI", "S", "C", "I", "A")
 # Catch-all weaknesses that fit almost any description; never offered as a wrong option.
-_BROAD_CWES = frozenset({"CWE-20", "CWE-284", "CWE-693", "CWE-707", "CWE-74", "CWE-664", "CWE-691"})
+BROAD_CWES = frozenset({"CWE-20", "CWE-284", "CWE-693", "CWE-707", "CWE-74", "CWE-664", "CWE-691"})
 _DESCRIPTION_CHARS = 1200
 _PRIORITY_DESCRIPTION_CHARS = 280
 _PRIORITY_GROUP = 3
@@ -157,7 +157,7 @@ def cwe_choice_seed(record: CveRecord, rng: random.Random, *, cwe_pool: Sequence
     if len(record.cwes) != 1:
         return None
     truth = record.cwes[0]
-    distractors = sorted({c for c in cwe_pool if c != truth and c not in _BROAD_CWES})
+    distractors = sorted({c for c in cwe_pool if c != truth and c not in BROAD_CWES})
     if len(distractors) < 3:
         return None
     listing, gold = lettered_options(truth, rng.sample(distractors, 3), rng)

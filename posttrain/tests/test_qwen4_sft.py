@@ -2,6 +2,7 @@
 
 import unittest
 
+from posttrain.experiments import load_eval_spec
 from posttrain.layout import load_track
 from posttrain.scripts.compose_config import compose_payload, load_catalog
 
@@ -18,6 +19,11 @@ class Qwen4SftTest(unittest.TestCase):
         cfg, _, _ = compose_payload(**args)
         self.assertEqual(cfg["model_name_or_path"], "Qwen/Qwen4-35B-A3B")
         self.assertTrue(cfg["text_only_model"])
+        self.assertEqual(cfg["per_device_eval_batch_size"], 4)
+        self.assertEqual(cfg["per_device_train_batch_size"], 1)
+        self.assertEqual(cfg["gradient_accumulation_steps"], 4)
+        spec = load_eval_spec(track.dir / "evals" / "cyber.yaml")
+        self.assertEqual(spec["batch_size"], "16")
         self.assertTrue(cfg["eval_on_start"])
         self.assertEqual(cfg["eval_strategy"], "epoch")
         self.assertEqual(cfg["tokenizer_subfolder"], "tokenizer-compat")

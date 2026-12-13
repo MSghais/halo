@@ -37,6 +37,42 @@ class ModalRowLimitTests(unittest.TestCase):
     def setUpClass(cls):
         cls.launcher = load_launcher()
 
+    def test_fixed_split_and_final_evaluation(self):
+        from posttrain import layout
+
+        self.addCleanup(os.chdir, Path.cwd())
+        loader = types.ModuleType("halo.data.sources.loading")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            sys.modules, {"halo.data.sources.loading": loader}
+        ), patch.object(self.launcher, "_halo_parser_dataclasses", return_value=(object,)), patch.object(
+            self.launcher, "REPO_ROOT", Path(tmp)
+        ):
+            root = Path(tmp)
+            data = "posttrain/datasets/out/cyber_mix_123"
+            native = DatasetDict({"train": Dataset.from_dict({"id": [0, 1]}), "test": Dataset.from_dict({"id": [2]})})
+            native.save_to_disk(str(root / data))
+            (root / data / "unrelated.jsonl").touch()
+            loader.load_datasets_auto = Mock(return_value=(native, False))
+            snapshot = root / "config.yaml"
+            snapshot.write_text(f"dataset: [{data}]\ntest_size: null\nmax_steps: 11\n")
+            track = Mock()
+            track.config_path.return_value = snapshot
+            files = layout.training_files(track, "sft", root=root)
+            self.assertEqual(len(files), 7)
+            self.assertNotIn(root / data / "unrelated.jsonl", files)
+            for steps, overrides, expected in ((0, "", 11), (100, "", 25), (100, "--max_steps=17", 17)):
+                self.launcher._schedule_cyber_loss(snapshot, steps, overrides)
+                recipe = YAML(typ="safe").load(snapshot)
+                self.assertEqual(recipe["eval_steps"], expected)
+                self.assertEqual(recipe["eval_strategy"], "steps")
+                self.assertTrue(recipe["eval_on_start"])
+            with self.assertRaises(ValueError):
+                self.launcher._schedule_cyber_loss(snapshot, 100, "--test_size=0.1")
+            meta = self.launcher._materialize_row_limits(snapshot, root, "sft", "1", "full")
+            self.assertEqual(meta["selected"], {"train": 1, "test": 1})
+            self.assertEqual(list(load_from_disk(meta["path"])["test"]["id"]), [2])
+            self.assertIsNone(loader.load_datasets_auto.call_args.args[1])
+
     def test_limit_parser(self):
         for value, expected in (("full", 0), ("0", 0), (0, 0), ("27", 27), (42, 42)):
             with self.subTest(value=value):
@@ -88,6 +124,80 @@ class ModalRowLimitTests(unittest.TestCase):
                 self.assertNotIn("seed", kwargs)
         finally:
             os.chdir(original_dir)
+
+    def test_cpu_warmup_and_training_share_only_matching_local_splits(self):
+        loader = types.ModuleType("halo.data.sources.loading")
+        native = DatasetDict({
+            "train": Dataset.from_dict({"id": list(range(20))}),
+            "test": Dataset.from_dict({"id": [20, 21]}),
+        })
+        loader.load_datasets_auto = Mock(side_effect=lambda *args, **kwargs: (DatasetDict(native), False))
+        self.addCleanup(os.chdir, Path.cwd())
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            sys.modules, {"halo.data.sources.loading": loader}
+        ), patch.object(self.launcher, "_halo_parser_dataclasses", return_value=(object,)), patch.object(
+            self.launcher, "RUNS_PATH", tmp
+        ):
+            root = Path(tmp)
+            data = root / "data.jsonl"
+            data.write_text("{}")
+            snapshot = root / "config.yaml"
+            config = f"dataset: [{data}]\ntest_size: 0.1\nseed: 9\n"
+            snapshot.write_text(config)
+            prepare = self.launcher._materialize_row_limits
+            warm = prepare(snapshot, None, "sft", "5", "1")
+            self.assertEqual(warm["cache"], "miss")
+            self.assertEqual(snapshot.read_text(), config)
+            snapshot.write_text(config + "learning_rate: 0.0001\n")
+            hit = prepare(snapshot, root, "sft", "5", "1")
+            self.assertEqual(hit["cache"], "hit")
+            self.assertEqual(hit["path"], warm["path"])
+            self.assertEqual(YAML(typ="safe").load(snapshot)["dataset"], hit["path"])
+            expected = list(native["train"].shuffle(seed=9)["id"][:5])
+            self.assertEqual(list(load_from_disk(hit["path"])["train"]["id"]), expected)
+            loader.load_datasets_auto.assert_called_once()
+            snapshot.write_text(config.replace("seed: 9", "seed: 8"))
+            self.assertEqual(prepare(snapshot, None, "sft", "5", "1")["cache"], "miss")
+            snapshot.write_text(config)
+            self.assertEqual(prepare(snapshot, None, "sft", "6", "1")["cache"], "miss")
+            data.write_text("{}\n{}")
+            self.assertEqual(prepare(snapshot, None, "sft", "5", "1")["cache"], "miss")
+
+    def test_token_cache_tracks_pinned_tokenizer_and_split_but_not_lr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / "recipe.yaml"
+            selection = {"cache": "hit", "path": "/runs/split/a"}
+            cache = self.launcher._tokenization_cache
+            config = "model_name_or_path: org/model\nmodel_revision: " + "a" * 40 + "\n"
+            snapshot.write_text(config)
+            first = cache(snapshot, selection)
+            self.assertTrue(first.startswith("/root/.cache/huggingface/datasets/halo-maps/"))
+            snapshot.write_text(config + "learning_rate: 0.1\n")
+            self.assertEqual(cache(snapshot, selection), first)
+            self.assertNotEqual(cache(snapshot, dict(selection, path="b")), first)
+            snapshot.write_text(config + "tokenizer_subfolder: compat\n")
+            self.assertNotEqual(cache(snapshot, selection), first)
+            snapshot.write_text(config.replace("a" * 40, "main"))
+            self.assertIsNone(cache(snapshot, selection))
+
+    def test_mount_selects_only_declared_data_across_stages(self):
+        from posttrain import layout
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(layout, "REPO_ROOT", Path(tmp)), patch.object(
+            layout, "DATASETS_DIR", Path(tmp) / "posttrain/datasets"
+        ):
+            out = layout.DATASETS_DIR / "out"
+            out.mkdir(parents=True)
+            track = Mock()
+            track.config_path.side_effect = lambda name: Path(tmp) / name
+            for name in ("sft", "dpo", "unrelated"):
+                (out / f"{name}.jsonl").touch()
+                (Path(tmp) / name).write_text(f"dataset: [posttrain/datasets/out/{name}.jsonl]")
+            files = layout.training_files(track, "sft:dpo:")
+            self.assertEqual(files, [out / "dpo.jsonl", out / "sft.jsonl"])
+            (Path(tmp) / "sft").write_text("dataset: posttrain/datasets/out/../private.jsonl")
+            with self.assertRaises(ValueError):
+                layout.training_files(track, "sft")
 
     def test_omitted_limits_do_not_load_or_rewrite_data(self):
         self.assertIsNone(self.launcher._materialize_row_limits(Path("missing"), Path("missing"), "sft", "", ""))

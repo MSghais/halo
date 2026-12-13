@@ -25,10 +25,13 @@
 
 ### Held-out loss
 
-`test_size` holds one split out of the training file. Step 0 scores the checkpoint that
-initialized this training stage. The last evaluation scores the tuned checkpoint.
+Step 0 scores the initial checkpoint on the held-out split.
+{% if heldout.last_step is number and heldout.global_step is number -%}
+The last evaluation ran at step {{ heldout.last_step }} of {{ heldout.global_step }}.
+{% if heldout.last_step != heldout.global_step %}The final checkpoint was not evaluated on this split.{% endif %}
+{% endif %}
 
-| | Base | Tuned | Δ |
+| | Base | Last evaluation | Δ |
 | --- | ---: | ---: | ---: |
 | Loss | {{ heldout.base }} | {{ heldout.trained }} | {{ heldout.delta }} |
 {% endif %}

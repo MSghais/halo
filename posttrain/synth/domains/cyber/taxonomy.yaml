@@ -16,6 +16,20 @@ _cyber_evals: &cyber_evals
   - wmdp_cyber
 
 domains:
+  cyber_assessment:
+    language: en
+    mode: template
+    decontam_benchmarks: *cyber_evals
+    hub_family: cyber
+    hub_subset: assessment
+    default_topic: red_scope
+    default_task_type: worked_solution
+    default_answer_type: mcq
+    topics: [red_scope, blue_evidence]
+    caps:
+      per_topic: 40
+      per_difficulty: 80
+
   cyber:
     language: en
     mode: template
