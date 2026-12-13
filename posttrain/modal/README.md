@@ -62,8 +62,9 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
 | `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
 
 `--adapter` and `--mode` are the same flag (default `lora`); Modal writes `--adapter` into the
-composed recipe and the Hub repo name (`<student>-<domain>-<method>-<adapter>`). Preset is the
-row/step budget (or a method stack), not LoRA vs full. A stack scores the pinned base, the
+composed recipe and the Hub repo name (`<student>-<domain>-<method>-<adapter>`).
+Budget presets append `-smoke`, `-pilot` or `-full`, as in `qwen4-35b-a3b-cyber-sft-lora-pilot`.
+The experiment tag and `--split-preset` leave the name unchanged. A stack scores the pinned base, the
 first-stage checkpoint and the final standalone export on the same eval. It publishes that
 final export in one repo whose name and card record both stages. Explicit flags override
 preset values in either argument order. Budget presets select the domain eval spec and require
@@ -119,7 +120,7 @@ evaluates the checkpoint, then compares every matched seed. After that compariso
 a model card that leads with held-out loss and base-versus-tuned scores, then a Trackio
 training curve when logging was on, then training data and hyperparameters. Unless
 `HALO_HF_PUSH=0`, it uploads the checkpoint and that card to a private Hub repo named
-`<student>-<domain>` (for example `ministral3-8b-instruct-insurance`). Run from
+`<student>-<domain>-<method>-<adapter>[-<budget-preset>]`. Run from
 `posttrain/` after the one-time setup below:
 
 ```bash
@@ -503,7 +504,7 @@ Set these in the local shell:
 |---------|---------|--------|
 | `HALO_HF_PUSH` | `1` | `0` skips the push |
 | `HALO_HF_NAMESPACE` | token's user | Owner (user or org) of the repo |
-| `HALO_HF_REPO` | `<owner>/<student>-<domain>` | Exact repo id; later runs of the same pair add commits. Falls back to `halo-<run id>` when student or domain is missing |
+| `HALO_HF_REPO` | Generated from the recipe and budget preset | Overrides the entire repo ID. Later runs with the same ID add commits. Falls back to `halo-<run id>` when student or domain is missing |
 | `HALO_HF_PUBLIC` | `0` | `1` creates the repo public |
 
 ```bash

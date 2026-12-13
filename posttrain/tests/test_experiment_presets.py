@@ -155,6 +155,7 @@ class PresetCommandTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             launch = result.stdout.splitlines()[-1]
             self.assertIn("tracks/qwen/evals/cyber.yaml", launch)
+            self.assertIn(f"--budget-preset {name}", launch)
             self.assertIn(f"--max-steps {steps}", launch)
             self.assertIn(f"--train-limit {train} --heldout-limit {heldout} --eval-limit {limit}", launch)
 

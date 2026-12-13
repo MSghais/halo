@@ -206,6 +206,8 @@ def _publish_experiment_card(root: Path, state: dict) -> None:
     from posttrain.scripts.build_model_card import write_card_artifacts  # noqa: PLC0415 — jinja2 and huggingface_hub are the hub group
 
     train = dict(state["results"]["train"])
+    if preset := state["request"].get("budget_preset"):
+        train["budget_preset"] = preset
     stages = _stage_records(state)
     train["stages"] = [{"method": s["method"], "adapter": s["adapter"]} for s in stages]
     if stages:
@@ -543,6 +545,7 @@ def run(
     eval_limit: str = "",
     eval_tasks: str = "",
     tag: str = "",
+    budget_preset: str = "",
 ) -> None:
     """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id.
 
@@ -568,6 +571,8 @@ def run(
         raise ValueError("pass exactly one of --config or --stages")
     if not eval_spec:
         raise ValueError("pass --eval-spec for the experiment")
+    if budget_preset and (stages or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", budget_preset)):
+        raise ValueError("use a lowercase budget preset name for a single-stage experiment")
     if tag and not re.fullmatch(r"[a-zA-Z0-9._-]+", tag):
         raise ValueError("tag must be letters, digits, '.', '_' or '-'")
     trackio = trackio and not report_to_none
@@ -642,6 +647,7 @@ def run(
         "train_limit": train_limit,
         "heldout_limit": heldout_limit,
         "tag": tag or None,
+        **({"budget_preset": budget_preset} if budget_preset else {}),
     }
     if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
         raise ValueError("resume must be an experiment id")

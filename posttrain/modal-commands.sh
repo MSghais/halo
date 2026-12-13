@@ -481,6 +481,7 @@ fi
 [[ -z "$eval_limit" ]] || eval_args+=(--eval-limit "$eval_limit")
 [[ -z "$eval_tasks" ]] || eval_args+=(--eval-tasks "$eval_tasks")
 [[ -z "$tag" ]] || eval_args+=(--tag "$tag")
+[[ "$preset_kind" != budget ]] || eval_args+=(--budget-preset "$preset")
 if [[ "$command" == experiment || "$command" == baseline ]]; then
   if [[ -z "$eval_spec" ]]; then
     if [[ -f "tracks/$track/evals/$domain.yaml" ]]; then
