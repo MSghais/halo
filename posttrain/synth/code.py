@@ -16,7 +16,7 @@ from posttrain.synth.log import log
 from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import build_meta, domain_spec, flatten_meta_for_sidecar
 from posttrain.synth.sandbox import SandboxResult, run_python
-from posttrain.synth.teachers import RoleClients, prompt_hash
+from posttrain.synth.teachers import RoleClients, judge_reasoning_supports_final, prompt_hash
 from posttrain.synth.template import load_known_question_fingerprints
 from posttrain.synth.writer import RunWriter
 
@@ -35,7 +35,7 @@ _FORBIDDEN_NAMES = frozenset(
 GENERATOR_SYSTEM = "You write short Python functions for code-reasoning practice."
 SOLVER_SYSTEM = (
     "You predict what Python code returns by tracing it carefully, step by step. "
-    "At most 25 lines of reasoning. The last line MUST be exactly: Final: <Python literal>"
+    "Show the key intermediate values and how they produce the result in at most 25 lines. The last line MUST be exactly: Final: <Python literal>"
 )
 
 Runner = Callable[..., SandboxResult]
@@ -203,13 +203,26 @@ def generate_code(
             assistant, solver = roles.call("reasoning", msgs)
             teacher_names.add(solver["name"])
             check = check_predicted_output(assistant, gold_repr)
+            teachers = {"question": puzzle["teacher"], "reasoning": solver}
+            trace, _, last = assistant.strip().rpartition("\n")
+            if check["ok"] and (
+                not trace.strip() or not last.startswith("Final:") or extract_final(trace) is not None
+            ):
+                check.update(ok=False, detail="missing_trace")
+            if check["ok"] and cfg.limits.judge:
+                judge = judge_reasoning_supports_final(roles, question=question, assistant=assistant)
+                teachers["judge"] = judge.pop("teacher")
+                teacher_names.add(teachers["judge"]["name"])
+                check["judge"] = judge
+                if not judge["ok"]:
+                    check.update(ok=False, detail="unsupported_trace")
             log(f"{rid} sample={sample_i} {'KEEP' if check['ok'] else 'REJECT'} final={check['final']!r}")
             if not check["ok"]:
                 reject_reasons[str(check["detail"])] += 1
             side = {
                 "id": rid, "mode": "code", "domain": domain, "kept": check["ok"] and not wrote_train,
                 "sample": sample_i, "check": check,
-                "teachers": {"question": puzzle["teacher"], "reasoning": solver},
+                "teachers": teachers,
                 "source": {"generator": puzzle["teacher"]["name"]},
                 "prompt_hash": puzzle["prompt_hash"], "question": question, "gold": gold_repr,
                 "code": code, "call": call, "assistant": assistant,

@@ -25,6 +25,7 @@ class MathVerificationTests(unittest.TestCase):
                     seeds=[{"question": question, "gold": "85.39%"}],
                 )
             self.assertEqual(writer.train_path.read_text(), "")
+            self.assertTrue(json.loads(writer.sidecar_path.read_text())["id"].startswith("math-"))
             self.assertEqual(json.loads(writer.sidecar_path.read_text())["check"]["detail"], "incomplete_question")
         self.assertTrue(incomplete_question("Find the slope from the graph below."))
         self.assertFalse(incomplete_question("Calculate the slope through (1, 2) and (3, 5)."))

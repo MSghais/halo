@@ -241,7 +241,7 @@ def generate_template(
         question = strip_eq_markup(str(seed["question"]))
         gold = seed["gold"]
         seed["question"] = question
-        rid = seed.get("id") or seed_id_from_question(question)
+        rid = seed.get("id") or seed_id_from_question(question, prefix=domain[:4])
         seed["id"] = rid
         fp = user_fingerprint({"question": question})
         if fp in known:

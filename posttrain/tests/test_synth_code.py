@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from posttrain.synth.code import (
     build_solver_question,
@@ -109,7 +110,20 @@ class GenerateCodeTests(unittest.TestCase):
             side = [json.loads(line) for line in writer.sidecar_path.read_text().splitlines() if line]
         return summary, train, side, solver
 
-    def test_solver_never_sees_gold_and_wrong_then_right_is_kept(self):
+    @patch("posttrain.synth.code.judge_reasoning_supports_final")
+    def test_correct_value_needs_a_supported_trace(self, judge):
+        judge.return_value = {"ok": False, "teacher": {"name": "grader"}}
+        summary, train, side, _ = self._run(
+            [PUZZLE], ["Final: [2, 6]", "Double the even values.\nFinal: [2, 6]"], n=1, samples=2
+        )
+        self.assertEqual(train, [])
+        self.assertEqual(summary["reject_reasons"], {"missing_trace": 1, "unsupported_trace": 1})
+        self.assertFalse(side[1]["check"]["judge"]["ok"])
+        judge.assert_called_once()
+
+    @patch("posttrain.synth.code.judge_reasoning_supports_final")
+    def test_solver_never_sees_gold_and_wrong_then_right_is_kept(self, judge):
+        judge.return_value = {"ok": True, "teacher": {"name": "grader"}}
         summary, train, side, solver = self._run(
             [PUZZLE], ["guess\nFinal: [2, 4, 6]", "trace\nFinal: [2, 6]"], n=1, samples=2
         )
@@ -172,8 +186,8 @@ class GenerateCodeTests(unittest.TestCase):
     def test_broken_puzzles_are_retried_without_calling_the_solver(self):
         summary, train, side, solver = self._run(
             ["no code here", "```python\ndef f():\n    return 1/0\n```\nCall: f()", PUZZLE],
-            ["Final: [2, 6]"],
-            n=1, samples=1,
+            ["Double 1 and 3.\nFinal: [2, 6]"],
+            n=1, samples=1, no_judge=True,
         )
         self.assertEqual(summary["kept"], 1)
         self.assertEqual(len(solver.calls), 1)

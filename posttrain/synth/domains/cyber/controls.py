@@ -9,7 +9,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from posttrain.synth.label_seeds import clip, final_line, label_seed, lettered_options, take_in_turn
+from posttrain.synth.label_seeds import clip, label_seed, lettered_options, take_in_turn
 
 CONTROL_TASKS = ("family_choice", "control_choice", "enhancement_parent")
 
@@ -18,7 +18,7 @@ _STATEMENT_CHARS = 1100
 _RESPONSE_FORMAT = (
     'Quote a short exact phrase from the requirement and explain why it supports your choice. '
     'Use three lines:\nEvidence: <verbatim phrase>\nExplanation: <one sentence>\n'
-    + final_line("<letter>")
+    'Final: <letter>'
 )
 
 
@@ -77,7 +77,12 @@ def parse_controls(catalog: Mapping[str, Any]) -> tuple[Control, ...]:
 
 def _requirement(control: Control) -> str:
     # The requirement must not name the answer it asks for.
-    text = control.statement.replace(control.label, "[this control]")
+    reference = rf"(?<![\w-]){re.escape(control.label)}([a-z])?(?![\w-])"
+    text = re.sub(
+        reference,
+        lambda m: f"clause ({m[1]}) of this control" if m[1] else "[this control]",
+        control.statement,
+    )
     return clip(text, _STATEMENT_CHARS)
 
 
