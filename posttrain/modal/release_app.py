@@ -170,8 +170,23 @@ def _ensure_mistral3_lm() -> None:
     _MISTRAL3_LM_READY = True
 
 
+def _fault_external_tables(model) -> None:
+    """Pull mmap'd external-table pages into the host page cache before the first scored batch."""
+    from halo.models.external_tables import named_external_tables
+
+    page = 4096
+    for _name, table in named_external_tables(model):
+        for part in table.parts:
+            # One element per page; a full contiguous copy would allocate the table on the heap.
+            flat = part.reshape(-1)
+            if flat.numel():
+                stride = max(1, page // max(flat.element_size(), 1))
+                _ = flat[::stride].sum().item()
+
+
 def _qwen4_evaluator(args: dict, batch_size: str):
     """Use the same text tower, external n-gram table and tokenizer as Qwen4 SFT."""
+    import torch
     from halo.distributed.parallelism_config import ParallelismConfig
     from halo.model_loading.parallel.loader import load_distributed_model
     from halo.models.upstream.qwen4_processor import RELEASE_TOKENIZER_SUBFOLDER
@@ -189,7 +204,12 @@ def _qwen4_evaluator(args: dict, batch_size: str):
     )
     if args.get("peft"):
         model = PeftModel.from_pretrained(model, args["peft"], is_trainable=False)
-    return HFLM(pretrained=model.eval(), tokenizer=tokenizer, backend="causal", batch_size=batch_size)
+    model = model.eval()
+    _fault_external_tables(model)
+    if torch.cuda.is_available():
+        allocated_gib = torch.cuda.memory_allocated() / (1024**3)
+        print(f"qwen4 evaluator: cuda allocated {allocated_gib:.1f} GiB after load", flush=True)
+    return HFLM(pretrained=model, tokenizer=tokenizer, backend="causal", batch_size=batch_size)
 
 
 def _slug(s: str) -> str:
@@ -449,6 +469,7 @@ def _evaluate(
 
 _EVAL_RESOURCES = {
     "gpu": TRACK.gpu,
+    "cpu": 8,
     "memory": TRACK.memory,
     "timeout": 4 * 60 * 60,
     "volumes": {HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},

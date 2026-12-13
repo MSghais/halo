@@ -557,6 +557,7 @@ def remote_parse_config(
 
 @app.function(
     gpu=TRACK.gpu,
+    cpu=8,
     memory=TRACK.memory,
     timeout=6 * 60 * 60,
     volumes={
