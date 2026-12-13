@@ -23,6 +23,11 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --domain NAME               catalog domain (required for compose/parse/train/experiment/baseline)
   --method NAME               sft (default), dpo, kto, grpo/offline (alias: offline), teacher-distill
   --data SOURCE               catalog (default) or synth
+  --synth-data-used MODE      none (default), train or train-eval: add the domain's synth
+                              train.jsonl to the catalog (HF) mix. train: synth rows train only and
+                              held-out loss stays on catalog rows; train-eval: synth rows are split
+                              like every source, so held-out loss covers HF and synth (sft /
+                              teacher-distill with --data catalog; not with a stack preset)
   --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
                               for insurance, banking, admin, fr_regulated. Qwen and Inkling cyber support budget presets.
@@ -64,6 +69,8 @@ Examples:
   bash posttrain/modal-commands.sh train --domain math --lr 1e-4 --lora-r 8 --steps 10
   bash posttrain/modal-commands.sh experiment --domain math --eval-tasks gsm8k --steps 20
   bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
+  bash posttrain/modal-commands.sh experiment --domain code --synth-data-used train --steps 50
+  bash posttrain/modal-commands.sh train --domain code --synth-data-used train-eval --steps 50
   bash posttrain/modal-commands.sh experiment --domain math --steps 100 \
     --train-limit 1000 --heldout-limit 100 --eval-limit 50
   bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --domain math --dry-run
@@ -97,11 +104,12 @@ run() {
 }
 
 config_stem() {
-  local method_slug="${1//\//-}" adapter="$2"
+  local method_slug="${1//\//-}" adapter="$2" suffix=""
+  [[ "$synth_used" == none ]] || suffix="__synth-$synth_used"
   if [[ "$1" == teacher-distill ]]; then
-    printf 'generated/%s__%s__%s__%s__%s.yaml' "$student" "$domain" "$method_slug" "$teacher" "$adapter"
+    printf 'generated/%s__%s__%s__%s__%s%s.yaml' "$student" "$domain" "$method_slug" "$teacher" "$adapter" "$suffix"
   else
-    printf 'generated/%s__%s__%s__%s.yaml' "$student" "$domain" "$method_slug" "$adapter"
+    printf 'generated/%s__%s__%s__%s%s.yaml' "$student" "$domain" "$method_slug" "$adapter" "$suffix"
   fi
 }
 
@@ -136,6 +144,11 @@ prepare_method_data() {
         "run: python -m posttrain.synth.export --domain $domain"
       ;;
     *)
+      if [[ "$synth_used" != none ]]; then
+        require_synth_export \
+          "datasets/out/synth/${domain}/train.jsonl" \
+          "run synth generate for domain $domain"
+      fi
       if [[ "$data" == synth ]]; then
         require_synth_export \
           "datasets/out/synth/${domain}/train.jsonl" \
@@ -166,6 +179,7 @@ prepare_method_data() {
 compose_one() {
   local method="$1" data="$2" adapter="$3"
   local compose_args=(compose --method "$method" --student "$student" --domain "$domain" --data "$data" --adapter "$adapter")
+  [[ "$synth_used" == none ]] || compose_args+=(--synth-mix "$synth_used")
   if [[ -n "$teacher" ]]; then
     compose_args+=(--teacher "$teacher")
   fi
@@ -238,6 +252,7 @@ adapter=lora
 adapter_set=0
 teacher=""
 data=catalog
+synth_used=none
 steps=""
 preset=""
 split_preset=""
@@ -262,7 +277,7 @@ eval_args=()
 extra=()
 while (( $# )); do
   case "$1" in
-    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed)
+    --track|--student|--model|--domain|--method|--adapter|--mode|--teacher|--data|--steps|--eval-spec|--preset|--split-preset|--eval-tasks|--tag|--lr|--lora-r|--lora-alpha|--max-length|--epochs|--seed|--synth-data-used)
       [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail "$1 needs a value"
       case "$1" in
         --track) track="$2" ;;
@@ -272,6 +287,7 @@ while (( $# )); do
         --adapter|--mode) adapter="$2"; adapter_set=1 ;;
         --teacher) teacher="$2" ;;
         --data) data="$2" ;;
+        --synth-data-used) synth_used="$2" ;;
         --steps) steps="$2" ;;
         --split-preset) split_preset="$2" ;;
         --preset) preset="$2" ;;
@@ -381,6 +397,14 @@ if [[ "$method" == teacher-distill ]]; then
 else
   [[ -z "$teacher" ]] || fail "--teacher is only valid with --method teacher-distill"
 fi
+case "$synth_used" in
+  none) ;;
+  train|train-eval)
+    [[ "$data" == catalog && ( "$method" == sft || "$method" == teacher-distill ) ]] ||
+      fail "--synth-data-used $synth_used adds synth rows to the catalog mix; it needs --data catalog with sft or teacher-distill"
+    [[ "$command" != models && "$command" != domains ]] || fail "--synth-data-used applies to compose/parse/train/experiment/baseline" ;;
+  *) fail "unsupported --synth-data-used: $synth_used (expected none, train, or train-eval)" ;;
+esac
 if [[ "$data" == synth && ( "$method" == dpo || "$method" == grpo/offline ) ]]; then
   fail "--data synth is only for sft / teacher-distill; $method already uses its synth export"
 fi
@@ -455,6 +479,7 @@ if [[ -n "$preset" ]]; then
       "$preset" "$track" "$domain" "$steps" "$train_limit" "$heldout_limit" "$eval_limit"
   elif [[ "$preset_kind" == stack ]]; then
     [[ -z "$steps" ]] || fail "stack presets own per-stage steps; omit --steps"
+    [[ "$synth_used" == none ]] || fail "stack presets own their data; omit --synth-data-used"
     if [[ "$method" != sft || "$data" != catalog ]]; then
       fail "stack presets own methods and data; omit --method / --data"
     fi

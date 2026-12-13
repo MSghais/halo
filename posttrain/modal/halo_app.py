@@ -439,8 +439,52 @@ def _schedule_cyber_loss(snapshot: Path, max_steps: int, overrides: str | None) 
             YAML().dump(recipe, snapshot)
 
 
+def _hold_out_catalog_only(snapshot: Path, run_dir: Path, method: str, synth_dataset: str) -> dict:
+    """Fix the catalog sources' train/test split and load ``synth_dataset`` as a train-only source.
+
+    The snapshot then lists the fixed catalog split and the synth JSONL with ``test_size: null``,
+    so Halo trains on both and measures held-out loss on catalog rows only.
+    """
+    from halo.data.sources.loading import load_datasets_auto  # noqa: PLC0415 — supplied by the Halo image
+
+    yaml = YAML()
+    values = yaml.load(snapshot)
+    sources = [values["dataset"]] if isinstance(values["dataset"], str) else list(values["dataset"])
+    if synth_dataset not in sources:
+        raise ValueError(f"synth-mix train: {synth_dataset} is not in the recipe dataset {sources}")
+    catalog = [source for source in sources if source != synth_dataset]
+    test_size = values.get("test_size")
+    if not catalog or test_size is None or not 0 < test_size < 1:
+        raise ValueError("synth-mix train needs catalog sources and 0 < test_size < 1 in the recipe")
+    if values.get("dataset_ratio") is not None:
+        raise ValueError("synth-mix train does not support dataset_ratio; unset it in the recipe")
+    args_class = _halo_parser_dataclasses(method)[0]
+    fields = {
+        "conversation_field": values.get("conversation_field", getattr(args_class, "conversation_field", None)),
+        "template_columns": {
+            key: values.get(key, getattr(args_class, key, None))
+            for key in ("tools_field", "reasoning_effort_field")
+        },
+    }
+    os.chdir(REPO_ROOT)
+    datasets, preprocessed = load_datasets_auto(
+        catalog if len(catalog) > 1 else catalog[0], test_size, None, seed=values.get("seed", 42), **fields
+    )
+    if preprocessed:
+        raise ValueError("synth-mix train needs raw catalog datasets, not a tokenized one")
+    destination = run_dir / "catalog-split"
+    datasets.save_to_disk(str(destination))
+    values["dataset"] = [str(destination), synth_dataset]
+    values["test_size"] = None
+    yaml.dump(values, snapshot)
+    split = {name: len(datasets[name]) for name in ("train", "test")}
+    print(f"synth-mix train: catalog split {split}; {synth_dataset} trains only")
+    return {"catalog": catalog, "catalog_split": split, "synth_train_only": synth_dataset}
+
+
 def _materialize_row_limits(
     snapshot: Path, run_dir: Path | None, method: str, train_limit: str, heldout_limit: str,
+    fixed_split: bool = False,
 ) -> dict | None:
     """Warm capped local splits on CPU when run_dir is None, or bind them to a training snapshot."""
     if not train_limit and not heldout_limit:
@@ -460,6 +504,9 @@ def _materialize_row_limits(
     paths = [source] if isinstance(source, str) else source
     if len(paths) == 1 and (REPO_ROOT / paths[0] / "dataset_dict.json").is_file():
         split_files(REPO_ROOT / paths[0])
+        if test_size is not None:
+            raise ValueError("A fixed held-out split requires test_size: null")
+    elif fixed_split:
         if test_size is not None:
             raise ValueError("A fixed held-out split requires test_size: null")
     elif test_size is None or not 0 < test_size < 1:
@@ -648,7 +695,13 @@ def remote_launch(
         if not re.fullmatch(r"[0-9a-f]{40}", recipe["model_revision"] or ""):
             raise ValueError("sweep requires a pinned Hub model")
         YAML().dump(recipe, snapshot)
-    data_selection = _materialize_row_limits(snapshot, run_dir, method, train_limit, heldout_limit)
+    sidecar = _sidecar_meta(config_rel)
+    synth_mix = None
+    if sidecar.get("synth_mix") == "train":
+        synth_mix = _hold_out_catalog_only(snapshot, run_dir, method, sidecar["synth_dataset"])
+    data_selection = _materialize_row_limits(
+        snapshot, run_dir, method, train_limit, heldout_limit, fixed_split=synth_mix is not None
+    )
     launched_config = str(snapshot)
     env = dict(os.environ)
     token_cache = _tokenization_cache(snapshot, data_selection) if method == "sft" and not overrides else None
@@ -684,7 +737,6 @@ def remote_launch(
 
     if sweep_lrs:
         cmd = [sys.executable, "-m", "posttrain.lora_sweep", sweep_lrs, *cmd[3:]]
-    sidecar = _sidecar_meta(config_rel)
     meta = {
         "run_id": rid,
         "arm": arm,
@@ -696,6 +748,7 @@ def remote_launch(
         "config": config_rel,
         "config_snapshot": str(snapshot),
         "data_selection": data_selection,
+        "synth_mix": synth_mix or sidecar.get("synth_mix"),
         "tokenization_cache": token_cache,
         "sweep_lrs": sweep_lrs or None,
         "launched_config": launched_config,

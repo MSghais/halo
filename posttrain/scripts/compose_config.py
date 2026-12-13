@@ -58,6 +58,7 @@ if str(DATASETS_DIR) not in sys.path:
     sys.path.insert(0, str(DATASETS_DIR))
 
 from catalog_lib import (  # noqa: E402
+    as_list,
     domain_eval_benchmarks,
     load_catalog,
     load_ready_sidecar,
@@ -101,6 +102,9 @@ SYNTH_EXPORT_METHODS = {
 # Chat methods that may take --data synth → train.jsonl.
 MESSAGE_SYNTH_METHODS = frozenset({"sft", "teacher-distill"})
 DATA_SOURCES = ("catalog", "synth")
+# Add the domain's synth train.jsonl to the catalog mix: ``train`` keeps synth rows out of the
+# held-out split (Modal folds them into train), ``train-eval`` splits them like every source.
+SYNTH_MIXES = ("none", "train", "train-eval")
 
 
 def load_models(track: Track) -> dict:
@@ -117,11 +121,14 @@ def stem_for(
     method: str,
     teacher_id: str | None = None,
     adapter: str = "lora",
+    synth_mix: str = "none",
 ) -> str:
     parts = [student_id, domain, _method_slug(method)]
     if teacher_id:
         parts.append(teacher_id)
     parts.append(adapter)
+    if synth_mix != "none":
+        parts.append(f"synth-{synth_mix}")
     return "__".join(parts)
 
 
@@ -326,6 +333,7 @@ def compose_payload(
     track: Track,
     data: str = "catalog",
     adapter: str = "lora",
+    synth_mix: str = "none",
 ) -> tuple[dict, dict, str]:
     if method not in METHODS:
         raise ValueError(f"unsupported method: {method}; expected {METHODS}")
@@ -333,6 +341,13 @@ def compose_payload(
         raise ValueError(f"unsupported data source: {data!r}; expected {DATA_SOURCES}")
     if adapter not in ADAPTERS:
         raise ValueError(f"unsupported adapter: {adapter!r}; expected {ADAPTERS}")
+    if synth_mix not in SYNTH_MIXES:
+        raise ValueError(f"unsupported synth mix: {synth_mix!r}; expected {SYNTH_MIXES}")
+    if synth_mix != "none" and (data != "catalog" or method not in MESSAGE_SYNTH_METHODS):
+        raise ValueError(
+            f"--synth-mix {synth_mix} adds synth rows to a catalog mix; "
+            f"it needs --data catalog and one of {sorted(MESSAGE_SYNTH_METHODS)}"
+        )
 
     dom = _require_domain(catalog, domain_id)
     export_name = SYNTH_EXPORT_METHODS.get(method)
@@ -371,6 +386,10 @@ def compose_payload(
             )
     if not halo_dataset:
         raise ValueError(f"domain {domain_id!r} has empty resolved halo_dataset")
+    synth_dataset = None
+    if synth_mix != "none":
+        synth_dataset = resolve_synth_export(domain_id, "train")
+        halo_dataset = [*as_list(halo_dataset), synth_dataset]
 
     models = load_models(track)
     student = _require_student(models, student_id)
@@ -389,7 +408,7 @@ def compose_payload(
     elif teacher_id:
         raise ValueError("--teacher is only valid with --method teacher-distill")
 
-    stem = stem_for(student_id, domain_id, method, teacher_id, adapter)
+    stem = stem_for(student_id, domain_id, method, teacher_id, adapter, synth_mix)
     if recipe := student.get("sft_lora_recipe"):
         if (method, adapter) != ("sft", "lora"):
             raise ValueError(f"{student_id} supports only --method sft --adapter lora")
@@ -444,6 +463,8 @@ def compose_payload(
 
     if teacher is not None:
         cfg["teacher_model"] = teacher["model_name_or_path"]
+    if synth_mix == "train" and not 0 < (cfg.get("test_size") or 0) < 1:
+        raise ValueError("--synth-mix train needs 0 < test_size < 1 in the recipe for the catalog held-out split")
 
     evals = domain_eval_benchmarks(catalog, domain_id)
     meta = {
@@ -454,6 +475,8 @@ def compose_payload(
         "method": method,
         "adapter": adapter,
         "data": data,
+        "synth_mix": synth_mix,
+        "synth_dataset": rewrite_dataset_paths(synth_dataset, track) if synth_dataset else None,
         "halo_dataset": cfg["dataset"],
         "eval_benchmarks": evals,
         "tokenizer_family": student.get("tokenizer_family"),
@@ -625,6 +648,7 @@ def cmd_compose(args: argparse.Namespace) -> int:
             track=track,
             data=args.data,
             adapter=args.adapter,
+            synth_mix=args.synth_mix,
         )
     except (ValueError, FileNotFoundError) as e:
         print(e, file=sys.stderr)
@@ -740,6 +764,12 @@ def main(argv: list[str] | None = None) -> int:
         default="catalog",
         choices=DATA_SOURCES,
         help="catalog mix (default) or synth train.jsonl for sft / teacher-distill",
+    )
+    compose_p.add_argument(
+        "--synth-mix",
+        default="none",
+        choices=SYNTH_MIXES,
+        help="add synth train.jsonl to the catalog mix: train (training split only) or train-eval (both splits)",
     )
 
     matrix_p = sub.add_parser(

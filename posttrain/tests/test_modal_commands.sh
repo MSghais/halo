@@ -217,4 +217,19 @@ if grep -q '<compose>\|<modal>' "$MODAL_COMMAND_TEST_LOG"; then
   echo 'domain mismatch composed a recipe or called Modal' >&2
   exit 1
 fi
+
+for mode in train train-eval; do
+  bash "$HELPER" experiment --domain math --synth-data-used "$mode" --dry-run > "$TEST_DIR/synth-$mode" 2>&1
+  grep -q "compose .*--data catalog .*--synth-mix $mode" "$TEST_DIR/synth-$mode"
+  grep -q "generated/ministral3-8b-instruct__math__sft__lora__synth-$mode.yaml" "$TEST_DIR/synth-$mode"
+  grep -q 'would require datasets/out/synth/math/train.jsonl' "$TEST_DIR/synth-$mode"
+done
+for refused in "--method dpo --synth-data-used train" "--data synth --synth-data-used train" \
+  "--synth-data-used bogus" "--preset sft-dpo --synth-data-used train"; do
+  # shellcheck disable=SC2086
+  if bash "$HELPER" experiment --domain insurance $refused --dry-run > "$TEST_DIR/synth-refused" 2>&1; then
+    echo "--synth-data-used accepted $refused" >&2
+    exit 1
+  fi
+done
 echo 'Modal command routing checks passed.'
