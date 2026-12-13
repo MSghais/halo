@@ -9,29 +9,36 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
-- Best-use tracks: none yet
+- Best-use tracks: modal, openrouter, nebius
 - Team lead: @MSghais
-- Planned public fork branch: ft-nemotron
+- Branch of the public fork that holds the final code: ft-nemotron
 
 ## What changed and why
 
-The provisional target is Nemotron 3.5 Lightning. The training recipe, dataset and evaluation are still open.
+Provisional target is Nemotron 3.5 Lightning on the finance domain with Halo LoRA SFT via the
+shared posttrain workshop (`posttrain/tracks/nemotron/`).
 
 ## Result
 
-No measured comparison yet.
+Not measured yet. Leave `result` empty in `competition/submission.yaml` until a before/after
+eval on a frozen task.
 
 ## How to reproduce
 
-The evaluation command is pending.
+```bash
+bash posttrain/modal-commands.sh experiment --track nemotron --student nemotron-3.5-lightning --domain finance --method sft --adapter lora --preset pilot
+```
+
+Eval / config: `posttrain/tracks/nemotron/evals/finance-smoke.yaml`. Replace `run.command` with a short judge-facing eval after the
+measured run.
 
 ## What it builds on
 
-No third-party work listed yet.
+Halo's `examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-lora.yaml`.
 
 ## Limits
 
-The draft makes no claim about model quality.
+Draft publish fields only. No measured comparison yet. No final_review.
 
 ## Acknowledgment
 
