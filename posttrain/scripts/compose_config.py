@@ -25,7 +25,8 @@ Reads the track's models.yaml and configs/templates/, writes its configs/generat
 Does not launch Modal. Domains with halo_ready: false need a prepare sidecar
 (``datasets/prepare.py``) listing Hub messages datasets. Distill refuses
 tokenizer_family mismatch. ``--data synth`` for sft / teacher-distill reads
-``datasets/out/synth/<domain>/train.jsonl``. DPO and offline GRPO always read
+``datasets/out/synth/<domain>/train.jsonl``. ``--traces-mix domain`` adds the converted
+agent traces the domain lists under ``trace_sources``. DPO and offline GRPO always read
 ``datasets/out/synth/<domain>/{dpo,grpo_offline}.jsonl``
 (built by ``python -m posttrain.synth.export --domain <domain>``).
 """
@@ -63,6 +64,7 @@ from catalog_lib import (  # noqa: E402
     load_catalog,
     load_ready_sidecar,
     resolve_domain_halo_dataset,
+    resolve_domain_trace_dataset,
     resolve_prepared_halo_dataset,
 )
 
@@ -120,6 +122,8 @@ DATA_SOURCES = ("catalog", "synth")
 # Add the domain's synth train.jsonl to the catalog mix: ``train`` keeps synth rows out of the
 # held-out split (Modal folds them into train), ``train-eval`` splits them like every source.
 SYNTH_MIXES = ("none", "train", "train-eval")
+# Add the converted agent traces a domain lists under ``trace_sources`` to its catalog mix.
+TRACE_MIXES = ("none", "domain")
 
 
 def load_models(track: Track) -> dict:
@@ -137,6 +141,7 @@ def stem_for(
     teacher_id: str | None = None,
     adapter: str = "lora",
     synth_mix: str = "none",
+    traces_mix: str = "none",
 ) -> str:
     parts = [student_id, domain, _method_slug(method)]
     if teacher_id:
@@ -144,6 +149,8 @@ def stem_for(
     parts.append(adapter)
     if synth_mix != "none":
         parts.append(f"synth-{synth_mix}")
+    if traces_mix != "none":
+        parts.append("traces")
     return "__".join(parts)
 
 
@@ -349,6 +356,7 @@ def compose_payload(
     data: str = "catalog",
     adapter: str = "lora",
     synth_mix: str = "none",
+    traces_mix: str = "none",
 ) -> tuple[dict, dict, str]:
     if method not in METHODS:
         raise ValueError(f"unsupported method: {method}; expected {METHODS}")
@@ -361,6 +369,13 @@ def compose_payload(
     if synth_mix != "none" and (data != "catalog" or method not in MESSAGE_SYNTH_METHODS):
         raise ValueError(
             f"--synth-mix {synth_mix} adds synth rows to a catalog mix; "
+            f"it needs --data catalog and one of {sorted(MESSAGE_SYNTH_METHODS)}"
+        )
+    if traces_mix not in TRACE_MIXES:
+        raise ValueError(f"unsupported traces mix: {traces_mix!r}; expected {TRACE_MIXES}")
+    if traces_mix != "none" and (data != "catalog" or method not in MESSAGE_SYNTH_METHODS):
+        raise ValueError(
+            f"--traces-mix {traces_mix} adds agent traces to a catalog mix; "
             f"it needs --data catalog and one of {sorted(MESSAGE_SYNTH_METHODS)}"
         )
 
@@ -401,6 +416,10 @@ def compose_payload(
     if synth_mix != "none":
         synth_dataset = resolve_synth_export(domain_id, "train")
         halo_dataset = [*as_list(halo_dataset), synth_dataset]
+    trace_dataset: list[str] = []
+    if traces_mix == "domain":
+        trace_dataset = resolve_domain_trace_dataset(catalog, domain_id)
+        halo_dataset = [*as_list(halo_dataset), *trace_dataset]
 
     models = load_models(track)
     student = _require_student(models, student_id)
@@ -419,7 +438,7 @@ def compose_payload(
     elif teacher_id:
         raise ValueError("--teacher is only valid with --method teacher-distill")
 
-    stem = stem_for(student_id, domain_id, method, teacher_id, adapter, synth_mix)
+    stem = stem_for(student_id, domain_id, method, teacher_id, adapter, synth_mix, traces_mix)
     if recipe_path := student.get("sft_lora_recipe"):
         recipe = yaml.safe_load((REPO_ROOT / recipe_path).read_text(encoding="utf-8"))
         if recipe["model_name_or_path"] != student["model_name_or_path"]:
@@ -506,6 +525,8 @@ def compose_payload(
         "data": data,
         "synth_mix": synth_mix,
         "synth_dataset": rewrite_dataset_paths(synth_dataset, track) if synth_dataset else None,
+        "traces_mix": traces_mix,
+        "trace_dataset": rewrite_dataset_paths(trace_dataset, track),
         "halo_dataset": cfg["dataset"],
         "eval_benchmarks": evals,
         "tokenizer_family": student.get("tokenizer_family"),
@@ -656,6 +677,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         "halo_ready": dom.get("halo_ready"),
         "prepared": bool(prepared),
         "train_sources": dom.get("train_sources") or [],
+        "trace_sources": dom.get("trace_sources") or [],
         "eval_benchmarks": domain_eval_benchmarks(catalog, domain_id),
         "resolved_halo_dataset": resolved,
         "notes": dom.get("notes"),
@@ -678,6 +700,7 @@ def cmd_compose(args: argparse.Namespace) -> int:
             data=args.data,
             adapter=args.adapter,
             synth_mix=args.synth_mix,
+            traces_mix=args.traces_mix,
         )
     except (ValueError, FileNotFoundError) as e:
         print(e, file=sys.stderr)
@@ -799,6 +822,12 @@ def main(argv: list[str] | None = None) -> int:
         default="none",
         choices=SYNTH_MIXES,
         help="add synth train.jsonl to the catalog mix: train (training split only) or train-eval (both splits)",
+    )
+    compose_p.add_argument(
+        "--traces-mix",
+        default="none",
+        choices=TRACE_MIXES,
+        help="domain: add the converted agent traces the domain lists under trace_sources",
     )
 
     matrix_p = sub.add_parser(

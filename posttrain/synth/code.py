@@ -138,6 +138,36 @@ def check_predicted_output(assistant: str, gold_repr: str) -> dict[str, Any]:
     return {**base, "ok": ok, "verdict": "match" if ok else "mismatch", "detail": detail}
 
 
+def has_trace(assistant: str) -> bool:
+    """True when steps precede a single ``Final:`` line that closes the reply."""
+    trace, _, last = assistant.strip().rpartition("\n")
+    return bool(trace.strip()) and last.startswith("Final:") and extract_final(trace) is None
+
+
+def validate_code_release(train: Sequence[Mapping[str, Any]], sidecar: Sequence[Mapping[str, Any]]) -> None:
+    """Raise ValueError unless every train row is a kept attempt that traces to the executed value."""
+    kept = {
+        (str(a.get("id") or ""), str(a.get("question") or ""), str(a.get("assistant") or "")): a
+        for a in sidecar if a.get("kept")
+    }
+    errors = []
+    for row in train:
+        rid = str(row.get("id") or "")
+        user, assistant = (str(turn.get("content") or "") for turn in row["messages"])
+        attempt = kept.get((rid, user, assistant))
+        if attempt is None:
+            errors.append(f"{rid}: no matching kept sidecar attempt")
+        elif not check_predicted_output(assistant, str(attempt.get("gold") or ""))["ok"]:
+            errors.append(f"{rid}: Final does not equal the executed value")
+        elif not has_trace(assistant):
+            errors.append(f"{rid}: Final answer without a trace")
+    if errors:
+        raise ValueError(
+            "code release validation failed: " + "; ".join(errors[:10])
+            + ". Drop these rows and publish the reviewed set with --replace."
+        )
+
+
 def _draw_puzzle(
     roles: RoleClients, *, rng: random.Random, spec: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -204,10 +234,7 @@ def generate_code(
             teacher_names.add(solver["name"])
             check = check_predicted_output(assistant, gold_repr)
             teachers = {"question": puzzle["teacher"], "reasoning": solver}
-            trace, _, last = assistant.strip().rpartition("\n")
-            if check["ok"] and (
-                not trace.strip() or not last.startswith("Final:") or extract_final(trace) is not None
-            ):
+            if check["ok"] and not has_trace(assistant):
                 check.update(ok=False, detail="missing_trace")
             if check["ok"] and cfg.limits.judge:
                 judge = judge_reasoning_supports_final(roles, question=question, assistant=assistant)

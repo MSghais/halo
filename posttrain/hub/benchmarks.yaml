@@ -458,7 +458,6 @@ benchmarks:
     split: test
     task: null
     reason: "10 Harbor accounting tasks (instruction + files); no driver in modal/agent_eval_app.py yet; ::evaluate skips"
-    harness: harbor
     metric: null
     task_type: agent
   critpt:

@@ -346,6 +346,7 @@ def _run_stack(
     rerun_baseline: bool,
     train_limit: str,
     heldout_limit: str,
+    nproc: int,
 ) -> None:
     stamp = f"{TRACK.name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     tag = request.get("tag") or ""
@@ -434,6 +435,7 @@ def _run_stack(
             max_steps=0,
             train_limit=train_limit,
             heldout_limit=heldout_limit,
+            nproc=nproc,
         )
         merged = _call(
             root,
@@ -472,6 +474,7 @@ def _run_stack(
             max_steps=0,
             train_limit=train_limit,
             heldout_limit=heldout_limit,
+            nproc=nproc,
         )
 
     if stage in {"all", "evaluate"}:
@@ -541,6 +544,7 @@ def run(
     eval_tasks: str = "",
     tag: str = "",
     budget_preset: str = "",
+    nproc: int = 1,
 ) -> None:
     """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id.
 
@@ -548,7 +552,10 @@ def run(
     ``{config, method, max_steps}`` objects for SFT/distill then DPO/offline GRPO.
     The baseline of a pinned base model is read from the runs volume when an earlier run
     evaluated it with the same settings and evaluator; ``--rerun-baseline`` evaluates it again.
+    ``--nproc`` is the training launch's process count (8 for an EP8 student).
     """
+    if nproc < 1:
+        raise ValueError("nproc must be a positive integer")
     started = os.environ.get("POSTTRAIN_DEPLOY_START")
     if started:
         elapsed = datetime.now(UTC).timestamp() - int(started)
@@ -606,6 +613,7 @@ def run(
             "train_limit": train_limit,
             "heldout_limit": heldout_limit,
             "tag": tag or None,
+            **({"nproc": nproc} if nproc > 1 else {}),
         }
         if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
             raise ValueError("resume must be an experiment id")
@@ -622,6 +630,7 @@ def run(
             rerun_baseline=rerun_baseline,
             train_limit=train_limit,
             heldout_limit=heldout_limit,
+            nproc=nproc,
         )
         return
 
@@ -643,6 +652,7 @@ def run(
         "heldout_limit": heldout_limit,
         "tag": tag or None,
         **({"budget_preset": budget_preset} if budget_preset else {}),
+        **({"nproc": nproc} if nproc > 1 else {}),
     }
     if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
         raise ValueError("resume must be an experiment id")
@@ -718,6 +728,7 @@ def run(
             max_steps=0,
             train_limit=train_limit,
             heldout_limit=heldout_limit,
+            nproc=nproc,
         )
     if stage in {"all", "evaluate"}:
         if "train" not in state["results"]:
