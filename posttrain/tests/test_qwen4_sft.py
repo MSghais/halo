@@ -1,8 +1,9 @@
 """Check the Qwen4 recipe and Modal resource selection without launching a job."""
 
 import unittest
+from unittest.mock import patch
 
-from posttrain.experiments import load_eval_spec
+from posttrain.experiments import load_eval_spec, stack_method_refusal
 from posttrain.layout import load_track
 from posttrain.scripts.compose_config import compose_payload, load_catalog
 
@@ -32,6 +33,38 @@ class Qwen4SftTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "only"):
             compose_payload(**args, adapter="full")
 
+    def test_recipe_stage2_keeps_qwen4_model_settings(self):
+        student = "qwen4-35b-a3b"
+        track = load_track("qwen", student=student)
+        catalog = load_catalog()
+        export = "posttrain/datasets/out/synth/cyber/kto.jsonl"
+        with (
+            patch("posttrain.scripts.compose_config.resolve_synth_export", return_value=export),
+            patch("posttrain.scripts.compose_config.count_kto_labels", return_value=(10, 2)),
+        ):
+            kto, _, _ = compose_payload(
+                method="kto", domain_id="cyber", student_id=student, teacher_id=None,
+                catalog=catalog, track=track, data="synth", adapter="lora",
+            )
+            grpo, _, _ = compose_payload(
+                method="grpo/offline", domain_id="cyber", student_id=student, teacher_id=None,
+                catalog=catalog, track=track, data="synth", adapter="lora",
+            )
+        for cfg in (kto, grpo):
+            self.assertEqual(cfg["model_name_or_path"], "Qwen/Qwen4-35B-A3B")
+            self.assertTrue(cfg["text_only_model"])
+            self.assertEqual(cfg["tokenizer_subfolder"], "tokenizer-compat")
+            self.assertEqual(cfg["attn_implementation"], "sdpa")
+            self.assertEqual(cfg["moe_balancing"], "none")
+            self.assertEqual(cfg["lora_r"], 32)
+            self.assertEqual(cfg["lora_alpha"], 64)
+            self.assertIn("in_proj_b", cfg["lora_target_modules"])
+            self.assertNotIn("conversation_field", cfg)
+        self.assertEqual(kto["desirable_weight"], 1.0)
+        self.assertEqual(kto["undesirable_weight"], 5.0)
+        self.assertIsNone(stack_method_refusal(1, "kto"))
+        self.assertIn("kto", stack_method_refusal(1, "sft"))
+
 
 class CyberExportTest(unittest.TestCase):
     def test_partial_or_stale_export(self):
@@ -56,3 +89,45 @@ class CyberExportTest(unittest.TestCase):
                 sidecar.write_text(json.dumps({**meta, **change}))
                 with self.assertRaises(ValueError):
                     check_full_messages(entry, root)
+
+
+class CyberPreferenceExportTest(unittest.TestCase):
+    def test_cyber_export_sums_subdomain_sidecars(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from posttrain.synth.export import CYBER_PREFERENCE_DOMAINS, export_cyber_preferences
+
+        def attempt(rid, sample, assistant, ok):
+            return {
+                "id": rid, "sample": sample, "question": "which control?",
+                "gold": "AC-1", "assistant": assistant, "kept": ok,
+                "check": {"ok": ok}, "domain": "cyber_cve",
+            }
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index, name in enumerate(CYBER_PREFERENCE_DOMAINS):
+                folder = root / name
+                folder.mkdir()
+                rows = [
+                    attempt(f"{name}-1", 0, "Final: no", False),
+                    attempt(f"{name}-1", 1, "Final: AC-1", True),
+                ]
+                if index == 0:
+                    rows.append(attempt(f"{name}-2", 0, "Final: AC-1", True))
+                (folder / "sidecar.jsonl").write_text(
+                    "".join(json.dumps(row) + "\n" for row in rows)
+                )
+            summary = export_cyber_preferences(root)
+            self.assertEqual(summary["folders"]["cyber_cve"]["kto_true"], 2)
+            self.assertEqual(summary["folders"]["cyber_cve"]["kto_false"], 1)
+            self.assertEqual(summary["folders"]["cyber_cve"]["grpo_groups"], 1)
+            self.assertEqual(summary["folders"]["cyber_attack"]["grpo_groups"], 1)
+            kto = (root / "cyber" / "kto.jsonl").read_text().strip().splitlines()
+            grpo = (root / "cyber" / "grpo_offline.jsonl").read_text().strip().splitlines()
+            self.assertEqual(len(kto), 9)
+            self.assertEqual(len(grpo), 4)
+            self.assertEqual(summary["exports"]["kto"]["n_true"], 5)
+            self.assertEqual(summary["exports"]["kto"]["n_false"], 4)

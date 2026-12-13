@@ -29,6 +29,9 @@ def merge_or_copy_checkpoint(run_dir: Path, *, base_revision: str | None = None)
 
     An adapter merges into its Hub (or prior) base once under ``run_dir/merged/``.
     A full fine-tune checkpoint is returned as saved.
+
+    Qwen4 text-only adapters use the in-memory merge (no ``--streaming``). Streaming
+    refuses ``text_only_model`` adapters over the composite base.
     """
     model_dir = find_model_dir(run_dir / "output")
     adapter_cfg = model_dir / "adapter_config.json"

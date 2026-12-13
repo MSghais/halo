@@ -36,6 +36,12 @@ def _attempt_errors(attempt: Mapping[str, Any]) -> list[str]:
     return errors
 
 
+def _filtered_out(attempt: Mapping[str, Any]) -> bool:
+    """True when ``synth.filter`` removed the attempt: no export or train row carries it."""
+    check = attempt.get("check") or {}
+    return check.get("decontam", {}).get("ok") is False or check.get("student", {}).get("keep_band") is False
+
+
 def validate_template_release(
     domain: str,
     train: Sequence[Mapping[str, Any]],
@@ -79,7 +85,12 @@ def validate_template_release(
 
     by_id = group_by_id(checked)
     seen: set[str] = set()
-    errors = [error for row in checked if row.get("kept") for error in _attempt_errors(row)]
+    train_ids = {str(row.get("id") or "") for row in train}
+    errors = [
+        error for row in checked
+        if row.get("kept") and (str(row.get("id") or "") in train_ids or not _filtered_out(row))
+        for error in _attempt_errors(row)
+    ]
     for row in train:
         rid = str(row.get("id") or "")
         messages = row.get("messages")

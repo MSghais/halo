@@ -10,13 +10,17 @@ from pathlib import Path
 
 import yaml
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from posttrain.experiments import STACK_FIRST_METHODS, STACK_SECOND_METHODS, stack_method_refusal
+
 POSTTRAIN_DIR = Path(__file__).resolve().parents[1]
 
 _BUDGET_FIELDS = ("steps", "train_limit", "heldout_limit", "eval_limit")
 _STACK_SHARED = ("train_limit", "heldout_limit", "eval_limit", "adapter", "stages")
 _STAGE_REQUIRED = ("method", "data", "steps")
-_FIRST_METHODS = frozenset({"sft", "teacher-distill"})
-_SECOND_METHODS = frozenset({"dpo", "grpo/offline"})
 _ADAPTERS = frozenset({"lora", "qlora", "full"})
 _DATA_SOURCES = frozenset({"catalog", "synth"})
 
@@ -78,10 +82,9 @@ def _validate_stage(index: int, stage: object, *, default_adapter: str) -> dict:
     method = stage["method"]
     data = stage["data"]
     steps = stage["steps"]
-    if method not in _FIRST_METHODS | _SECOND_METHODS:
-        raise ValueError(
-            f"stages[{index}].method must be sft, teacher-distill, dpo, or grpo/offline"
-        )
+    if method not in STACK_FIRST_METHODS | STACK_SECOND_METHODS:
+        allowed = ", ".join(sorted(STACK_FIRST_METHODS | STACK_SECOND_METHODS))
+        raise ValueError(f"stages[{index}].method must be one of {allowed}")
     if data not in _DATA_SOURCES:
         raise ValueError(f"stages[{index}].data must be catalog or synth")
     if type(steps) is not int or steps < 0:
@@ -105,10 +108,9 @@ def _validate_stack(name: str, budget: dict) -> dict:
     if not isinstance(stages_raw, list) or len(stages_raw) != 2:
         raise ValueError(f"stack preset {name!r} must declare exactly two stages")
     stages = [_validate_stage(i, stage, default_adapter=adapter) for i, stage in enumerate(stages_raw)]
-    if stages[0]["method"] not in _FIRST_METHODS:
-        raise ValueError("first stage method must be sft or teacher-distill")
-    if stages[1]["method"] not in _SECOND_METHODS:
-        raise ValueError("second stage method must be dpo or grpo/offline")
+    for index, stage in enumerate(stages):
+        if message := stack_method_refusal(index, stage["method"]):
+            raise ValueError(message)
     for stage in stages:
         if "sdpg" in stage or stage["method"] == "grpo/online":
             raise ValueError("online GRPO / OPD stages are not supported yet")
