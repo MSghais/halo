@@ -13,7 +13,7 @@ class CyberMixTest(unittest.TestCase):
     def test_budget_and_duplicate_prompts(self):
         def conversations(name, *_):
             for prompt in ("One", " two ", "Three", "TWO"):
-                yield [{"role": "user", "content": prompt}, {"role": "assistant", "content": name}]
+                yield {"messages": [{"role": "user", "content": prompt}, {"role": "assistant", "content": name}]}
 
         with patch.object(mix, "conversations", conversations):
             budgets = {"cyber_controls": 2, "cyber_attack": 1}

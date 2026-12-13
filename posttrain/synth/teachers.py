@@ -214,6 +214,7 @@ def run_template_chain(
                 "You write a concise, complete worked solution for a STEM problem. "
                 "Use only necessary equations, substitutions and unit conversions. "
                 "Do not repeat the question or add redundant explanations. "
+                "Show the steps that reach the answer before the Final: line, also for a multiple-choice question. "
                 "The last line MUST be exactly: Final: <answer> "
                 "using plain text only (digits, e-notation, units; no LaTeX)."
             ),

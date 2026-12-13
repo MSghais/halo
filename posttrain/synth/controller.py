@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from posttrain.synth.check import check_template_answer, extract_final
+from posttrain.synth.check import check_template_answer, extract_final, is_bare_final
 from posttrain.synth.config import ModelSpec, SynthConfig, resolve_independent_teacher, resolve_teacher_pool
 from posttrain.synth.difficulty import student_band
 from posttrain.synth.domains.math.verification import check_math_answer
@@ -158,6 +158,11 @@ def gate_template_row(
         check = {**check, "detail": "source_gold_conflict", "ok": False}
         return assistant, teachers, phash, check, hinted, _controller_meta(steps)
 
+    if is_bare_final(assistant):
+        # A matching letter with no steps teaches guessing; refuse it before paying for a judge.
+        check = {**check, "detail": "missing_reasoning", "ok": False}
+        return assistant, teachers, phash, check, hinted, _controller_meta(steps)
+
     if check.get("verdict") == "unverifiable" and not use_judge:
         check = {**check, "detail": "unverifiable_no_judge", "ok": False}
         return assistant, teachers, phash, check, hinted, _controller_meta(steps)
@@ -194,6 +199,8 @@ def gate_template_row(
                 )
                 if check.get("verdict") == "mismatch":
                     check = {**check, "detail": "gold_mismatch_after_revise", "ok": False}
+                elif is_bare_final(assistant):
+                    check = {**check, "detail": "missing_reasoning", "ok": False}
                 elif check.get("verdict") == "unverifiable" and not use_judge:
                     check = {**check, "detail": "unverifiable_no_judge", "ok": False}
                 else:

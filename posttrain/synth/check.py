@@ -88,6 +88,13 @@ def extract_final(text: str) -> str | None:
     return matches[-1].group(1).strip()
 
 
+def is_bare_final(text: str) -> bool:
+    """True when ``text`` holds a ``Final:`` line and nothing else: an answer with no steps."""
+    if extract_final(text) is None:
+        return False
+    return not re.search(r"\w", FINAL_ANY_RE.sub("", text or ""))
+
+
 def parse_leading_number(text: str) -> float | None:
     """First number in ``text`` after light LaTeX cleanup, including ``a x 10^b`` forms."""
     cleaned = normalize_answer(text)
