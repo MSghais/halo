@@ -76,8 +76,15 @@ class SplitsTest(unittest.TestCase):
         self.assertEqual(records["a"]["role"], "eval")
         self.assertEqual(records["b"]["role"], "drop")  # failed its generation check
         self.assertEqual(records["c"]["role"], "drop")  # judge rejected
-        self.assertEqual(records["d"]["role"], "drop")  # classifier puts it in another domain
+        self.assertEqual(records["d"]["role"], "eval")  # confidently another known domain: relabeled
+        self.assertEqual((records["d"]["label"], records["d"]["generated_for"]), ("finance", "audit"))
         self.assertEqual(records["e"]["role"], "train")  # no comparable gold: never eval
+
+    def test_unsure_or_other_verdict_is_not_relabeled(self):
+        pairs = [row("a", "audit", "Which assertion does a cutoff test address?"),
+                 row("b", "audit", "Which marketing mix element is price?")]
+        records = assign_roles(pairs, [verdict("finance", 0.7), verdict("other", 0.99)], 0.999)
+        self.assertEqual([(r["label"], r["role"]) for r in records], [("audit", "drop"), ("audit", "drop")])
 
     def test_not_self_contained_and_low_confidence_stay_out_of_eval(self):
         pairs = [row("a", "cyber_advisory", "What is the CVSS score of WEB-1?"), row("b", "finance", "NPV?")]

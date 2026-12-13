@@ -7,6 +7,7 @@ filter matches the same overlap rule as catalog train/eval checks.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -152,6 +153,29 @@ def _row_matches_benchmark(benchmark_id: str, row: Mapping[str, Any], spec: Mapp
     return True
 
 
+def _cybermetric_questions(spec: Mapping[str, Any]) -> list[str]:
+    """Read questions from a CyberMetric JSON file. datasets cannot load that layout."""
+    from huggingface_hub import hf_hub_download  # noqa: PLC0415
+
+    config = str(spec.get("config") or "")
+    hf = str(spec.get("hf_dataset") or "")
+    if not config or not hf:
+        raise ValueError("cybermetric benchmark needs hf_dataset and config")
+    path = hf_hub_download(hf, f"{config}.json", repo_type="dataset")
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    questions = payload.get("questions") if isinstance(payload, dict) else None
+    if not isinstance(questions, list):
+        raise ValueError(f"{config}.json has no questions list")
+    texts: list[str] = []
+    for row in questions:
+        if not isinstance(row, dict):
+            continue
+        text = str(row.get("question") or "").strip()
+        if text:
+            texts.append(text)
+    return texts
+
+
 def load_hub_benchmark_texts(
     benchmark_id: str,
     spec: Mapping[str, Any],
@@ -159,6 +183,11 @@ def load_hub_benchmark_texts(
     max_rows: int | None = None,
 ) -> list[str]:
     """Stream question texts from a Hub dataset named in benchmarks.yaml."""
+    if benchmark_id.startswith("cybermetric_"):
+        texts = _cybermetric_questions(spec)
+        if max_rows is not None:
+            return texts[:max_rows]
+        return texts
     hf = spec.get("hf_dataset")
     if not hf:
         return []

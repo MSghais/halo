@@ -89,3 +89,45 @@ class CyberExportTest(unittest.TestCase):
                 sidecar.write_text(json.dumps({**meta, **change}))
                 with self.assertRaises(ValueError):
                     check_full_messages(entry, root)
+
+
+class CyberPreferenceExportTest(unittest.TestCase):
+    def test_cyber_export_sums_subdomain_sidecars(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from posttrain.synth.export import CYBER_PREFERENCE_DOMAINS, export_cyber_preferences
+
+        def attempt(rid, sample, assistant, ok):
+            return {
+                "id": rid, "sample": sample, "question": "which control?",
+                "gold": "AC-1", "assistant": assistant, "kept": ok,
+                "check": {"ok": ok}, "domain": "cyber_cve",
+            }
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index, name in enumerate(CYBER_PREFERENCE_DOMAINS):
+                folder = root / name
+                folder.mkdir()
+                rows = [
+                    attempt(f"{name}-1", 0, "Final: no", False),
+                    attempt(f"{name}-1", 1, "Final: AC-1", True),
+                ]
+                if index == 0:
+                    rows.append(attempt(f"{name}-2", 0, "Final: AC-1", True))
+                (folder / "sidecar.jsonl").write_text(
+                    "".join(json.dumps(row) + "\n" for row in rows)
+                )
+            summary = export_cyber_preferences(root)
+            self.assertEqual(summary["folders"]["cyber_cve"]["kto_true"], 2)
+            self.assertEqual(summary["folders"]["cyber_cve"]["kto_false"], 1)
+            self.assertEqual(summary["folders"]["cyber_cve"]["grpo_groups"], 1)
+            self.assertEqual(summary["folders"]["cyber_attack"]["grpo_groups"], 1)
+            kto = (root / "cyber" / "kto.jsonl").read_text().strip().splitlines()
+            grpo = (root / "cyber" / "grpo_offline.jsonl").read_text().strip().splitlines()
+            self.assertEqual(len(kto), 9)
+            self.assertEqual(len(grpo), 4)
+            self.assertEqual(summary["exports"]["kto"]["n_true"], 5)
+            self.assertEqual(summary["exports"]["kto"]["n_false"], 4)

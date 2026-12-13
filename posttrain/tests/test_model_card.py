@@ -248,6 +248,19 @@ class ModelCardTests(unittest.TestCase):
             self.assertLessEqual(len(long_name), 96)
             self.assertTrue(long_name.endswith(f"-{preset}"))
 
+    def test_data_sources_separate_hub_repos(self):
+        meta = {"student_id": "ministral3-8b-instruct", "domain": "cyber", "method": "sft", "adapter": "lora"}
+        names = {
+            hub_repo_name(dict(meta, data_source=source, budget_preset="smoke"))
+            for source in (None, "synth-only", "hf-synth-train", "hf-synth-train-eval")
+        }
+        self.assertEqual(names, {
+            "ministral3-8b-instruct-cyber-sft-lora-smoke",
+            "ministral3-8b-instruct-cyber-sft-lora-synth-only-smoke",
+            "ministral3-8b-instruct-cyber-sft-lora-hf-synth-train-smoke",
+            "ministral3-8b-instruct-cyber-sft-lora-hf-synth-train-eval-smoke",
+        })
+
     def test_hub_slug_includes_method_and_adapter(self):
         self.assertEqual(
             hub_repo_name({"student_id": "ministral3-8b-instruct", "domain": "insurance", "run_id": "x@y"}),
