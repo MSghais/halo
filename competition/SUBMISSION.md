@@ -4,32 +4,43 @@
 
 - Track: ft-inkling
 - Model: thinkingmachines/Inkling-2-Mini
+- Category (optimization tracks): n/a
+- Reference row (optimization tracks): n/a
+- Best-use tracks: modal, openrouter, nebius
 - Team lead: @MSghais
-- Planned public fork branch: ft-inkling (publication pending)
-- Best-use tracks: none selected
+- Branch of the public fork that holds the final code: ft-inkling
 
 ## What changed and why
 
-The first experiment will use Halo LoRA supervised fine-tuning on cybersecurity
-examples. We plan to compare the base and adapted models on held-out decisions
-about access control, patch priority and recovery.
+The first experiment uses Halo LoRA supervised fine-tuning on cybersecurity
+examples. The goal is to compare the base and adapted models on held-out
+decisions about access control, patch priority and recovery.
 
 ## Result
 
-No before-and-after scores are available yet.
+No before-and-after scores are available yet. Leave `result` empty until a
+measured eval on the frozen cyber task.
 
 ## How to reproduce
 
-The training recipe and evaluation command are pending verification.
+```bash
+bash posttrain/modal-commands.sh experiment \
+  --track inkling --student inkling2-mini \
+  --domain cyber --method sft --adapter lora --preset pilot
+```
+
+Eval spec: `posttrain/tracks/inkling/evals/cyber.yaml`. Replace `run.command`
+with a short judge-facing eval after the measured run.
 
 ## What it builds on
 
-The starting recipe is Halo's `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`.
-Dataset sources and other reused work remain to be confirmed.
+Halo's `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`. Dataset sources
+and other reused work remain to be confirmed.
 
 ## Limits
 
-Accounting and finance are planned experiments. No results are claimed for them.
+Draft publish fields only. Accounting and finance are planned experiments. No
+results are claimed. No final_review.
 
 ## Acknowledgment
 
