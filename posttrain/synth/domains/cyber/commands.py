@@ -1,4 +1,5 @@
-"""Cyber seed commands: ``synth cve`` (NVD records) and ``synth catalog`` (ATT&CK, SP 800-53)."""
+"""Cyber seed commands: ``synth cve`` (NVD records), ``synth catalog`` (ATT&CK, SP 800-53),
+``synth advisory`` (CISA ICS advisories by web search) and ``synth assessment``."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from typing import Any
 
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.domains import SeedCommand
+from posttrain.synth.domains.cyber.advisory import ADVISORY_TASKS, build_advisory_seeds, search_ics_advisories
 from posttrain.synth.domains.cyber.assessment import build_assessments
 from posttrain.synth.domains.cyber.cve import CVE_TASKS, build_cve_seeds
 from posttrain.synth.domains.cyber.nvd import open_nvd_client
@@ -71,6 +73,27 @@ def fetch_assessments(args: argparse.Namespace, cfg: SynthConfig) -> tuple[list[
     return seeds, "Fictional control reviews using NIST SP 800-53 and the NIST glossary via Tavily"
 
 
+def _advisory_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--tasks", default=",".join(ADVISORY_TASKS), help=f"comma list from {','.join(ADVISORY_TASKS)}")
+    parser.add_argument("--per-query", type=int, default=10, help="search results kept per taxonomy query")
+    parser.add_argument("--offline", action="store_true", help="read searches and pages from the cache only")
+
+
+def fetch_advisory_seeds(args: argparse.Namespace, cfg: SynthConfig) -> tuple[list[dict[str, Any]], str]:
+    """Seeds from the CISA ICS advisories the domain's taxonomy queries find, and a provenance note."""
+    spec = domain_spec(args.domain)
+    queries, domains = spec.get("search_queries") or [], spec.get("search_domains") or []
+    if not queries or not domains:
+        raise ValueError(f"domain {args.domain!r} needs taxonomy search_queries and search_domains for synth advisory")
+    client = open_client(offline=args.offline)
+    advisories = search_ics_advisories(client, queries, domains=domains, per_query=args.per_query)
+    tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
+    seeds = build_advisory_seeds(advisories, n=cfg.limits.n, seed=cfg.limits.seed, tasks=tasks)
+    vulns = sum(len(a.vulns) for a in advisories)
+    log(f"advisory: {len(advisories)} advisories, {vulns} v3.1 weaknesses → {len(seeds)} seeds; Tavily usage={client.usage}")
+    return seeds, f"CISA ICS advisories via Tavily on {', '.join(domains)} (us-gov-public-domain)"
+
+
 SEED_COMMANDS = (
     SeedCommand(
         name="assessment",
@@ -85,6 +108,13 @@ SEED_COMMANDS = (
         default_domain="cyber_cve",
         add_arguments=_cve_arguments,
         fetch_seeds=fetch_cve_seeds,
+    ),
+    SeedCommand(
+        name="advisory",
+        help="CISA ICS advisories found by web search: program-read CVSS v3.1 score and CWE gold",
+        default_domain="cyber_advisory",
+        add_arguments=_advisory_arguments,
+        fetch_seeds=fetch_advisory_seeds,
     ),
     SeedCommand(
         name="catalog",

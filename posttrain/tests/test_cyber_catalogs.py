@@ -274,7 +274,7 @@ class WiringTests(unittest.TestCase):
 
     def test_every_cyber_subset_is_in_one_family(self):
         subsets = {spec["hub_subset"] for name, spec in load_taxonomy()["domains"].items() if name.startswith("cyber_")}
-        self.assertEqual(subsets, {"cve", "attack", "controls", "assessment"})
+        self.assertEqual(subsets, {"cve", "attack", "controls", "assessment", "advisory"})
 
     def test_cli_parses_the_catalog_subcommand(self):
         args = build_parser().parse_args(["catalog", "--domain", "cyber_controls", "--tasks", "family_choice", "--no-publish"])

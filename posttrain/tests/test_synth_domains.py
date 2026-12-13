@@ -39,7 +39,7 @@ class CyberPackTests(unittest.TestCase):
         base = Path(meta.TAXONOMY_PATH).read_text(encoding="utf-8")
         self.assertNotIn("cyber", base)
         self.assertEqual({k for k in load_taxonomy()["domains"] if k.startswith("cyber")},
-                         {"cyber", "cyber_cve", "cyber_attack", "cyber_controls", "cyber_assessment"})
+                         {"cyber", "cyber_cve", "cyber_attack", "cyber_controls", "cyber_assessment", "cyber_advisory"})
         self.assertEqual(resolve_template_source("cybersecurity"), resolve_template_source("cyber"))
 
     def test_declared_evals_feed_decontamination(self):
@@ -51,7 +51,7 @@ class CyberPackTests(unittest.TestCase):
 
     def test_every_seed_command_is_a_subcommand(self):
         commands = seed_commands()
-        self.assertEqual(set(commands), {"cve", "catalog", "assessment"})
+        self.assertEqual(set(commands), {"cve", "catalog", "assessment", "advisory"})
         parser = build_parser()
         for name, command in commands.items():
             args = parser.parse_args([name, "--domain", "cyber_cve", *(["--start", "2025-01-01"] if name == "cve" else [])])

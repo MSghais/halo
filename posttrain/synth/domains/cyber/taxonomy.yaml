@@ -120,3 +120,46 @@ domains:
       per_topic: 400
       per_difficulty: 800
 
+
+  cyber_advisory:
+    language: en
+    mode: template
+    decontam_benchmarks: *cyber_evals
+    hub_family: cyber
+    hub_subset: advisory
+    # Seeds from CISA ICS advisories found by allowlisted web search (`synth advisory`); a program
+    # reads each gold from the advisory: the score of its v3.1 vector, the CWE it assigns.
+    default_topic: cvss_score
+    default_task_type: worked_solution
+    default_answer_type: short_text
+    topics:
+      - cvss_score
+      - cwe_choice
+    caps:
+      per_topic: 400
+      per_difficulty: 800
+    search_domains:
+      - cisa.gov
+    search_queries:
+      - "ICS advisory SQL injection CWE-89 CVSS v3.1"
+      - "ICS advisory hard-coded credentials CWE-798 CVSS v3.1"
+      - "ICS advisory missing authentication for critical function CWE-306"
+      - "ICS advisory stack-based buffer overflow CWE-121"
+      - "ICS advisory out-of-bounds write CWE-787"
+      - "ICS advisory out-of-bounds read CWE-125"
+      - "ICS advisory cross-site scripting CWE-79"
+      - "ICS advisory path traversal CWE-22"
+      - "ICS advisory OS command injection CWE-78"
+      - "ICS advisory cleartext transmission of sensitive information CWE-319"
+      - "ICS advisory deserialization of untrusted data CWE-502"
+      - "ICS advisory uncontrolled resource consumption CWE-400"
+      - "ICS advisory improper authentication CWE-287"
+      - "ICS advisory use after free CWE-416"
+      - "ICS advisory cross-site request forgery CWE-352"
+      - "ICS advisory Schneider Electric CVSS v3.1 vector"
+      - "ICS advisory Rockwell Automation CVSS v3.1 vector"
+      - "ICS advisory Mitsubishi Electric CVSS v3.1 vector"
+      - "ICS advisory Hitachi Energy CVSS v3.1 vector"
+      - "ICS advisory Delta Electronics CVSS v3.1 vector"
+      - "ICS advisory medical device CVSS v3.1 vector"
+      - "ICS advisory water wastewater CVSS v3.1 vector"

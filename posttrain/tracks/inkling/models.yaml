@@ -1,0 +1,10 @@
+version: 1
+students:
+  inkling2-mini:
+    model_name_or_path: thinkingmachines/Inkling-2-Mini
+    tokenizer_family: inkling2
+    role: track
+    sft_lora_recipe: examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml
+    modal:
+      memory: 98304
+teachers: {}

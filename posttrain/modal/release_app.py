@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from posttrain.baselines import BaselineCache, sample_fingerprint  # noqa: E402
 from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_benchmarks  # noqa: E402
-from posttrain.experiments import lm_eval_model_name  # noqa: E402
+from posttrain.experiments import COMPOSITE_LM_CLASSES, lm_eval_model_name  # noqa: E402
 from posttrain.hub.tasks.cyber.metrics import paired_metrics  # noqa: E402
 from posttrain.launch import RUNS_REMOTE, read_trackio_series  # noqa: E402
 from posttrain.layout import (  # noqa: E402
@@ -141,25 +141,22 @@ def _model_args(model_dir: Path | None, hub_model: str | None, base_override: st
     return args
 
 
-_MISTRAL3_LM_READY = False
+_REGISTERED_COMPOSITES: set[str] = set()
 
 
-def _ensure_mistral3_lm() -> None:
-    """Register the lm-eval backend that loads a mistral3 composite. Idempotent."""
-    global _MISTRAL3_LM_READY
-    if _MISTRAL3_LM_READY:
+def _ensure_composite_lm(name: str) -> None:
+    """Register a composite backend once per worker and model type."""
+    if name in _REGISTERED_COMPOSITES:
         return
     import transformers  # noqa: PLC0415 — lm-eval and transformers ship in the eval image
     from lm_eval.api.registry import register_model  # noqa: PLC0415
     from lm_eval.models.huggingface import HFLM  # noqa: PLC0415
 
-    @register_model("mistral3")
-    class Mistral3HFLM(HFLM):
-        """Text tasks on Mistral3ForConditionalGeneration, with no images."""
+    @register_model(name)
+    class CompositeHFLM(HFLM):
+        AUTO_MODEL_CLASS = getattr(transformers, COMPOSITE_LM_CLASSES[name])
 
-        AUTO_MODEL_CLASS = transformers.Mistral3ForConditionalGeneration
-
-    _MISTRAL3_LM_READY = True
+    _REGISTERED_COMPOSITES.add(name)
 
 
 def _fault_external_tables(model) -> None:
@@ -307,8 +304,8 @@ def _score_tasks(
     if config.model_type == "qwen4_moe":
         model_name = _qwen4_evaluator(model_args, batch_size)
         model_args = None
-    elif model_name == "mistral3":
-        _ensure_mistral3_lm()
+    elif model_name in COMPOSITE_LM_CLASSES:
+        _ensure_composite_lm(model_name)
         model_args["backend"] = "causal"
 
     with tempfile.TemporaryDirectory() as scratch:

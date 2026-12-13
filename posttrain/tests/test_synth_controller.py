@@ -111,7 +111,7 @@ class BlindControllerTests(unittest.TestCase):
     def test_blind_fallback_match_has_program_evidence(self):
         cfg = apply_cli_overrides(load_config(), no_judge=True, no_publish=True)
         writer = ScriptedCompleter(["Final: 1"])
-        fallback = ScriptedCompleter(["Final: 2"])
+        fallback = ScriptedCompleter(["One plus one is two.\nFinal: 2"])
         _, _, _, check, hinted, _ = gate_template_row(
             build_roles(cfg, writer), cfg=cfg, question="1 + 1?", gold="2",
             factory=lambda spec, provider: fallback,
@@ -139,7 +139,7 @@ class BlindControllerTests(unittest.TestCase):
         cfg = apply_cli_overrides(
             load_config(), no_teacher_fallback=True, no_judge=True, no_publish=True,
         )
-        writer = ScriptedCompleter(["Final: It maintains the same velocity."])
+        writer = ScriptedCompleter(["No net force acts.\nFinal: It maintains the same velocity."])
         _, _, _, check, _, _ = gate_template_row(
             build_roles(cfg, writer), cfg=cfg,
             question="Describe motion under zero net force.",
@@ -152,7 +152,7 @@ class BlindControllerTests(unittest.TestCase):
 
     def test_critic_cannot_preserve_stale_program_evidence(self):
         cfg = apply_cli_overrides(load_config(), no_teacher_fallback=True, no_publish=True)
-        writer = ScriptedCompleter(["Final: 42", "Final: 41"])
+        writer = ScriptedCompleter(["Six sevens.\nFinal: 42", "Final: 41"])
         judge = ScriptedCompleter(['{"verdict":"unsupported","reason":"wrong derivation"}'])
         _, _, _, check, _, controller = gate_template_row(
             build_roles(cfg, writer, judge), cfg=cfg, question="Q?", gold="42",
@@ -163,6 +163,32 @@ class BlindControllerTests(unittest.TestCase):
         self.assertEqual(check["detail"], "gold_mismatch_after_revise")
         self.assertTrue(controller["revised"])
         self.assertEqual(len(judge.calls), 1)
+
+    def test_bare_final_is_refused_before_the_judge(self):
+        cfg = apply_cli_overrides(load_config(), no_teacher_fallback=True, no_publish=True)
+        judge = ScriptedCompleter([])
+        answer, _, _, check, _, _ = gate_template_row(
+            build_roles(cfg, ScriptedCompleter(["Final: C"]), judge), cfg=cfg, question="Which tactic?", gold="label:C",
+        )
+        self.assertEqual(answer, "Final: C")
+        self.assertEqual((check["ok"], check["detail"]), (False, "missing_reasoning"))
+        self.assertEqual(judge.calls, [])
+
+    def test_critic_revision_to_a_bare_final_is_refused(self):
+        cfg = apply_cli_overrides(load_config(), no_teacher_fallback=True, no_publish=True)
+        writer = ScriptedCompleter(["Option C names the tactic.\nFinal: C", "Final: C"])
+        judge = ScriptedCompleter(['{"verdict":"unsupported","reason":"thin"}'])
+        _, _, _, check, _, _ = gate_template_row(
+            build_roles(cfg, writer, judge), cfg=cfg, question="Which tactic?", gold="label:C",
+        )
+        self.assertEqual((check["ok"], check["detail"]), (False, "missing_reasoning"))
+        self.assertEqual(len(judge.calls), 1)
+
+    def test_blind_prompt_asks_for_steps_on_multiple_choice(self):
+        cfg = apply_cli_overrides(load_config(), no_publish=True)
+        writer = ScriptedCompleter(["Final: 2"])
+        run_template_chain(build_roles(cfg, writer), question="1 + 1?")
+        self.assertIn("also for a multiple-choice question", writer.calls[0][0]["content"])
 
     def test_blind_prompt_requests_complete_concise_solution(self):
         cfg = apply_cli_overrides(load_config(), no_publish=True)
