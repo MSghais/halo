@@ -158,6 +158,13 @@ skipped. Explicit `tasks` must hold every primary task of the domain, and a doma
 primary benchmark maps to no task is refused. For a full evaluation, use `limit: 0` and
 three distinct seeds. That alone does not establish submission readiness.
 
+Give `batch_size` as an integer when a task generates (`generate_until`). For
+generation, lm-eval's `auto` sizes the batch with a test forward at the model's full
+context length. On a long-context model that test runs out of memory even at one row,
+and lm-eval then falls back to batch 1 without an error. The track specs pin 16 (MoE
+students) or 32 (dense students). Baseline and trained runs must use the same value,
+since the baseline cache key includes it.
+
 Before training, the experiment checks the runs volume on CPU for each pinned baseline
 task and seed. It verifies the summary, sample counts, fingerprints and file checksums.
 A complete hit skips the GPU. A partial hit evaluates only missing tasks and combines
