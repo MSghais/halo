@@ -16,7 +16,9 @@ tracks/*/configs/generated/
 # after capture_fixtures.py
 datasets/out/
 
-# fr_regulated generated JSONL (rebuild: python datasets/fr_regulated/build_examples.py)
+# Rebuild generated rows from the tracked fictional manuals.
+#   python datasets/fr_regulated/build_examples.py
+datasets/fr_regulated/data/**/*.json
 datasets/fr_regulated/data/**/*.jsonl
 hub/tasks/fr_regulated/data/*.jsonl
 
@@ -32,3 +34,5 @@ __pycache__/
 # small_train tables (re-generate with modal_app.py::report)
 small_train/results/
 small_train/runs/
+/trackio-halo/
+/trackio-modal

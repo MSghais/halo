@@ -126,36 +126,47 @@ Base scores for a different `--eval-limit` or `--seed` are a different cache ent
 ```bash
 bash local-commands.sh train --domain math --student qwen2.5-0.5b --steps 100 --lr 1e-4 \
   --eval-tasks gsm8k --eval-limit 50 --seed 1 --tag math-qwen
-bash local-commands.sh train --sources code_python_alpaca --epochs 1 --n-train 400 --lora-r 8
-bash local-commands.sh train --domain general --student minicpm5-1b --steps 4 --dry-run   # print only
+bash local-commands.sh train --sources code_opencodeinstruct_clean --epochs 1 --n-train 400 --lora-r 8
+bash local-commands.sh train --domain general --adapter lora --steps 4 --dry-run   # print only
+bash local-commands.sh experiment --domain insurance --preset smoke --dry-run
 ```
 
 It needs `--domain` or `--sources`; everything else has a default. A flag you pass overrides the
 default. The run's log goes to `small_train/runs/last-train.log` and the terminal shows the
 before/after lines.
 
+**Shared with `modal-commands.sh`** (same words; local still emits `--mode` / `--student` to
+`local_run.py`):
+
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--domain D` / `--sources IDS` | required | Catalog domain, or comma-separated entry ids |
-| `--student S` | `minicpm5-1b` | Model; see `models` |
-| `--mode` | `qlora` | `lora`, `qlora`, `full` |
-| `--steps N` | 0 | Stop after N optimizer steps; 0 means train `--epochs` |
-| `--epochs E` | 1 | Passes over the rows (ignored when `--steps` is set) |
-| `--lr X` | 0 | Learning rate; 0 means the mode's default (2e-4 for LoRA and QLoRA) |
-| `--lr-scheduler`, `--warmup-ratio` | cosine, 0.03 | Schedule |
-| `--lora-r`, `--lora-alpha` | 16, 32 | Adapter size |
-| `--batch-size`, `--grad-accum` | 1, 4 | One optimizer step covers their product in rows |
-| `--max-length` | 384 | Token limit per row |
-| `--n-train`, `--n-eval` | 200, 50 | Rows in total, split across sources |
-| `--eval-tasks T`, `--eval-limit N` | none, 50 | lm-eval benchmark before/after; without it, loss only |
-| `--extra-tasks T` | none | Added check for forgetting, e.g. `arc_easy` |
-| `--eval-points N` | 4 | Held-out evaluations during training |
-| `--seed`, `--tag` | 0, date | Repeatability, grouping for `report` |
+| `--student` / `--model` | `minicpm5-1b` | Model; see `models` |
+| `--adapter` / `--mode` | `qlora` | `lora`, `qlora`, or `full` (training mode, not a budget) |
+| `--domain` | required for presets | Catalog domain |
+| `--method sft` | that default | Other methods need Modal |
+| `--data catalog\|synth` | `catalog` | `synth` maps to `datasets/out/synth/<domain>/train.jsonl` |
+| `--preset` | none | Budget (`smoke` / `pilot` / `full`) on `experiment`/`baseline` only; stack presets need Modal |
+| `--steps` | 0 | Optimizer steps; 0 means train `--epochs` |
+| `--train-limit` / `--n-train` | 200 | Training rows (`full` = no cap) |
+| `--heldout-limit` / `--n-eval` | 50 | Held-out loss rows |
+| `--eval-limit` | 50 | Examples per benchmark task (`full` / `0` = no cap) |
+| `--eval-tasks` / `--tasks` | none | lm-eval benchmark before/after; without it, loss only |
+| `--eval-spec PATH` | none | On `experiment`/`baseline`, load Halo eval YAML → tasks + limit |
+| `--lr`, `--lora-r`, `--lora-alpha`, `--max-length`, `--epochs`, `--seed`, `--tag` | see `help` | Same names as Modal; local passes them to `local_run.py` |
 | `--dry-run` | off | Print the command without running it |
 
-`experiment` and `baseline` accept the same flags (`baseline` ignores the training ones).
+**Local only:**
 
-Any other `local_run.py` flag also passes through, such as `--halo-only` or `--data-mode`.
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--sources` / `--jsonl` / `--domains-multiple` / `--dataset-dir` | — | What to train on (one required with `--domain`) |
+| `--prepare-only`, `--dataset-output`, `--eval-points`, `--extra-tasks` | see `help` | Local mixture / forgetting-guard knobs |
+
+`experiment` and `baseline` accept the same shared flags. `--preset` sets numeric caps from
+`tracks/<track>/presets/<domain>.yaml`. `--eval-spec` loads tasks and limit from a Halo eval
+YAML; explicit `--eval-tasks` / `--eval-limit` still win. Flags that only Modal can honor
+(`--teacher`, `--track`, …) are refused with a pointer to `modal-commands.sh`.
+
 Steps are optimizer steps: `--steps 100` with batch 1 and accumulation 4 reads 400 rows, so
 `--n-train` must cover that or the run ends earlier.
 
@@ -172,13 +183,14 @@ bash local-commands.sh domain math --seed 1                           # extra fl
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `STUDENT` | `minicpm5-1b` | Key in `small_train/students.yaml` |
-| `MODE` | `qlora` | `lora`, `qlora` or `full` (only `qlora` fits `minicpm5-1b`) |
+| `STUDENT` | `minicpm5-1b` | Key in `small_train/students.yaml` (`--model` is the same) |
+| `MODE` | `qlora` | `lora`, `qlora` or `full` (`--adapter` is the same; only `qlora` fits `minicpm5-1b`) |
 | `N_TRAIN` / `N_EVAL` | 200 / 50 | Rows in total, split equally across sources |
 | `MAX_LENGTH` | 384 | Longer rows are cut; their answer may be dropped |
 | `EVAL_POINTS` | 4 | Held-out evaluations during training |
 | `EVAL_TASKS` / `EVAL_LIMIT` | empty / 50 | lm-eval tasks; empty means loss only |
 | `TAG` | `local-<date>` | Groups runs for `report` |
+| `POSTTRAIN_TRACK` | `mistral` | Track whose `presets/<domain>.yaml` `--preset` reads |
 
 Equivalent raw command (what the script runs):
 
@@ -197,7 +209,9 @@ Memory: if it runs out, lower `MAX_LENGTH` (for example 256). Do not raise the b
 bash local-commands.sh report my-tag       # table: loss base→tuned per source, benchmarks
 bash local-commands.sh logs <run id part>  # step table of one run
 bash local-commands.sh runs                # runs in Trackio
-bash local-commands.sh trackio             # dashboard at http://127.0.0.1:7860
+bash local-commands.sh trackio             # local GPU dashboard at http://127.0.0.1:7860
+bash local-commands.sh trackio-modal --show  # pull Halo ft-mistral DB then open it
+# small-train cells: bash scripts/pull_trackio_modal.sh --small-train --show
 ```
 
 Output files: `small_train/results/<tag>.{md,csv,json}`, `small_train/runs/<run id>/result.json`, and the

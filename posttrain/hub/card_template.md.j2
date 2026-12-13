@@ -10,7 +10,7 @@
 
 | | |
 | --- | --- |
-| Base model | [{{ base_model }}](https://huggingface.co/{{ base_model }}) |
+| Base model | [{{ base_model }}](https://huggingface.co/{{ base_model }}{% if base_revision %}/tree/{{ base_revision }}{% endif %}) |
 | Student | `{{ student_id }}` |
 | Method | {{ method_label }}{% if teacher_model %} (teacher: [{{ teacher_model }}](https://huggingface.co/{{ teacher_model }})){% endif %} |
 | Weights in this repo | {{ weights_label }}{% if weights_size %} — {{ weights_size }}{% endif %} |
@@ -25,8 +25,8 @@
 
 ### Held-out loss
 
-`test_size` holds one split out of the training file. Step 0 is the base model. The last
-evaluation is the tuned checkpoint.
+`test_size` holds one split out of the training file. Step 0 scores the checkpoint that
+initialized this training stage. The last evaluation scores the tuned checkpoint.
 
 | | Base | Tuned | Δ |
 | --- | ---: | ---: | ---: |
@@ -105,7 +105,7 @@ No dataset was recorded on the training config.
 A Hub source is named by its dataset id. A local source is a file in this checkout; its
 row count is the number of JSONL lines and its size is that file. Evaluation benchmarks
 below are catalogued `train_policy: never` and were not in the training mix (see
-`datasets/catalog.yaml` in the source repo). This is a statement about what was selected,
+`datasets/catalogs/` in the source repo). This is a statement about what was selected,
 not an n-gram decontamination audit.
 
 ## Training procedure
@@ -136,8 +136,14 @@ The exact Halo YAML and run metadata are in [`halo/`](./halo) in this repo.
 
 ## Reproduce
 
+{% if has_experiment_provenance %}
+See [experiment.json](halo/experiment.json) for the pinned base revision, both training recipes,
+and the evaluation settings. The workshop's Modal experiment runner loads the first stage's
+export when it starts the second stage.
+{% else %}
 ```bash
 {{ repro }}
 ```
+{% endif %}
 
 Source commit: `{{ git_commit }}`.

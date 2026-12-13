@@ -227,35 +227,6 @@ domains:
       source_license: other
       train_rows_only: true
 
-  cyber:
-    language: en
-    mode: template
-    default_topic: general
-    default_task_type: worked_solution
-    default_answer_type: free
-    topics:
-      - repair
-      - triage
-      - authorization
-      - general
-    caps:
-      per_topic: 40
-      per_difficulty: 80
-    # UltraCyber train index has no instruction column. question_from reads
-    # instruction.md from tasks_new/<task_id>.tar.gz. Index rows with no archive
-    # in that folder are skipped. The public archives that overlap train are
-    # defensive repair tasks.
-    template_source:
-      dataset: harness-hub/UltraCyber
-      config: default
-      split: train
-      revision: "8bb5d94c2bdf27fccf1bb4da6fe74e9b0173a336"
-      question_field: instruction
-      question_from: harbor_bundle
-      allow_empty_gold: true
-      source_license: mit
-      train_rows_only: true
-
   general_worker:
     language: en
     mode: tool_trace

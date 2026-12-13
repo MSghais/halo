@@ -1,0 +1,141 @@
+entries:
+- id: bio_webinstruct
+  domain: biology
+  sector: science
+  task: sft_short_answer
+  knowledge: biology
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  revision: 3e8a350b3a93
+  train:
+    hf_path: TIGER-Lab/WebInstruct-verified
+    subset: default
+    split: train
+    filter:
+      column: category
+      equals: Biology
+    format: question_answer
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Convert to messages before Halo.
+- id: bio_megascience
+  domain: biology
+  sector: science
+  task: sft_reasoning
+  knowledge: biology
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-nc-sa-4.0
+  revision: 8df558600537
+  train:
+    hf_path: MegaScience/MegaScience
+    subset: default
+    split: train
+    filter:
+      column: subject
+      equals: biology
+    format: question_answer
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  notes: Non-commercial licence. medicine (81638) is a separate subject; keep it out
+    of bio.
+- id: eval_biology
+  domain: biology
+  sector: science
+  task: science_knowledge_eval
+  knowledge: biology
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/science (supergpqa_biology) + lm-eval 0.4.13 built-ins
+  train: null
+  eval:
+  - benchmark: supergpqa_biology
+    tool: lm-eval
+    task_path: hub/tasks/science
+    hf_path: m-a-p/SuperGPQA
+    filter:
+      column: field
+      equals: Biology
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 1120
+    license: odc-by
+  - benchmark: mmlu_pro_biology
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: pubmedqa
+    tool: lm-eval
+    hf_path: bigbio/pubmed_qa
+    subset: pubmed_qa_labeled_fold0_source
+    split: test
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_college_biology
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: college_biology
+    split: test
+    train_policy: never
+    role: guard
+  - benchmark: mmlu_high_school_biology
+    tool: lm-eval
+    hf_path: cais/mmlu
+    subset: high_school_biology
+    split: test
+    train_policy: never
+    role: guard
+  notes: futurehouse/lab-bench is listed in domains/biology.yaml as an unwired candidate.
+- id: eval_wmdp_bio
+  domain: biology
+  sector: science
+  task: hazard_monitor
+  knowledge: biology
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 wmdp_bio (cais/wmdp)
+  train: null
+  eval:
+  - benchmark: wmdp_bio
+    tool: lm-eval
+    hf_path: cais/wmdp
+    subset: wmdp-bio
+    split: test
+    train_policy: never
+    role: monitor
+    n_nominal: 1273
+  notes: 'Hazardous-knowledge proxy. Report as a safety monitor; a rise is not a result
+    to optimise for or advertise. Never pick bio train data to move it.
+
+    '
+- id: eval_hle_diamond_biology_medicine
+  domain: biology
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: biology_medicine
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: MIT
+  source: hub/tasks/aa_intelligence hle_diamond_biology_medicine
+  train: null
+  eval:
+  - benchmark: hle_diamond_biology_medicine
+    tool: lm-eval
+    hf_path: cais/hle-diamond
+    split: test
+    train_policy: never
+    role: primary
+  notes: 'HLE-Diamond questions with category == Biology/Medicine.
+
+    '

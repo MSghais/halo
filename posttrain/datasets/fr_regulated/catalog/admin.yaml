@@ -68,7 +68,7 @@ entries:
     tool: lm-eval
     train_policy: never
     role: primary
-    n_nominal: 27
+    n_nominal: 456
     metrics: [citation_faithfulness, french_terminology, refuse_pii, abstain]
   notes: Whole held-out Clairval documents. Never train.
 

@@ -1,0 +1,19 @@
+entries:
+- id: eval_fr_retention_guard
+  domain: fr_regulated
+  sector: europe
+  task: french_retention_guard
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  revision: null
+  source: french_bench_eval / lm-eval
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    train_policy: never
+    role: guard
+  notes: Retention guard for every student size (3B/8B/14B).

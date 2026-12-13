@@ -1,0 +1,10 @@
+# One model across the French regulated packs: each domain's held-out documents,
+# plus a French retention guard. num_fewshot stays 0 for the same reason as insurance.
+name: fr-regulated-open-book
+domain: fr_regulated
+tasks: [insurance_fr, banking_fr, admin_fr, french_bench_boolqa]
+seeds: [1234]
+limit: 0
+num_fewshot: 0
+apply_chat_template: true
+batch_size: auto

@@ -1,0 +1,111 @@
+entries:
+- id: reasoning_stratos
+  domain: reasoning
+  sector: reasoning
+  task: sft_reasoning
+  knowledge: long_traces
+  status: wired_halo
+  halo_ready: true
+  export: true
+  source: datasets/candidates/reasoning.yaml
+  train:
+    hf_path: bespokelabs/Bespoke-Stratos-17k
+    revision: 9e9adba943911a9fc44dffcb30aaa18dc96ae6df
+    split: train
+    format: sharegpt
+    conversation_field: messages
+    convert:
+      kind: messages
+      column: conversations
+      role_key: from
+      content_key: value
+      system_column: system
+      max_total_chars: 8000
+      exclude_overlap:
+      - hf_path: TIGER-Lab/MMLU-Pro
+      - hf_path: cais/hle
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/reasoning_stratos.messages.jsonl
+  eval: null
+  notes: Apache-2.0. Rows over 8000 chars are dropped (about max_length 2048), as
+    are rows overlapping MMLU-Pro or HLE (HLE is gated, so HF_TOKEN is needed). Run
+    convert.py before training.
+- id: eval_reasoning
+  domain: reasoning
+  sector: reasoning
+  task: reasoning_eval
+  knowledge: reasoning
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 bbh_cot_fewshot, leaderboard_musr, arc_challenge, mmlu_pro,
+    gpqa
+  train: null
+  eval:
+  - benchmark: bbh_cot_fewshot
+    tool: lm-eval
+    hf_path: lukaemon/bbh
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 6511
+  - benchmark: leaderboard_musr
+    tool: lm-eval
+    hf_path: TAUR-Lab/MuSR
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 756
+  - benchmark: arc_challenge
+    tool: lm-eval
+    hf_path: allenai/ai2_arc
+    subset: ARC-Challenge
+    split: test
+    train_policy: never
+    role: secondary
+    n_nominal: 1172
+  - benchmark: mmlu_pro
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: guard
+    n_nominal: 12032
+  - benchmark: gpqa_diamond_cot_zeroshot
+    tool: lm-eval
+    hf_path: Idavidrein/gpqa
+    subset: gpqa_diamond
+    split: train
+    train_policy: never
+    role: secondary
+    n_nominal: 198
+  notes: 'ARC-Challenge test is eval-only even though ai2_arc train is a lab training
+    candidate. GPQA is gated: the Modal HF token''s account must accept its terms
+    first. mmlu_pro is 12k generative 5-shot rows: hours on one H100, so run it as
+    a guard, not per step.
+
+    '
+- id: eval_hle
+  domain: reasoning
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: frontier_knowledge
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: MIT
+  source: hub/tasks/aa_intelligence (official HLE prompts + judge)
+  train: null
+  eval:
+  - benchmark: hle
+    tool: lm-eval
+    hf_path: cais/hle
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 2158
+  notes: 'Text-only HLE, graded by the LLM judge. Gated: accept terms on the Modal
+    HF token''s account.
+
+    '

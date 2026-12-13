@@ -1,0 +1,63 @@
+"""Domain packages: taxonomy fragments, aliases, declared decontam evals and seed commands."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from posttrain.synth import meta
+from posttrain.synth.decontam import DOMAIN_BENCHMARKS, required_benchmarks
+from posttrain.synth.domains import seed_commands
+from posttrain.synth.generate import build_parser
+from posttrain.synth.meta import domain_spec, load_taxonomy, resolve_template_source
+
+
+class FragmentTests(unittest.TestCase):
+    def _load(self, base: str, fragments: dict[str, str]) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "taxonomy.yaml").write_text(base, encoding="utf-8")
+            for name, text in fragments.items():
+                (root / "domains" / name).mkdir(parents=True)
+                (root / "domains" / name / "taxonomy.yaml").write_text(text, encoding="utf-8")
+            with patch.object(meta, "TAXONOMY_PATH", root / "taxonomy.yaml"), patch.object(meta, "DOMAINS_DIR", root / "domains"), \
+                    patch.object(meta, "_TAXONOMY", None):
+                return meta.load_taxonomy(root / "taxonomy.yaml")
+
+    def test_fragments_add_domains_and_aliases(self):
+        tax = self._load("domains:\n  physics: {mode: template}\n", {"sec": "aliases: {security: sec_x}\ndomains:\n  sec_x: {mode: template}\n"})
+        self.assertEqual(set(tax["domains"]), {"physics", "sec_x"})
+        self.assertEqual(tax["aliases"], {"security": "sec_x"})
+
+    def test_a_fragment_cannot_redefine_a_domain(self):
+        with self.assertRaisesRegex(ValueError, "physics"):
+            self._load("domains:\n  physics: {mode: template}\n", {"dup": "domains:\n  physics: {mode: grounded}\n"})
+
+
+class CyberPackTests(unittest.TestCase):
+    def test_cyber_lives_only_in_its_fragment(self):
+        base = Path(meta.TAXONOMY_PATH).read_text(encoding="utf-8")
+        self.assertNotIn("cyber", base)
+        self.assertEqual({k for k in load_taxonomy()["domains"] if k.startswith("cyber")},
+                         {"cyber", "cyber_cve", "cyber_attack", "cyber_controls"})
+        self.assertEqual(resolve_template_source("cybersecurity"), resolve_template_source("cyber"))
+
+    def test_declared_evals_feed_decontamination(self):
+        self.assertNotIn("cyber_cve", DOMAIN_BENCHMARKS)
+        self.assertEqual(required_benchmarks("cyber_cve"), tuple(domain_spec("cyber_cve")["decontam_benchmarks"]))
+        self.assertIn("cti_rcm", required_benchmarks("cyber_attack"))
+        self.assertEqual(required_benchmarks("physics"), DOMAIN_BENCHMARKS["physics"])
+        self.assertIsNone(required_benchmarks("insurance"))
+
+    def test_every_seed_command_is_a_subcommand(self):
+        commands = seed_commands()
+        self.assertEqual(set(commands), {"cve", "catalog"})
+        parser = build_parser()
+        for name, command in commands.items():
+            args = parser.parse_args([name, "--domain", "cyber_cve", *(["--start", "2025-01-01"] if name == "cve" else [])])
+            self.assertEqual(args.mode, name)
+            self.assertIs(commands[args.mode].fetch_seeds, command.fetch_seeds)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,187 @@
+entries:
+- id: finance_nemotron
+  domain: finance
+  sector: finance
+  task: domain_sft
+  knowledge: accounting_economics
+  status: repo_known
+  halo_ready: false
+  export: true
+  source_kind: huggingface
+  source: https://huggingface.co/datasets/nvidia/Nemotron-SpecializedDomains-Finance-v1
+  language: en
+  license: cc-by-4.0
+  train:
+    hf_path: nvidia/Nemotron-SpecializedDomains-Finance-v1
+    revision: 5a21b106168facb96ced11b883c2a9b4788ee939
+    split: train
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: 'English SEC-filing document QA. Auxiliary evidence-grounded reasoning data,
+    not French insurance knowledge. Preserve attribution, filter empty turns and long
+    responses, and check evaluation overlap before preparing Halo messages.
+
+    '
+- id: finance_nemotron_document_grounded
+  domain: finance
+  sector: finance
+  task: document_grounded_reasoning_sft
+  knowledge: financial_document_reasoning
+  status: repo_known
+  halo_ready: false
+  submission_ready: false
+  export: true
+  source_kind: huggingface
+  source: https://huggingface.co/datasets/nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1
+  language: en
+  license: openmdw-1.1
+  train:
+    hf_path: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1
+    revision: 292812d664c918bcd2e9103a4b17ed6883ae8458
+    split: train
+    format: messages
+    conversation_field: messages
+    train_policy: review_required
+    halo_dataset: null
+  eval: null
+  requirements:
+  - Inspect raw records and validate loading; the Hub viewer reported heterogeneous
+    metadata schemas.
+  - Review OpenMDW-1.1 redistribution terms and preserve source provenance.
+  - Bound context and answer lengths and check overlap against the selected evaluations.
+  notes: 'Candidate auxiliary English finance document reasoning. Validate the message
+    schema and conversion before enabling in Halo; not an insurance evaluation.
+
+    '
+- id: eval_finance_mmlu
+  domain: finance
+  sector: finance
+  task: finance_knowledge_eval
+  knowledge: accounting_economics
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/eval_profiles.yaml (finance)
+  train: null
+  eval:
+  - benchmark: mmlu_professional_accounting
+    tool: lm-eval
+    profile_hint: finance
+    train_policy: never
+    role: primary
+  - benchmark: mmlu_high_school_microeconomics
+    tool: lm-eval
+    profile_hint: finance
+    train_policy: never
+    role: secondary
+  - benchmark: mmlu_high_school_macroeconomics
+    tool: lm-eval
+    profile_hint: finance
+    train_policy: never
+    role: secondary
+  - benchmark: boolq
+    tool: lm-eval
+    profile_hint: finance
+    train_policy: never
+    role: guard
+  notes: MMLU finance slices + BoolQ guard; never train.
+- id: eval_mmlu_pro_finance
+  domain: finance
+  sector: finance
+  task: intelligence_index_eval
+  knowledge: finance
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: lm-eval 0.4.13 mmlu_pro_business, mmlu_pro_economics (TIGER-Lab/MMLU-Pro)
+  train: null
+  eval:
+  - benchmark: mmlu_pro_business
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 789
+  - benchmark: mmlu_pro_economics
+    tool: lm-eval
+    hf_path: TIGER-Lab/MMLU-Pro
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 844
+  notes: 'MMLU-Pro business and economics categories (v3 constituent).
+
+    '
+- id: eval_aa_omniscience_finance
+  domain: finance
+  sector: general
+  task: intelligence_index_eval
+  knowledge: finance
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  source: hub/tasks/aa_intelligence aa_omniscience_finance
+  train: null
+  eval:
+  - benchmark: aa_omniscience_finance
+    tool: lm-eval
+    hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 45
+  notes: 'Omniscience questions with domain == Finance: too few for a per-domain score,
+    a direction signal.
+
+    '
+- id: eval_aa_briefcase_lite
+  domain: finance
+  sector: finance
+  task: intelligence_index_eval
+  knowledge: agentic_knowledge_work
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  source: https://huggingface.co/datasets/ArtificialAnalysis/AA-Briefcase-Lite
+  train: null
+  eval:
+  - benchmark: aa_briefcase_lite
+    tool: stirrup
+    hf_path: ArtificialAnalysis/AA-Briefcase-Lite
+    subset: checks
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 55
+  notes: '4 private-equity due-diligence tasks (Halberd Capital / Aurora Eggs) graded
+    on 55 binary rubric checks by the LLM judge. Rubric pass rate only: AA''s Elo
+    is not public. A public sample of AA''s private set: never train or distill on
+    it.
+
+    '
+- id: eval_gdp_pdf
+  domain: finance
+  sector: finance
+  task: intelligence_index_eval
+  knowledge: document_reasoning
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+  train: null
+  eval:
+  - benchmark: gdp_pdf
+    tool: llm-judge
+    train_policy: never
+    role: primary
+    n_nominal: 100
+  notes: 'Not runnable: the official dataset is not served publicly (Hub copies are
+    unofficial).
+
+    '

@@ -1,0 +1,202 @@
+entries:
+- id: chat_ultrachat
+  domain: general
+  sector: general
+  task: sft_chat
+  knowledge: conversational
+  status: wired_halo
+  halo_ready: true
+  export: true
+  source: configs/{path_smoke_gemma4_lora,sft_path_check}.yaml
+  train:
+    hf_path: HuggingFaceH4/ultrachat_200k
+    split: train_sft
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - HuggingFaceH4/ultrachat_200k@train_sft
+  eval: null
+  notes: Path-smoke / sft_path_check train source. Pair with domain general evals.
+- id: instruct_tulu3
+  domain: general
+  sector: general
+  task: sft_instruct
+  knowledge: instruction_mix
+  status: wired_halo
+  halo_ready: true
+  export: true
+  source: configs/distill_path_check.yaml
+  train:
+    hf_path: allenai/tulu-3-sft-mixture
+    split: train
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset: allenai/tulu-3-sft-mixture
+  eval: null
+  notes: Distill path-check train source.
+- id: instruct_alpaca
+  domain: general
+  sector: general
+  task: sft_instruct
+  knowledge: instruction_mix
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: labs/configs/finetune_jobs.yaml (alpaca-lora); labs/configs/datasets_presets.yaml
+    instruct-baseline
+  train:
+    hf_path: tatsu-lab/alpaca
+    split: train
+    format: alpaca
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: Convert alpaca → messages before Halo. Used as replay in instruct-baseline
+    mixes.
+- id: eval_ifeval
+  domain: general
+  sector: general
+  task: instruction_following_eval
+  knowledge: instruction_mix
+  status: repo_known
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/eval_profiles.yaml (instructions)
+  train: null
+  eval:
+  - benchmark: ifeval
+    tool: lm-eval
+    profile_hint: instructions
+    split: test
+    train_policy: never
+    role: primary
+  notes: Held-out instruction-following probe for general domain.
+- id: eval_ifbench
+  domain: general
+  sector: general
+  task: intelligence_index_eval
+  knowledge: instruction_following
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: https://github.com/allenai/IFBench
+  train: null
+  eval:
+  - benchmark: ifbench
+    tool: ifbench
+    hf_path: allenai/IFBench_test
+    split: train
+    train_policy: never
+    role: primary
+    n_nominal: 300
+  notes: 'Not wired: needs IFBench''s own instruction checkers.
+
+    '
+- id: eval_aa_lcr
+  domain: general
+  sector: general
+  task: intelligence_index_eval
+  knowledge: long_context
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  source: https://huggingface.co/datasets/ArtificialAnalysis/AA-LCR
+  train: null
+  eval:
+  - benchmark: aa_lcr
+    tool: llm-judge
+    hf_path: ArtificialAnalysis/AA-LCR
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 100
+  notes: 'Not wired. 63 of 100 questions read company documents (reports, filings).
+
+    '
+- id: eval_tau2_telecom
+  domain: general
+  sector: general
+  task: intelligence_index_eval
+  knowledge: agentic_tool_use
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: https://github.com/sierra-research/tau2-bench
+  train: null
+  eval:
+  - benchmark: tau2_bench_telecom
+    tool: tau2-bench
+    train_policy: never
+    role: primary
+  notes: 'Not wired. Customer-service agent with a simulated user.
+
+    '
+- id: eval_hle_diamond_humanities
+  domain: general
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: humanities
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: MIT
+  source: hub/tasks/aa_intelligence hle_diamond_humanities
+  train: null
+  eval:
+  - benchmark: hle_diamond_humanities
+    tool: lm-eval
+    hf_path: cais/hle-diamond
+    split: test
+    train_policy: never
+    role: primary
+  notes: 'HLE-Diamond questions with category == Humanities/Social Science.
+
+    '
+- id: eval_aa_omniscience_humanities
+  domain: general
+  sector: general
+  task: intelligence_index_eval
+  knowledge: humanities
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  source: hub/tasks/aa_intelligence aa_omniscience_humanities
+  train: null
+  eval:
+  - benchmark: aa_omniscience_humanities
+    tool: lm-eval
+    hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 45
+  notes: 'Omniscience questions with domain == Humanities and Social Sciences: too
+    few for a per-domain score, a direction signal.
+
+    '
+- id: eval_automationbench
+  domain: general
+  sector: general
+  task: intelligence_index_eval
+  knowledge: agentic_business_automation
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: MIT
+  source: https://github.com/zapier/AutomationBench
+  train: null
+  eval:
+  - benchmark: automationbench
+    tool: automationbench
+    train_policy: never
+    role: primary
+    n_nominal: 600
+  notes: 'Public 600 tasks (sales, marketing, operations, support, finance, hr) on
+    simulated SaaS apps; AA scores a harder private 657-task split, so expect only
+    directional agreement.
+
+    '

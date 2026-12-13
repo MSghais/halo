@@ -3,10 +3,16 @@
 Used by ``list_catalog.py``, ``scripts/compose_config.py``, ``experiments.py``, the Modal
 release app and ``small_train/``. Also the one mapping from a domain's eval benchmarks to
 lm-eval task names (through ``hub/benchmarks.yaml``).
+
+The active registry lives under ``catalogs/``: an index ``catalog.yaml`` with ``includes``
+plus one folder per domain mix (``entries.yaml`` + ``domain.yaml``). ``load_catalog``
+merges those packs into one ``entries[]`` + ``domains{}`` document. A path without
+``includes`` (candidates, tests, ``list_catalog --catalog``) still loads as a single file.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 try:
@@ -14,9 +20,11 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None  # type: ignore[assignment]
 
-CATALOG_PATH = Path(__file__).resolve().parent / "catalog.yaml"
-BENCHMARKS_PATH = Path(__file__).resolve().parent.parent / "hub" / "benchmarks.yaml"
-READY_DIR = Path(__file__).resolve().parent / "out" / "ready"
+DATASETS_DIR = Path(__file__).resolve().parent
+CATALOGS_DIR = DATASETS_DIR / "catalogs"
+CATALOG_PATH = CATALOGS_DIR / "catalog.yaml"
+BENCHMARKS_PATH = DATASETS_DIR.parent / "hub" / "benchmarks.yaml"
+READY_DIR = DATASETS_DIR / "out" / "ready"
 
 
 def require_yaml() -> None:
@@ -24,10 +32,92 @@ def require_yaml() -> None:
         raise SystemExit("PyYAML required: pip install pyyaml")
 
 
+def _read_yaml(path: Path) -> dict:
+    require_yaml()
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def iter_catalog_files(index_path: Path | None = None) -> Iterator[Path]:
+    """Yield the index and every included domain pack file under ``catalogs/``."""
+    index = index_path or CATALOG_PATH
+    yield index
+    data = _read_yaml(index)
+    includes = data.get("includes") or []
+    root = index.parent
+    for name in includes:
+        pack = root / name
+        yield pack / "entries.yaml"
+        yield pack / "domain.yaml"
+
+
+def merge_catalog_packs(index_path: Path, index: dict) -> dict:
+    """Merge ``includes`` domain folders into one catalog dict. Fail loud on collisions."""
+    includes = index.get("includes")
+    if not includes:
+        raise ValueError(f"{index_path}: includes list is empty")
+    if not isinstance(includes, list):
+        raise ValueError(f"{index_path}: includes must be a list of domain directory names")
+
+    root = index_path.parent
+    entries: list[dict] = []
+    domains: dict[str, dict] = {}
+    seen_ids: set[str] = set()
+
+    for name in includes:
+        if not isinstance(name, str) or not name or "/" in name or name in (".", ".."):
+            raise ValueError(f"{index_path}: invalid include name {name!r}")
+        pack = root / name
+        if not pack.is_dir():
+            raise FileNotFoundError(f"{index_path}: include {name!r} is not a directory under {root}")
+
+        domain_path = pack / "domain.yaml"
+        if not domain_path.is_file():
+            raise FileNotFoundError(f"missing domain pack file: {domain_path}")
+        domain_body = _read_yaml(domain_path)
+        if name in domains:
+            raise ValueError(f"duplicate domain key {name!r} while merging {index_path}")
+        domains[name] = domain_body
+
+        entries_path = pack / "entries.yaml"
+        if entries_path.is_file():
+            pack_entries = _read_yaml(entries_path).get("entries") or []
+        else:
+            pack_entries = []
+        if not isinstance(pack_entries, list):
+            raise ValueError(f"{entries_path}: entries must be a list")
+        for ent in pack_entries:
+            if not isinstance(ent, dict):
+                raise ValueError(f"{entries_path}: each entry must be a mapping")
+            eid = ent.get("id")
+            if not eid:
+                raise ValueError(f"{entries_path}: entry missing id")
+            if eid in seen_ids:
+                raise ValueError(f"duplicate entry id {eid!r} while merging {index_path}")
+            seen_ids.add(eid)
+            entries.append(ent)
+
+    out = {k: v for k, v in index.items() if k != "includes"}
+    out["entries"] = entries
+    out["domains"] = domains
+    return out
+
+
 def load_catalog(path: Path | None = None) -> dict:
+    """Load a single-file catalog or merge ``catalogs/`` packs when ``includes`` is set."""
     require_yaml()
     target = path or CATALOG_PATH
-    return yaml.safe_load(target.read_text(encoding="utf-8"))
+    if target.is_dir():
+        index_path = target / "catalog.yaml"
+        index = _read_yaml(index_path)
+        if "includes" not in index:
+            raise ValueError(f"{index_path}: directory load requires includes")
+        return merge_catalog_packs(index_path, index)
+
+    data = _read_yaml(target)
+    if data.get("includes"):
+        return merge_catalog_packs(target, data)
+    return data
 
 
 def ready_sidecar_path(domain_id: str) -> Path:

@@ -1,0 +1,23 @@
+entries:
+- id: eval_invoice_hyperbots
+  domain: invoice_reconciliation
+  sector: invoice_reconciliation
+  task: workflow_component_eval
+  knowledge: invoice_reconciliation
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/hyperbots-inc/synthetic-invoice-extraction
+  train: null
+  eval:
+  - benchmark: invoice_hyperbots_extraction
+    tool: invoice_extraction
+    hf_path: hyperbots-inc/synthetic-invoice-extraction
+    revision: 8c471274d55d716b91c48dd7e5ca8e2aa9223055
+    train_policy: never
+    role: primary
+    split: test
+  notes: '200 synthetic OCR-text/HTML invoices with labels. Extraction component only;
+    no linked orders or delivery records. Test-only release: never use as training
+    or synthetic-generation seeds.'

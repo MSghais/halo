@@ -62,7 +62,7 @@ included) before treating that bar as true — the brainstorm’s 0.88 GB leaves
 ## Configs
 
 Field sets follow Halo `examples/` (see [`configs/README.md`](configs/README.md)).
-Pick train / eval from [`datasets/catalog.yaml`](../../datasets/catalog.yaml); do **not** train on
+Pick train / eval from [`datasets/catalogs/`](../../datasets/catalogs/); do **not** train on
 rows with `eval.train_policy: never` (or GSM8K/MATH test splits under `train_split_only`).
 
 | File | Method | Role |

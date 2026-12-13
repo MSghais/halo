@@ -4,11 +4,14 @@ import math
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "small_train"))
 
 import cells  # noqa: E402
 import data  # noqa: E402
+import modal_app  # noqa: E402
 import trackio_metrics  # noqa: E402
 
 
@@ -18,6 +21,22 @@ def scores(strict, flexible):
 
 
 class MetricTests(unittest.TestCase):
+    def test_modal_training_uses_a_separate_trackio_project(self):
+        cfg = {"project": "halo-small-train"}
+        with (
+            TemporaryDirectory() as cache,
+            patch.dict(modal_app.os.environ),
+            patch.object(modal_app, "HF_CACHE_PATH", cache),
+            patch.object(modal_app, "runs_vol"),
+            patch.object(modal_app, "hf_cache_vol"),
+            patch.object(modal_app, "_core") as core,
+        ):
+            modal_app.remote_train.local(cfg)
+
+            core.return_value.run.assert_called_once_with(
+                {"project": "halo-small-train-modal"}, Path(modal_app.RUNS_PATH)
+            )
+
     def test_unlisted_task_never_reports_the_sample_count(self):
         key, value = data.headline_metric("not_in_benchmarks", {"sample_len": 50, "acc,none": 0.44})
         self.assertEqual((key, value), ("acc,none", 0.44))

@@ -25,7 +25,7 @@ catalogs:
     umbrella: science
   finance:
     path: finance.yaml
-    entries: 3
+    entries: 5
     lab_candidates: 1
   fr_regulated:
     path: fr_regulated.yaml
@@ -70,7 +70,7 @@ catalogs:
     umbrella: science
   reasoning:
     path: reasoning.yaml
-    entries: 8
+    entries: 10
     lab_candidates: 8
   science:
     path: science.yaml

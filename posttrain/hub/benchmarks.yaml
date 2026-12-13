@@ -1,6 +1,6 @@
 # Catalog benchmark id -> lm-eval task + headline metric for model cards.
 #
-# Keys are the `benchmark:` ids in datasets/catalog.yaml / candidates/*.yaml.
+# Keys are the `benchmark:` ids in datasets/catalogs/ / candidates/*.yaml.
 # Every catalog.yaml eval_benchmarks[].ref must resolve (via its entry.eval[].benchmark)
 # to a row here — either with a task: or with task: null and a reason.
 # `task` defaults to the key. `metric` is the lm-eval result key ("<metric>,<filter>");
@@ -777,7 +777,7 @@ benchmarks:
     hf_dataset: null
     split: test
     metric: accuracy,none
-    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    also: ["citation_faithfulness,none", "refusal_accuracy,none", "abstention_accuracy,none", "answer_accuracy,none", "citation_accuracy,none", "excerpt_copy_rate,none", "refuse_decision_accuracy,none", "refuse_pii_accuracy,none"]
     custom: true
     task_type: text-generation
   banking_fr:
@@ -785,7 +785,7 @@ benchmarks:
     hf_dataset: null
     split: test
     metric: accuracy,none
-    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    also: ["citation_faithfulness,none", "refusal_accuracy,none", "abstention_accuracy,none", "answer_accuracy,none", "citation_accuracy,none", "excerpt_copy_rate,none", "refuse_decision_accuracy,none", "refuse_pii_accuracy,none"]
     custom: true
     task_type: text-generation
   health_docs_fr:
@@ -793,7 +793,7 @@ benchmarks:
     hf_dataset: null
     split: test
     metric: accuracy,none
-    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    also: ["citation_faithfulness,none", "refusal_accuracy,none", "abstention_accuracy,none", "answer_accuracy,none", "citation_accuracy,none", "excerpt_copy_rate,none", "refuse_decision_accuracy,none", "refuse_pii_accuracy,none"]
     custom: true
     task_type: text-generation
   admin_fr:
@@ -801,7 +801,7 @@ benchmarks:
     hf_dataset: null
     split: test
     metric: accuracy,none
-    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    also: ["citation_faithfulness,none", "refusal_accuracy,none", "abstention_accuracy,none", "answer_accuracy,none", "citation_accuracy,none", "excerpt_copy_rate,none", "refuse_decision_accuracy,none", "refuse_pii_accuracy,none"]
     custom: true
     task_type: text-generation
   utilities_fr:
@@ -809,7 +809,7 @@ benchmarks:
     hf_dataset: null
     split: test
     metric: accuracy,none
-    also: [citation_faithfulness,none, refusal_accuracy,none, abstention_accuracy,none]
+    also: ["citation_faithfulness,none", "refusal_accuracy,none", "abstention_accuracy,none", "answer_accuracy,none", "citation_accuracy,none", "excerpt_copy_rate,none", "refuse_decision_accuracy,none", "refuse_pii_accuracy,none"]
     custom: true
     task_type: text-generation
 

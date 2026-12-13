@@ -56,6 +56,8 @@ from ruamel.yaml import YAML
 # posttrain/ is importable from the image's PYTHONPATH=/workspace.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
+from posttrain.tracking import volume_snapshot  # noqa: E402
 from posttrain.experiments import heldout_loss  # noqa: E402
 from posttrain.launch import (  # noqa: E402
     RUNS_REMOTE,
@@ -65,7 +67,6 @@ from posttrain.launch import (  # noqa: E402
     filesystem_run_id,
     hub_repo_name,
     publish_trackio_run,
-    replace_trackio_runs,
     resolve_arm,
     trackio_run_name,
     write_trackio_config,
@@ -81,8 +82,9 @@ from posttrain.layout import (  # noqa: E402
     run_config_path,
 )
 from posttrain.limits import parse_row_limit  # noqa: E402
+from posttrain.merge_checkpoint import find_model_dir, merge_or_copy_checkpoint  # noqa: E402
 
-TRACK = load_track()
+TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"))
 
 APP_NAME = "halo-competition"
 HF_CACHE_PATH = "/root/.cache/huggingface"
@@ -104,6 +106,7 @@ image = (
             "TRANSFORMERS_CACHE": f"{HF_CACHE_PATH}/transformers",
             "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
             TRACK_ENV: TRACK.name,
+            "POSTTRAIN_STUDENT": os.environ.get("POSTTRAIN_STUDENT", ""),
         }
     )
     .add_local_dir(
@@ -178,23 +181,9 @@ def _push_settings() -> dict:
     }
 
 
-def _repo_name(meta: dict) -> str:
-    """Default Hub repo slug: ``<student>-<domain>``, else ``halo-<run id>``."""
-    return hub_repo_name(meta)
-
-
-def _find_model_dir(output: Path) -> Path:
-    """Final save in output/, else the newest checkpoint-N/."""
-    markers = ("adapter_config.json", "config.json")
-    ckpts = sorted(
-        (p for p in output.glob("checkpoint-*") if p.name.split("-")[-1].isdigit()),
-        key=lambda p: int(p.name.split("-")[-1]),
-        reverse=True,
-    )
-    for d in [output, *ckpts]:
-        if any((d / m).is_file() for m in markers):
-            return d
-    raise FileNotFoundError(f"no adapter_config.json / config.json under {output}")
+def _repo_name(meta: dict, *, config: dict | None = None, stages: list[dict] | None = None) -> str:
+    """Default Hub repo slug including method and adapter when known."""
+    return hub_repo_name(meta, config=config, stages=stages)
 
 
 def _read_heldout_loss(output: Path) -> dict | None:
@@ -211,16 +200,27 @@ def _read_heldout_loss(output: Path) -> dict | None:
     return heldout_loss(state.get("log_history") or [], state.get("global_step"))
 
 
+def _frozen_config(run_dir: Path, meta: dict) -> dict:
+    """Training YAML from the run snapshot when present."""
+    snapshot = run_dir / "training-config.yaml"
+    if not snapshot.is_file() and meta.get("config_snapshot"):
+        snapshot = Path(meta["config_snapshot"])
+    if snapshot.is_file():
+        loaded = YAML(typ="safe").load(snapshot.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {}
+    return {}
+
+
 def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
     """Upload the model, config and run meta. Evaluation and the full card: release_app.py."""
     from huggingface_hub import HfApi
 
-    model_dir = _find_model_dir(run_dir / "output")
+    model_dir = find_model_dir(run_dir / "output")
     api = HfApi()
     repo_id = settings["repo"]
     if not repo_id:
         owner = settings["namespace"] or api.whoami()["name"]
-        repo_id = f"{owner}/{_repo_name(meta)}"
+        repo_id = f"{owner}/{_repo_name(meta, config=_frozen_config(run_dir, meta))}"
     private = not settings["public"]
     api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True)
     # create_repo(exist_ok=True) leaves an existing repo's visibility as it was.
@@ -248,6 +248,25 @@ def _push_to_hub(run_dir: Path, meta: dict, settings: dict) -> dict:
             repo_id=repo_id, folder_path=str(stage), commit_message=f"Halo run {meta['run_id']}"
         )
     return {"status": "pushed", "repo_id": repo_id, "url": f"https://huggingface.co/{repo_id}"}
+
+
+@app.function(
+    cpu=8,
+    memory=96 * 1024,
+    timeout=2 * 60 * 60,
+    volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
+    secrets=[_hf_secret],
+)
+def remote_merge_checkpoint(run_id: str, base_revision: str | None = None) -> str:
+    """Merge a run's adapter into bf16 (or return a full checkpoint) for the next stage."""
+    if not re.fullmatch(r"[a-zA-Z0-9._@-]+", run_id):
+        raise ValueError(f"invalid run_id: {run_id!r}")
+    if base_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", base_revision):
+        raise ValueError("base_revision must be a pinned Hub commit")
+    runs_vol.reload()
+    merged = merge_or_copy_checkpoint(Path(RUNS_PATH) / run_id, base_revision=base_revision)
+    runs_vol.commit()
+    return str(merged)
 
 
 @app.function(
@@ -462,6 +481,7 @@ def remote_parse_config(
 
 @app.function(
     gpu=TRACK.gpu,
+    memory=TRACK.memory,
     timeout=6 * 60 * 60,
     volumes={
         HF_CACHE_PATH: hf_cache_vol,
@@ -479,13 +499,14 @@ def remote_launch(
     variant: str = "",
     report_to_none: bool = False,
     trackio: bool = False,
-    trackio_run: str = "stable",
+    trackio_run: str = "unique",
     push_settings: dict | None = None,
     config_text: str = "",
     train_limit: str = "",
     heldout_limit: str = "",
 ) -> dict:
     config_rel = _require_config(config)
+    runs_vol.reload()
     if train_limit or heldout_limit:
         for override in _parse_overrides(overrides):
             if override.lstrip("-").split("=", 1)[0] in {"dataset", "test_size", "dataset_ratio", "seed"}:
@@ -506,12 +527,6 @@ def remote_launch(
     env = dict(os.environ)
     tracking = None
     if trackio:
-        if trackio_run == "stable":
-            replace_trackio_runs(
-                TRACK.track_id,
-                [trackio_name],
-                trackio_dir=Path(SHARED_TRACKIO_DIR),
-            )
         launched = run_dir / "config.trackio.yaml"
         write_trackio_config(snapshot, launched, project=TRACK.track_id, run_name=trackio_name)
         launched_config = str(launched)
@@ -590,34 +605,6 @@ def remote_launch(
         }
     )
     _write_meta(run_dir, meta)
-    if trackio and tracking:
-        try:
-            if trackio_run == "stable":
-                replace_trackio_runs(
-                    TRACK.track_id,
-                    [trackio_name],
-                    trackio_dir=Path(SHARED_TRACKIO_DIR),
-                )
-            published = publish_trackio_run(
-                run_dir / "trackio",
-                project=TRACK.track_id,
-                run_name=trackio_name,
-                config_updates={
-                    "domain": sidecar.get("domain"),
-                    "student": sidecar.get("student_id"),
-                    "mode": method,
-                    "arm": "train",
-                },
-                shared_trackio_dir=SHARED_TRACKIO_DIR,
-            )
-            tracking = {**tracking, "shared_dir": SHARED_TRACKIO_DIR, "domain": sidecar.get("domain")}
-            if published is not None:
-                tracking["config_keys"] = sorted(k for k in ("domain", "student", "mode", "arm") if k in published)
-            meta["trackio"] = tracking
-            _write_meta(run_dir, meta)
-        except Exception as exc:  # noqa: BLE001 — training result stands; Trackio share is best-effort
-            meta["trackio_publish_error"] = f"{type(exc).__name__}: {exc}"
-            _write_meta(run_dir, meta)
     # Persist run artifacts (Trackio SQLite included) and downloaded weights even on failure.
     runs_vol.commit()
     hf_cache_vol.commit()
@@ -633,6 +620,29 @@ def remote_launch(
             f"halo launch failed ({proc.returncode}); see {log_path}\n{tail}"
         )
 
+    if trackio and tracking:
+        try:
+            with volume_snapshot(runs_vol, Path(SHARED_TRACKIO_DIR), TRACK.track_id) as scratch:
+                published = publish_trackio_run(
+                    run_dir / "trackio",
+                    project=TRACK.track_id,
+                    run_name=trackio_name,
+                    config_updates={
+                        "domain": sidecar.get("domain"),
+                        "student": sidecar.get("student_id"),
+                        "mode": method,
+                        "arm": "train",
+                        "source": "modal",
+                        "training_run": rid,
+                    },
+                    shared_trackio_dir=scratch,
+                )
+                if published is None:
+                    raise ValueError(f"No Trackio metrics for {trackio_name}")
+            tracking.update(shared_dir=SHARED_TRACKIO_DIR, domain=sidecar.get("domain"))
+        except Exception as exc:  # noqa: BLE001 — preserve the completed checkpoint
+            meta["trackio_publish_error"] = f"{type(exc).__name__}: {exc}"
+            sys.stderr.write(f"Trackio export failed for {rid}: {exc}\n")
     meta["heldout_loss"] = _read_heldout_loss(run_dir / "output")
     if push_settings and push_settings["push"]:
         # A failed upload must not fail a finished training run; the model is on the volume.
@@ -704,7 +714,7 @@ def launch(
     variant: str = "",
     report_to_none: bool = False,
     trackio: bool = True,
-    trackio_run: str = "stable",
+    trackio_run: str = "unique",
     train_limit: str = "",
     heldout_limit: str = "",
 ) -> None:
@@ -713,7 +723,7 @@ def launch(
     Logs to a per-run Trackio SQLite unless ``--no-trackio`` (YAML ``report_to`` stands) or
     ``--report-to-none`` (forces ``--report_to=none``, and wins over Trackio). Finished runs
     are stamped with ``domain`` and copied into ``/runs/trackio`` for Group-by domain.
-    ``--trackio-run stable`` (default) overwrites the Halo arm name in Trackio; ``unique``
+    ``--trackio-run stable`` overwrites the Halo arm name in Trackio; ``unique`` (default)
     keeps a stamped name. ``--variant`` names the arm when ``--overrides`` change the recipe.
     """
     trackio = trackio and not report_to_none
@@ -752,5 +762,7 @@ def launch(
         heldout_limit=heldout_limit,
     )
     print(json.dumps(meta, indent=2, sort_keys=True))
+    if trackio and not meta.get("trackio_publish_error"):
+        refresh_local(runs_vol, TRACK.track_id)
     if meta["hf_push"]["status"] == "failed":
         print(f"\nWARNING: training succeeded but the Hub push failed: {meta['hf_push']['error']}")

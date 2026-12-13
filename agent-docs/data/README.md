@@ -7,3 +7,4 @@ Datasets load from the HuggingFace Hub, local paths, or S3 (optional; bring your
 - [Collators](collators.md): padding, packing, and padding-free modes, with completion-only masking and an auto-selecting factory.
 - [Filesystem handling](filesystem-handling.md): shared and local filesystem coordination for multi-node runs, through the read and write `DIST_*_SHARED_FILESYSTEM` knobs and `fs_aware_main_first()`.
 - [S3 utilities](s3-utilities.md): upload, download, and `s3://` URIs for datasets and arbitrary folders.
+- [Synthetic training data](synthetic-data.md): template validation, complete-answer token budgets and reviewed Hub updates in the post-training workshop.

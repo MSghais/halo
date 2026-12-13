@@ -114,6 +114,8 @@ def filter_domain(
             max_per_benchmark=max_per_benchmark,
             injected=injected_corpus,
         )
+        if not corpus.complete and not dry_run:
+            raise ValueError("a capped benchmark corpus is only for --dry-run; remove --max-per-benchmark to rewrite data")
         annotated, deco_stats = annotate_decontam(rows, corpus)
     summary["decontam"] = deco_stats
 
@@ -262,9 +264,9 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
         )
     except Exception as exc:  # noqa: BLE001 — CLI surface
-        print(f"error: {exc}", file=sys.stderr)
+        sys.stderr.write(f"error: {exc}\n")
         return 1
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     return 0
 
 

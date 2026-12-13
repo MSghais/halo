@@ -14,7 +14,7 @@ Pipeline: `datasets/` → `scripts/compose_config.py` → `tracks/<track>/config
 | Student/teacher registry | `tracks/<track>/models.yaml` |
 | Halo YAMLs | `tracks/<track>/configs/` (templates/ + generated/, gitignored) |
 | Track pins / freeze table | `tracks/<track>/TRACK.md`, `tracks/<track>/POSTTRAINING.md` |
-| Active train/eval catalog | `datasets/catalog.yaml` (compose, convert, validate read this only) |
+| Active train/eval catalog | `datasets/catalogs/` (compose, convert, validate merge this only) |
 | Candidate inventory | `datasets/candidates/` (`halo_ready: false`; never paste into Halo) |
 | Domain builders (e.g. FR packs) | `datasets/fr_regulated/` |
 | Generated Halo JSONL | `datasets/out/` (gitignored; rebuild with the scripts) |

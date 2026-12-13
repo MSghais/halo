@@ -1,0 +1,26 @@
+entries:
+- id: customer_support_bitext
+  domain: customer_support
+  sector: customer_support
+  task: domain_sft
+  knowledge: customer_support
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cdla-sharing-1.0
+  source: https://huggingface.co/datasets/bitext/Bitext-customer-support-llm-chatbot-training-dataset
+  train:
+    hf_path: bitext/Bitext-customer-support-llm-chatbot-training-dataset
+    revision: 430d1a89bd93bd1fa23c16f29dd53e73f0087443
+    split: train
+    format: columns
+    train_policy: train_split_only
+    halo_dataset: null
+    convert:
+      kind: columns
+      user: instruction
+      assistant: response
+  eval: null
+  notes: Support request/response pairs, not executed account actions. Existing columns
+    converter supports a local data smoke. Preserve source licence and notices; group
+    related paraphrases before making a development holdout.

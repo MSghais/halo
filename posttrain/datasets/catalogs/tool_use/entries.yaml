@@ -1,0 +1,65 @@
+entries:
+- id: tool_use_toolace
+  domain: tool_use
+  sector: tool_use
+  task: domain_sft
+  knowledge: tool_use
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/Team-ACE/ToolACE
+  train:
+    hf_path: Team-ACE/ToolACE
+    revision: 6bda777c88d21e5a204703c1ee45597a8fa4f734
+    split: train
+    format: tool_conversations
+    train_policy: train_split_only
+    halo_dataset: null
+  eval: null
+  notes: Contains system and conversations fields including tool observations. Requires
+    a dedicated converter preserving calls and tool results; generic messages conversion
+    rejects tool roles. Not runnable through prepare yet.
+- id: tool_use_xlam
+  domain: tool_use
+  sector: tool_use
+  task: domain_sft
+  knowledge: tool_use
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/Salesforce/xlam-function-calling-60k
+  train:
+    hf_path: Salesforce/xlam-function-calling-60k
+    revision: 26d14ebfe18b1f7b524bd39b404b50af5dc97866
+    split: train
+    format: function_calls
+    train_policy: train_split_only
+    halo_dataset: null
+    subset: dataset
+  eval: null
+  notes: 'Gated source: accept upstream conditions before accessing files. Requires
+    a dedicated query/tools/answers converter and tool-schema validation. Optional
+    inventory; not in the default tool_use training mix.'
+- id: eval_tool_use_bfcl
+  domain: tool_use
+  sector: tool_use
+  task: workflow_component_eval
+  knowledge: tool_use
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard
+  train: null
+  eval:
+  - benchmark: tool_use_bfcl
+    tool: bfcl
+    hf_path: gorilla-llm/Berkeley-Function-Calling-Leaderboard
+    revision: 61fc0608cfd831fcfbbaa676ebdfef0ed963eeda
+    train_policy: never
+    role: primary
+  notes: Evaluation JSON files, not a standard load_dataset split. Use the pinned
+    BFCL evaluator and explicit categories. Never train or synthesize training examples
+    from these items.

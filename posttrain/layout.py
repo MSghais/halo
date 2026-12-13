@@ -27,6 +27,8 @@ CONTAINER_MOUNT_IGNORE = (
     "**/.env.*",
     ".venv",
     "runs",
+    "trackio-halo",
+    "trackio-modal",
     "docs",
     "resources",
     ".cursor",
@@ -45,6 +47,7 @@ class Track:
     track_id: str
     halo_image: str
     gpu: str
+    memory: int | None = None
 
     @property
     def dir(self) -> Path:
@@ -89,14 +92,18 @@ def resolve_track_name(name: str | None = None) -> str:
     raise ValueError(f"several tracks ({', '.join(names)}): pass --track or set {TRACK_ENV}")
 
 
-def load_track(name: str | None = None) -> Track:
+def load_track(name: str | None = None, *, student: str | None = None) -> Track:
     resolved = resolve_track_name(name)
     data = yaml.safe_load((TRACKS_DIR / resolved / "track.yaml").read_text(encoding="utf-8"))
+    if student:
+        models = yaml.safe_load((TRACKS_DIR / resolved / "models.yaml").read_text(encoding="utf-8"))
+        data.update(models["students"][student].get("modal", {}))
     return Track(
         name=resolved,
         track_id=data["track_id"],
         halo_image=data["halo_image"],
         gpu=data["gpu"],
+        memory=data.get("memory"),
     )
 
 

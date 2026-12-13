@@ -1,0 +1,35 @@
+sector: general
+description: Chat + instruct mix (UltraChat + Tulu-3; Alpaca when converted)
+source: datasets_presets instruct-baseline pattern; path configs wired_halo
+train_sources:
+- ref: chat_ultrachat
+  mix_weight_intent: 1
+  include_in_halo: true
+- ref: instruct_tulu3
+  mix_weight_intent: 1
+  include_in_halo: true
+- ref: instruct_alpaca
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_ifeval
+  role: primary
+- ref: eval_ifbench
+  role: stretch
+- ref: eval_aa_lcr
+  role: stretch
+- ref: eval_tau2_telecom
+  role: stretch
+- ref: eval_automationbench
+  role: stretch
+- ref: eval_aa_omniscience
+  role: stretch
+- ref: eval_hle_diamond_humanities
+  role: stretch
+- ref: eval_aa_omniscience_humanities
+  role: stretch
+halo_ready: true
+halo_dataset:
+- HuggingFaceH4/ultrachat_200k@train_sft
+- allenai/tulu-3-sft-mixture
+notes: Path configs use single sources; this mix is the multi-train general recipe.

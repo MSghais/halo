@@ -1,0 +1,137 @@
+Halo post-training sprint review — 2026-12-11
+
+Recommendation
+
+Finish one ft-mistral submission on French insurance document QA using the
+registered mistralai/Ministral-3-8B-Instruct-2512-BF16 and Halo LoRA SFT.
+Give the model a policy excerpt and ask it to answer with an exact supporting
+span, or abstain when the excerpt lacks the answer. This is a bounded test of
+document reading and evidence use. The broader model factory can grow from the
+same data, scoring and release workflow after the sprint.
+
+The latest saved insurance pilot used a 27-row source file and recorded 7/11
+for the base and 11/11 for the adapter on one seed. Treat those 11 items as
+development evidence. The current scorer returns the same pass flag for
+accuracy, citation faithfulness, refusal and abstention, so those four labels
+represent one result. Sources in the checkout:
+
+  posttrain/runs/experiments/mistral-20261210T225749Z-2a1ff20d/comparison.json
+  posttrain/hub/tasks/fr_regulated/utils.py
+  posttrain/datasets/fr_regulated/README.md
+
+Use cases
+
+- French insurance QA has the shortest path to submission. Keep it open-book
+  and use policy-specific facts, exclusions, dates, and missing evidence.
+  Expand with fresh fictional policy issuers, document families, and wording.
+- Financial filing arithmetic is the best follow-on for Xinfos and verifiable
+  rewards. Start with one task, such as growth and margins from supplied 10-K
+  tables. A formula or calculator baseline helps show whether fine-tuning
+  improves selecting the inputs, units and period. The Fino1 paper already uses
+  SFT and GRPO for finance and calls its benchmark FinReason. Pick a distinct
+  name and make the contribution the held-out filing evaluation and verifier.
+- PrivacyGemma is a strong separate experiment if there is another sprint.
+  Generate fictional EN/FR data with exact character spans, hold out document
+  templates and formatting patterns, and compare with Presidio or regex.
+  Track missed sensitive spans, excess redactions and text preservation.
+  Audit overlap across public PII corpus versions before combining them.
+- EvidenceReason can start as a supported/contradicted/insufficient slice of
+  insurance QA. Use fresh human-written cases alongside controlled mutations,
+  which can otherwise leave superficial cues.
+- EnterpriseAgent and SQL are good execution-scored follow-ons. Begin with one
+  read-only mocked API or small disposable SQL database. Score expected output
+  and equivalent calls or queries across fixtures and hold out schemas.
+- CyberTriage fits defensive advisory extraction. Use public advisory metadata,
+  group mirrored records by CVE and split chronologically. Score affected
+  products, version ranges and remediation separately. Derive exploitation
+  labels as of the advisory snapshot date, with an explicit unknown value.
+
+Data and evaluation
+
+For insurance, reuse the deterministic French document builder and validator in
+posttrain/datasets/fr_regulated. Freeze a development set and a fresh test on
+whole documents and template families. Include answerable cases, missing
+evidence, and plausible distractors. Inspect a sample of gold labels by hand,
+run exact and near-duplicate checks on the final training rows, and record
+source revisions and checksums. Count independent documents as well as rows.
+Several questions on the same document contribute less independent evidence.
+
+Use answer-and-evidence correctness or correct abstention as the headline.
+Track answer correctness and evidence match on answerable items, and abstention
+precision and recall separately. Use the same input context, explicit system
+prompt, parser, token budget and decoding protocol for base and adapter. Choose
+prompt and checkpoint settings on development data and freeze them before the
+final test. Record per-item outcomes and paired changes with uncertainty grouped
+by source document, plus one predeclared general-capability regression check.
+Use the three matched evaluation seeds in the manifest and report negative
+deltas alongside positive ones.
+
+For finance, prefer one pinned SEC EDGAR XBRL or bulk data snapshot. Keep issuer
+CIK, filing accession, period, unit, source row IDs and checksum. Split by
+issuer and filing before generating examples. Add individually authored test
+questions and hold out some formula or template families. Original FinQA is a
+possible secondary benchmark after checking derivative overlap. FinCoT and
+Fino1 RL are gated, carry noncommercial licensing, and contain FinQA-derived
+rows. Use NVIDIA Finance only after auditing its provenance, license and overlap.
+FRED's published terms prohibit using its services or content for ML training.
+For numeric grading, parse a designated final field, require a finite number
+and matching unit, and specify scale, period, rounding, percentage points and
+zero-denominator behavior. Score format and evidence separately.
+
+Methods and run order
+
+1. Freeze one task and test snapshot. Make the eval work from a clean checkout
+   in the public Halo image, on a base or adapter reference, with public data,
+   no token and no package install. The current Modal release evaluator installs
+   lm-eval, and the existing track pin is hopper-1.3.0 while base_commit is Halo
+   1.3.1. Check the existing adapter and config on the matching 1.3.1 image and
+   establish a clean, token-free rerun path for both models.
+2. Run base and one Halo SFT checkpoint on the frozen protocol. Run a small
+   end-to-end pilot first, including adapter reload. Use measured run time,
+   memory and evaluation cost to size the job. The roadmap's budget and sample
+   targets are illustrative. Reserve time for the clean rerun and publication.
+3. Treat offline GRPO as a stretch experiment after the SFT result and export
+   are secure. Measure how often pilot rollout groups contain both correct and
+   incorrect answers. Tied rewards give no learning signal for that group, and
+   generating completions still costs compute. Keep schema or style bonuses
+   secondary to independently verified correctness. To attribute a gain to
+   synthetic data, compare with a source-only SFT arm matched for token budget
+   and training recipe. Report a base-to-SFT improvement as such.
+4. Complete the public artifacts and submit early on the participant's
+   authorization. Include the exact training and eval datasets and model on
+   Hugging Face with competition cards, runnable code and both competition
+   files on one public-fork branch, a public HF Space or Lovable writeup with
+   team lead and platform usage, and an X post linked from the manifest.
+   List partner tracks only for material use you can document. The playground,
+   video, second model, quantization and new integrations are stretch work.
+
+Deadline and readiness
+
+The organizer's current README gives Dec 13, 11:59 PM PT, equivalent to Dec 14
+at 08:59 CET in France. The Dec 10 deadline in the pasted roadmap is outdated.
+The private origin and public direct fork were verified through GitHub, and the
+manifest base is an ancestor of both the checkout and fetched competition tip.
+The relevant rules files match between the base and the fetched tip. The
+participant acknowledgment and ft-mistral track are already recorded. Public
+fork App installation was not independently checked. The manifest still has
+empty result and reproduction fields at review time.
+
+References
+
+Organizer README
+https://raw.githubusercontent.com/whitecircle/halo/competition/README.md
+Competition Terms
+https://whitecircle.com/halo/competition/terms.md
+Ministral 3 family guide
+https://github.com/whitecircle/halo/blob/competition/agent-docs/models/ministral3.md
+SEC EDGAR API
+https://www.sec.gov/search-filings/edgar-application-programming-interfaces
+Original FinQA
+https://github.com/czyssrs/FinQA
+FinCoT and Fino1 RL cards
+https://huggingface.co/datasets/TheFinAI/FinCoT
+https://huggingface.co/datasets/TheFinAI/Fino1_RL_train_9301
+Fino1 paper
+https://arxiv.org/abs/2502.08127
+FRED terms
+https://fred.stlouisfed.org/legal/

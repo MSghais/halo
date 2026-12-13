@@ -1,16 +1,26 @@
-"""Push a synth domain dataset to the Hugging Face Hub."""
+"""Push a synth domain dataset to the Hugging Face Hub: its own repo, or one subset folder of a
+family repo (``halo-synth-<family>/<subset>/``) whose card lists every subset."""
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
+import sys
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from posttrain.synth.config import PublishSettings
-from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports
+from huggingface_hub.utils import RepositoryNotFoundError
+
+from posttrain.synth.config import PublishSettings, apply_cli_overrides, load_config
+from posttrain.synth.export import EXPORT_NAMES, read_jsonl, write_exports, write_jsonl
 from posttrain.synth.log import log
 from posttrain.synth.merge import merge_train_and_sidecar, write_merged_domain
+from posttrain.synth.meta import domain_spec
+from posttrain.synth.release import validate_template_release
+from posttrain.synth.writer import OUT_ROOT
 
 # Licences that may keep the Hub card as apache-2.0 (or be listed alongside it).
 _PERMISSIVE_LICENSES = frozenset(
@@ -123,6 +133,14 @@ EXPORT_HUB_FILES: tuple[tuple[str, str], ...] = tuple(
 
 HUB_TRAIN = "data/train.jsonl"
 HUB_SIDECAR = "sidecar.jsonl"
+SUBSET_META = "meta.json"
+# Notices a licence requires to travel with copies of the data.
+_LICENSE_NOTICES = {
+    "mitre-attack-terms-of-use": (
+        "MITRE ATT&CK content: (c) The MITRE Corporation. This work is reproduced and distributed "
+        "with the permission of The MITRE Corporation (https://attack.mitre.org/resources/legal-and-branding/terms-of-use/)."
+    ),
+}
 
 
 class HubApi(Protocol):
@@ -144,11 +162,43 @@ class HubApi(Protocol):
 Downloader = Callable[[str, str], Path | None]
 
 
-def default_repo_id(domain: str, *, repo: str, api: HubApi) -> str:
+@dataclass(frozen=True)
+class HubLayout:
+    """Where one synth domain lives on the Hub. ``subset`` None: the repo is the domain's own;
+    otherwise the domain's files sit under ``<subset>/`` of a shared family repo."""
+
+    repo_id: str
+    subset: str | None = None
+
+    @property
+    def train(self) -> str:
+        return f"{self.subset}/train.jsonl" if self.subset else HUB_TRAIN
+
+    @property
+    def sidecar(self) -> str:
+        return f"{self.subset}/{HUB_SIDECAR}" if self.subset else HUB_SIDECAR
+
+    @property
+    def meta(self) -> str:
+        if not self.subset:
+            raise ValueError("only a family subset carries a meta.json")
+        return f"{self.subset}/{SUBSET_META}"
+
+    def export(self, filename: str) -> str:
+        return f"{self.subset}/{filename}" if self.subset else f"data/{filename}"
+
+
+def resolve_hub_layout(domain: str, *, repo: str, api: HubApi) -> HubLayout:
+    """The domain's repo and subset. A taxonomy ``hub_family`` + ``hub_subset`` pair puts it in
+    ``<owner>/halo-synth-<family>``; ``repo`` (publish.repo) overrides the repo id only."""
+    spec = domain_spec(domain)
+    family, subset = spec.get("hub_family"), spec.get("hub_subset")
+    if bool(family) != bool(subset):
+        raise ValueError(f"domain {domain!r} must set both hub_family and hub_subset, or neither")
     if repo:
-        return repo
+        return HubLayout(repo, subset or None)
     owner = api.whoami()["name"]
-    return f"{owner}/halo-synth-{domain}"
+    return HubLayout(f"{owner}/halo-synth-{family or domain}", subset or None)
 
 
 def repo_exists(api: Any, repo_id: str) -> bool:
@@ -159,14 +209,12 @@ def repo_exists(api: Any, repo_id: str) -> bool:
             return bool(exists(repo_id, repo_type="dataset"))
         except TypeError:
             return bool(exists(repo_id))
-        except Exception:  # noqa: BLE001 — treat probe failures as missing
-            return False
     info = getattr(api, "dataset_info", None)
     if callable(info):
         try:
             info(repo_id)
             return True
-        except Exception:  # noqa: BLE001
+        except RepositoryNotFoundError:
             return False
     return False
 
@@ -216,12 +264,14 @@ def append_local_with_hub(
     out_dir: Path,
     train_path: Path,
     sidecar_path: Path,
-    repo_id: str,
+    layout: HubLayout,
     download: Downloader,
+    template_domain: str | None = None,
 ) -> dict[str, Any]:
     """Pull Hub train/sidecar if present, merge with local run, rewrite local files, rebuild exports."""
-    hub_train = pull_hub_jsonl(repo_id, HUB_TRAIN, download=download)
-    hub_side = pull_hub_jsonl(repo_id, HUB_SIDECAR, download=download)
+    repo_id = layout.repo_id
+    hub_train = pull_hub_jsonl(repo_id, layout.train, download=download)
+    hub_side = pull_hub_jsonl(repo_id, layout.sidecar, download=download)
     local_train = read_jsonl(train_path)
     local_side = read_jsonl(sidecar_path)
     if not hub_train and not hub_side:
@@ -239,6 +289,10 @@ def append_local_with_hub(
         new_train=local_train,
         new_sidecar=local_side,
     )
+    if template_domain is None and any(row.get("mode") == "template" for row in merged["sidecar"]):
+        raise ValueError("existing template rows require template release validation; use --mode template")
+    if template_domain is not None:
+        merged["sidecar"] = validate_template_release(template_domain, merged["train"], merged["sidecar"])
     write_merged_domain(out_dir, train=merged["train"], sidecar=merged["sidecar"])
     export_summary = write_exports(
         out_dir,
@@ -263,8 +317,9 @@ def append_local_with_hub(
     }
 
 
-def list_export_configs(out_dir: Path) -> list[dict[str, Any]]:
+def list_export_configs(out_dir: Path, layout: HubLayout | None = None) -> list[dict[str, Any]]:
     """Non-empty method exports as Hub dataset configs (skip empties to protect the viewer)."""
+    layout = layout or HubLayout("")
     configs: list[dict[str, Any]] = []
     for name, filename in EXPORT_HUB_FILES:
         path = out_dir / filename
@@ -278,15 +333,18 @@ def list_export_configs(out_dir: Path) -> list[dict[str, Any]]:
                 "path": path,
                 "rows": n,
                 "bytes": path.stat().st_size,
-                "hub_path": f"data/{filename}",
+                "hub_path": layout.export(filename),
             }
         )
     return configs
 
 
-def list_hub_configs(out_dir: Path, *, include_sidecar: bool = True) -> list[dict[str, Any]]:
+def list_hub_configs(
+    out_dir: Path, *, include_sidecar: bool = True, layout: HubLayout | None = None
+) -> list[dict[str, Any]]:
     """Viewer configs: method exports plus optional sidecar (full attempt history)."""
-    configs = list_export_configs(out_dir)
+    layout = layout or HubLayout("")
+    configs = list_export_configs(out_dir, layout)
     if not include_sidecar:
         return configs
     path = out_dir / "sidecar.jsonl"
@@ -300,7 +358,7 @@ def list_hub_configs(out_dir: Path, *, include_sidecar: bool = True) -> list[dic
             "path": path,
             "rows": n,
             "bytes": path.stat().st_size,
-            "hub_path": HUB_SIDECAR,
+            "hub_path": layout.sidecar,
             "upload": False,  # uploaded via the dedicated sidecar path in publish_domain
         }
     )
@@ -431,8 +489,18 @@ def build_license_notice(licenses: Sequence[str]) -> str:
         lines.extend(f"- {label}" for label in labels)
     else:
         lines.append("No source licence was recorded.")
+    notices = [_LICENSE_NOTICES[label] for label in labels if label in _LICENSE_NOTICES]
+    if notices:
+        lines.extend(["", "Required notices:", *(f"- {notice}" for notice in notices)])
     lines.append("")
     return "\n".join(lines)
+
+
+def _license_name_line(license_name: str | None) -> str:
+    if not license_name:
+        return ""
+    escaped = " ".join(license_name.split()).replace("\\", "\\\\").replace('"', '\\"')
+    return f'license_name: "{escaped}"\n'
 
 
 def dataset_card(
@@ -454,10 +522,7 @@ def dataset_card(
     exports = list(export_configs or ())
     configs_yaml = _yaml_configs_block(exports)
     license_line = card_license or "apache-2.0"
-    license_name_line = ""
-    if license_name:
-        escaped = " ".join(license_name.split()).replace("\\", "\\\\").replace('"', '\\"')
-        license_name_line = f'license_name: "{escaped}"\n'
+    license_name_line = _license_name_line(license_name)
     present = list(licenses or [])
     license_note = (
         f"| Source licences | {', '.join(f'`{x}`' for x in present)} |\n"
@@ -548,6 +613,100 @@ def count_jsonl_rows(path: Path) -> int:
         return sum(1 for line in handle if line.strip())
 
 
+def family_card(
+    *,
+    family: str,
+    subsets: Sequence[Mapping[str, Any]],
+    card_license: str,
+    license_name: str | None = None,
+) -> str:
+    """Card for a family repo: config ``default`` joins every subset's SFT rows, ``<subset>`` is one
+    subset's SFT rows and ``<subset>_<export>`` each of its exports."""
+    ordered = sorted(subsets, key=lambda m: str(m["subset"]))
+    # An explicit list, not a glob: a file left at the repo root must not join the default config.
+    lines = ["configs:", "- config_name: default", "  data_files:", "  - split: train", "    path:"]
+    lines += [f"    - {m['subset']}/train.jsonl" for m in ordered]
+    for meta in ordered:
+        name = str(meta["subset"])
+        entries = [(name, f"{name}/train.jsonl")]
+        entries += [(f"{name}_{c['name']}", str(c["hub_path"])) for c in meta.get("configs") or []]
+        for config_name, path in entries:
+            lines += [f"- config_name: {config_name}", "  data_files:", "  - split: train", f"    path: {path}"]
+    total = sum(int(m.get("rows") or 0) for m in ordered)
+    licenses = sorted({x for m in ordered for x in m.get("licenses") or []})
+    pretty = f"Halo Synth {family.replace('_', ' ').title()}"
+    license_name_line = _license_name_line(license_name)
+    table: list[str] = []
+    for meta in ordered:
+        name = str(meta["subset"])
+        configs = [name, *(f"{name}_{c['name']}" for c in meta.get("configs") or [])]
+        table.append(
+            f"| `{name}` | `{meta['domain']}` | {meta.get('rows', 0)} | "
+            + ", ".join(f"`{c}`" for c in configs)
+            + f" | {meta.get('source_note') or ''} | "
+            + ", ".join(f"`{x}`" for x in meta.get("licenses") or [])
+            + " |"
+        )
+    teachers = sorted({t for m in ordered for t in m.get("teachers") or []})
+    return (
+        "---\n"
+        f"pretty_name: {pretty}\n"
+        f"license: {card_license}\n"
+        f"{license_name_line}"
+        "task_categories:\n- text-generation\n"
+        "language:\n- en\n"
+        f"tags:\n- halo-competition\n- synthetic\n- sft\n- {family}\n"
+        f"size_categories:\n- {size_category(total)}\n"
+        + "\n".join(lines) + "\n"
+        "---\n\n"
+        f"# {pretty}\n\n"
+        "Synthetic data for the "
+        "[White Circle Halo Competition](https://whitecircle.com/halo/competition), one subset per source. "
+        "Config `default` joins every subset's SFT rows (`id`, `messages`); `<subset>` is one subset's SFT rows "
+        "and `<subset>_<export>` its other formats (`prompts` for online RL, `grpo_offline`, `enriched`, `sidecar`). "
+        "Each row's `topic`, `task_type`, `difficulty` and `answer_type` are in `enriched` and `sidecar`.\n\n"
+        "Each subset publishes on its own and **appends**: a run pulls that subset's rows, dedupes and republishes it.\n\n"
+        "## Subsets\n\n"
+        "| Subset | Domain | Kept SFT rows | Configs | Sources | Licences |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        + "\n".join(table) + "\n\n"
+        f"Teachers: {', '.join(f'`{t}`' for t in teachers) or '(none)'}. "
+        f"Source licences: {', '.join(f'`{x}`' for x in licenses) or '(none)'}; each row records its own at `source.license`.\n\n"
+        "## Load\n\n"
+        "```python\n"
+        "from datasets import load_dataset\n\n"
+        f'ds = load_dataset("<org>/halo-synth-{family}", split="train")  # every subset, SFT\n'
+        f'# one = load_dataset("<org>/halo-synth-{family}", "{ordered[0]["subset"] if ordered else "<subset>"}", split="train")\n'
+        "```\n"
+    )
+
+
+def _gather_subset_metas(api: Any, layout: HubLayout, own: Mapping[str, Any], download: Downloader) -> list[dict[str, Any]]:
+    """``own`` plus every other subset's meta.json already in the family repo."""
+    metas = [dict(own)]
+    try:
+        files = api.list_repo_files(layout.repo_id, repo_type="dataset")
+    except RepositoryNotFoundError:
+        files = []
+    for path in files:
+        parts = path.split("/")
+        if len(parts) == 2 and parts[1] == SUBSET_META and parts[0] != layout.subset:
+            local = download(layout.repo_id, path)
+            if local is not None:
+                metas.append(json.loads(Path(local).read_text(encoding="utf-8")))
+    return metas
+
+
+def _upload(api: Any, layout: HubLayout, local: Path, path_in_repo: str, message: str) -> None:
+    api.upload_file(
+        path_or_fileobj=str(local),
+        path_in_repo=path_in_repo,
+        repo_id=layout.repo_id,
+        repo_type="dataset",
+        commit_message=message,
+    )
+
+
 def publish_domain(
     *,
     domain: str,
@@ -565,14 +724,18 @@ def publish_domain(
 ) -> dict[str, Any]:
     """Upload train, non-empty method exports, sidecar, and a multi-config dataset card.
 
-    When ``settings.append`` is true and the Hub repo already exists, pulls ``data/train.jsonl``
-    and ``sidecar.jsonl``, dedupe-appends the local run, rebuilds exports, then uploads the union.
+    When ``settings.append`` is true and the domain already has rows on the Hub, pulls its train
+    and sidecar, dedupe-appends the local run, rebuilds exports, then uploads the union. A family
+    subset writes only under its own folder plus ``meta.json``, then rewrites the shared card
+    from every subset's meta.
 
-    Skips the Hub push when there are no kept rows after merge: an empty ``data/train.jsonl``
-    breaks the Dataset Viewer. Empty method exports are skipped the same way.
+    Skips the Hub push when there are no kept rows after merge: an empty train file breaks the
+    Dataset Viewer. Empty method exports are skipped the same way.
     """
     if not settings.enabled:
         return {"status": "skipped", "reason": "publish.enabled is false"}
+    if mode != "template" and any(row.get("mode") == "template" for row in read_jsonl(sidecar_path)):
+        raise ValueError("template sidecar rows require --mode template")
     env = env if env is not None else os.environ
     key = token or env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN")
     if not key:
@@ -584,25 +747,26 @@ def publish_domain(
         from huggingface_hub import HfApi  # noqa: PLC0415 — optional until publish
 
         api = HfApi(token=key)
-    repo_id = default_repo_id(domain, repo=settings.repo, api=api)
+    layout = resolve_hub_layout(domain, repo=settings.repo, api=api)
+    repo_id = layout.repo_id
     out_dir = train_path.parent
+    dl = download or default_hub_downloader(key)
     merge_info: dict[str, Any] = {"merged": False, "append": settings.append}
     if settings.append and repo_exists(api, repo_id):
-        dl = download or default_hub_downloader(key)
         merge_info = append_local_with_hub(
             out_dir=out_dir,
             train_path=train_path,
             sidecar_path=sidecar_path,
-            repo_id=repo_id,
+            layout=layout,
             download=dl,
+            template_domain=domain if mode == "template" else None,
         )
         merge_info["append"] = True
-        n_kept = count_jsonl_rows(train_path)
     elif settings.append:
         log(f"hub {repo_id}: does not exist yet — creating on first publish")
         merge_info = {"merged": False, "append": True, "created": True}
 
-    rows = n_kept if n_kept > 0 else count_jsonl_rows(train_path)
+    rows = count_jsonl_rows(train_path)
     if rows < 1:
         return {
             "status": "skipped",
@@ -610,86 +774,104 @@ def publish_domain(
             "merge": merge_info,
         }
     source_licenses = collect_source_licenses(sidecar_path)
-    card_license = resolve_card_license(
-        source_licenses, allow_share_alike=settings.allow_share_alike
-    )
-    license_name = resolve_license_name(source_licenses, card_license)
+    if mode == "template" and not merge_info.get("merged"):
+        checked = validate_template_release(domain, read_jsonl(train_path), read_jsonl(sidecar_path))
+        write_jsonl(sidecar_path, checked)
     api.create_repo(repo_id, repo_type="dataset", private=settings.private, exist_ok=True)
     _ensure_visibility(api, repo_id, private=settings.private)
     # Rebuild enriched (+ other exports) so Hub always sees join of current train/sidecar.
     write_exports(out_dir, sidecar_path=sidecar_path, train_path=train_path)
-    hub_configs = list_hub_configs(out_dir, include_sidecar=bool(settings.sidecar))
-    train_bytes = train_path.stat().st_size if train_path.is_file() else 0
-    card = dataset_card(
-        domain=domain,
-        mode=mode,
-        teachers=teachers,
-        source_note=source_note,
-        n_kept=rows,
-        train_bytes=train_bytes,
-        export_configs=hub_configs,
-        licenses=source_licenses,
-        card_license=card_license,
-        license_name=license_name,
-    )
-    readme = out_dir / "README.md"
-    readme.write_text(card, encoding="utf-8")
-    if card_license == "other":
-        # The Hub accepts license: other only when LICENSE is already in the repo.
-        notice = out_dir / "LICENSE"
-        notice.write_text(build_license_notice(source_licenses), encoding="utf-8")
-        api.upload_file(
-            path_or_fileobj=str(notice),
-            path_in_repo="LICENSE",
-            repo_id=repo_id,
-            repo_type="dataset",
-            commit_message=f"halo-synth {domain} license",
+    hub_configs = list_hub_configs(out_dir, include_sidecar=bool(settings.sidecar), layout=layout)
+
+    if layout.subset:
+        # Data before the card, so the card never names a file the repo lacks.
+        _upload(api, layout, train_path, layout.train, f"halo-synth {domain} train ({rows} rows)")
+        uploaded_exports = _upload_exports(api, layout, domain, hub_configs, settings, sidecar_path)
+        own = {
+            "subset": layout.subset,
+            "domain": domain,
+            "mode": mode,
+            "rows": rows,
+            "teachers": sorted(teachers),
+            "source_note": source_note,
+            "licenses": source_licenses,
+            "configs": [{"name": c["name"], "hub_path": c["hub_path"], "rows": c["rows"]} for c in hub_configs],
+        }
+        meta_path = out_dir / SUBSET_META
+        meta_path.write_text(json.dumps(own, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _upload(api, layout, meta_path, layout.meta, f"halo-synth {domain} meta")
+        metas = _gather_subset_metas(api, layout, own, dl)
+        all_licenses = sorted({x for m in metas for x in m.get("licenses") or []})
+        card_license = resolve_card_license(all_licenses, allow_share_alike=settings.allow_share_alike)
+        family = repo_id.split("/")[-1].removeprefix("halo-synth-")
+        card = family_card(
+            family=family,
+            subsets=metas,
+            card_license=card_license,
+            license_name=resolve_license_name(all_licenses, card_license),
         )
-    api.upload_file(
-        path_or_fileobj=str(readme),
-        path_in_repo="README.md",
-        repo_id=repo_id,
-        repo_type="dataset",
-        commit_message=f"halo-synth {domain} card",
-    )
-    api.upload_file(
-        path_or_fileobj=str(train_path),
-        path_in_repo=HUB_TRAIN,
-        repo_id=repo_id,
-        repo_type="dataset",
-        commit_message=f"halo-synth {domain} train ({rows} rows)",
-    )
-    uploaded_exports: list[str] = []
-    for cfg in hub_configs:
-        if cfg.get("upload") is False:
-            continue
-        api.upload_file(
-            path_or_fileobj=str(cfg["path"]),
-            path_in_repo=str(cfg["hub_path"]),
-            repo_id=repo_id,
-            repo_type="dataset",
-            commit_message=f"halo-synth {domain} {cfg['name']} ({cfg['rows']} rows)",
+        _publish_card(api, layout, out_dir, card, card_license, all_licenses, domain)
+    else:
+        card_license = resolve_card_license(source_licenses, allow_share_alike=settings.allow_share_alike)
+        card = dataset_card(
+            domain=domain,
+            mode=mode,
+            teachers=teachers,
+            source_note=source_note,
+            n_kept=rows,
+            train_bytes=train_path.stat().st_size if train_path.is_file() else 0,
+            export_configs=hub_configs,
+            licenses=source_licenses,
+            card_license=card_license,
+            license_name=resolve_license_name(source_licenses, card_license),
         )
-        uploaded_exports.append(str(cfg["name"]))
-    if settings.sidecar and sidecar_path.is_file() and count_jsonl_rows(sidecar_path) > 0:
-        api.upload_file(
-            path_or_fileobj=str(sidecar_path),
-            path_in_repo=HUB_SIDECAR,
-            repo_id=repo_id,
-            repo_type="dataset",
-            commit_message=f"halo-synth {domain} sidecar",
-        )
-        if "sidecar" not in uploaded_exports:
-            uploaded_exports.append("sidecar")
+        _publish_card(api, layout, out_dir, card, card_license, source_licenses, domain)
+        _upload(api, layout, train_path, layout.train, f"halo-synth {domain} train ({rows} rows)")
+        uploaded_exports = _upload_exports(api, layout, domain, hub_configs, settings, sidecar_path)
     return {
         "status": "pushed",
         "repo_id": repo_id,
+        "subset": layout.subset,
         "private": str(settings.private).lower(),
         "url": f"https://huggingface.co/datasets/{repo_id}",
         "exports": uploaded_exports,
         "n_kept": rows,
         "merge": merge_info,
     }
+
+
+def _publish_card(
+    api: Any, layout: HubLayout, out_dir: Path, card: str, card_license: str, licenses: Sequence[str], domain: str
+) -> None:
+    readme = out_dir / "README.md"
+    readme.write_text(card, encoding="utf-8")
+    if card_license == "other":
+        # The Hub accepts license: other only when LICENSE is already in the repo.
+        notice = out_dir / "LICENSE"
+        notice.write_text(build_license_notice(licenses), encoding="utf-8")
+        _upload(api, layout, notice, "LICENSE", f"halo-synth {domain} license")
+    _upload(api, layout, readme, "README.md", f"halo-synth {domain} card")
+
+
+def _upload_exports(
+    api: Any,
+    layout: HubLayout,
+    domain: str,
+    hub_configs: Sequence[Mapping[str, Any]],
+    settings: PublishSettings,
+    sidecar_path: Path,
+) -> list[str]:
+    uploaded: list[str] = []
+    for cfg in hub_configs:
+        if cfg.get("upload") is False:
+            continue
+        _upload(api, layout, Path(cfg["path"]), str(cfg["hub_path"]), f"halo-synth {domain} {cfg['name']} ({cfg['rows']} rows)")
+        uploaded.append(str(cfg["name"]))
+    if settings.sidecar and sidecar_path.is_file() and count_jsonl_rows(sidecar_path) > 0:
+        _upload(api, layout, sidecar_path, layout.sidecar, f"halo-synth {domain} sidecar")
+        if "sidecar" not in uploaded:
+            uploaded.append("sidecar")
+    return uploaded
 
 
 def _ensure_visibility(api: Any, repo_id: str, *, private: bool) -> None:
@@ -702,3 +884,38 @@ def _ensure_visibility(api: Any, repo_id: str, *, private: bool) -> None:
     except TypeError:
         # Older huggingface_hub: update_repo_visibility(repo_id, private, repo_type=...)
         update(repo_id, private, repo_type="dataset")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Publish reviewed local files without generating a different set of examples."""
+    parser = argparse.ArgumentParser(description="Validate and publish an existing synthetic dataset.")
+    parser.add_argument("--domain", required=True)
+    parser.add_argument("--mode", choices=("template", "grounded", "code", "tool_trace"), default="template")
+    parser.add_argument("--out-root", type=Path, default=OUT_ROOT)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--replace", action="store_true", help="publish the reviewed replacement instead of appending")
+    parser.add_argument("--public", action="store_true", help="make the dataset public")
+    args = parser.parse_args(argv)
+    cfg = load_config(args.config) if args.config else load_config()
+    cfg = apply_cli_overrides(cfg, replace=args.replace, public=args.public)
+    out_dir = args.out_root / args.domain
+    train_path, sidecar_path = out_dir / "train.jsonl", out_dir / "sidecar.jsonl"
+    if not train_path.is_file() or not sidecar_path.is_file():
+        raise FileNotFoundError("reviewed train.jsonl and sidecar.jsonl must both exist under out-root/domain")
+    sidecar = read_jsonl(sidecar_path)
+    teachers = sorted({
+        str(teacher["name"]) for row in sidecar for teacher in (row.get("teachers") or {}).values()
+        if isinstance(teacher, Mapping) and teacher.get("name")
+    })
+    sources = sorted({str((row.get("source") or {}).get("hub") or "") for row in sidecar} - {""})
+    result = publish_domain(
+        domain=args.domain, mode=args.mode, train_path=train_path, sidecar_path=sidecar_path,
+        settings=cfg.publish, teachers=teachers, source_note=", ".join(sources),
+        n_kept=count_jsonl_rows(train_path),
+    )
+    sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

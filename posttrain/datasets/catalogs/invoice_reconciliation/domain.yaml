@@ -1,0 +1,18 @@
+sector: finance
+description: 'Match invoices, purchase orders, and delivery records, then explain
+  discrepancies.
+
+  '
+source: Planned synthetic linked business records with exact ground truth
+train_sources: []
+eval_benchmarks:
+- ref: eval_invoice_hyperbots
+  role: primary
+halo_ready: false
+halo_dataset: null
+notes: 'Priority: second. Generate linked records with known quantities, prices, partial
+  deliveries, duplicates, and mismatches. Keep arithmetic and expected outcomes deterministic.
+  Add a reconciliation harness and hold out document templates and discrepancy combinations
+  before enabling this domain.
+
+  '

@@ -1,0 +1,17 @@
+sector: banking
+description: French banking open-book citation (KYC/AML/DORA)
+source: datasets/fr_regulated/
+train_sources:
+- ref: fr_banking_train
+  mix_weight_intent: 1
+  include_in_halo: true
+eval_benchmarks:
+- ref: eval_banking_fr
+  role: primary
+- ref: eval_fr_retention_guard
+  role: guard
+- ref: eval_aa_omniscience_finance
+  role: stretch
+halo_ready: true
+halo_dataset:
+- posttrain/datasets/out/fr_regulated/banking_train.jsonl

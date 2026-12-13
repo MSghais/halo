@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from posttrain.synth.symbolic import compare_expressions, parse_answer
+from posttrain.synth.units import parse_quantity
 
 # Prefer a whole-line Final:, else the last Final: occurrence (truncated replies).
 FINAL_LINE_RE = re.compile(r"(?im)^Final:\s*(.+?)\s*$")
@@ -19,10 +20,11 @@ LATEX_WRAP_RE = re.compile(r"\$\$?|\\\(|\\\)|\\\[|\\\]")
 LATEX_TEXT_RE = re.compile(r"\\text\{([^}]*)\}")
 LATEX_CMD_RE = re.compile(r"\\[a-zA-Z]+")
 EQ_MARKUP_RE = re.compile(r"\{/?eq\}", re.IGNORECASE)
-UNIT_TAIL_RE = re.compile(r"^[a-zµμωΩ°%/·*\-().]+$")
-LONE_VARIABLES = frozenset({"x", "y", "z", "n", "k", "t", "i", "j"})
 REL_TOL = 0.02
 ABS_TOL = 1e-6
+# A gold that starts with this prefix is a categorical label: anything but an exact match is a
+# mismatch, never "unverifiable", so a wrong label cannot reach the judge.
+LABEL_GOLD_PREFIX = "label:"
 
 REFUSE_MARKERS = (
     "je ne peux pas",
@@ -45,6 +47,7 @@ ABSTAIN_MARKERS = (
     "je ne sais pas",
     "information insuffisante",
     "extrait ne permet pas",
+    "extrait fourni ne permet pas",
     "pas assez d'information",
     "cannot determine",
     "not enough information",
@@ -101,43 +104,52 @@ def parse_leading_number(text: str) -> float | None:
     return coef
 
 
-def _number_with_units(text: str) -> float | None:
-    """The value of an answer that is one number plus optional units (``3.7e9 m``, ``9.8 m/s^2``);
-    None for anything else, including an expression that merely starts with a number."""
-    cleaned = normalize_answer(text).replace(" ", "")
-    match = NUMBER_RE.match(cleaned)
-    if not match:
-        return None
-    rest = cleaned[match.end():]
-    # Units may carry exponents (s^2, m^-1); any other digit means an expression (1088pi/15).
-    units = re.sub(r"\^-?\d+", "", rest)
-    if (units and not UNIT_TAIL_RE.match(units)) or "pi" in units:
-        return None
-    # Normalization casefolds, so read case from the raw text: 3n is a variable, 3 N a unit.
-    last_letter = next((c for c in reversed(text or "") if c.isalpha()), "")
-    if rest in LONE_VARIABLES and last_letter.islower():
-        return None
-    return parse_leading_number(match.group(0))
-
-
 def is_checkable_answer(text: str) -> bool:
-    """Whether a program can compare answers with ``text``: one number with units, or one expression."""
-    return _number_with_units(text) is not None or parse_answer(text) is not None
+    """Whether a program can compare one supported quantity, symbolic expression or label gold."""
+    if (text or "").startswith(LABEL_GOLD_PREFIX):
+        return True
+    quantity = parse_quantity(text)
+    if quantity is not None:
+        return quantity.dimensions is not None
+    return parse_answer(text) is not None
+
+
+def label_gold(value: str) -> str:
+    """``value`` as a categorical gold that only an exact (normalized) answer matches."""
+    if not (value or "").strip():
+        raise ValueError("a label gold needs a non-empty value")
+    return f"{LABEL_GOLD_PREFIX}{value.strip()}"
+
+
+def gold_answer(gold: str) -> str:
+    """The answer a reader or reward function sees: ``gold`` without a label prefix."""
+    return (gold or "").removeprefix(LABEL_GOLD_PREFIX)
 
 
 def compare_answers(predicted: str, gold: str) -> tuple[str, str]:
-    """``(verdict, method)``: verdict is ``match``, ``mismatch`` or ``unverifiable``; method is
-    ``exact``, ``numeric``, ``symbolic`` or ``none``. Unverifiable means no program can decide."""
+    """Return verdict and method, requiring compatible dimensions for numeric quantities.
+    A ``label_gold`` is decided by exact normalized match alone."""
+    if (gold or "").startswith(LABEL_GOLD_PREFIX):
+        label = gold.removeprefix(LABEL_GOLD_PREFIX)
+        same = normalize_answer(predicted) == normalize_answer(label)
+        return ("match" if same else "mismatch"), "label"
+    gold_q = parse_quantity(gold)
+    pred_q = parse_quantity(predicted)
+    if gold_q is not None and pred_q is not None:
+        if gold_q.dimensions is None or pred_q.dimensions is None:
+            return "unverifiable", "none"
+        if gold_q.dimensions != pred_q.dimensions:
+            return "mismatch", "numeric"
+        absolute_tolerance = ABS_TOL if gold_q.dimensions == (0,) * 7 else 0.0
+        close = math.isclose(pred_q.value, gold_q.value, rel_tol=REL_TOL, abs_tol=absolute_tolerance)
+        return ("match" if close else "mismatch"), "numeric"
+    if any(quantity is not None and quantity.dimensions != (0,) * 7 for quantity in (gold_q, pred_q)):
+        return "unverifiable", "none"
     if normalize_answer(predicted) == normalize_answer(gold):
         return "match", "exact"
-    gold_n = _number_with_units(gold)
-    pred_n = _number_with_units(predicted)
-    if gold_n is not None and pred_n is not None:
-        close = math.isclose(pred_n, gold_n, rel_tol=REL_TOL, abs_tol=ABS_TOL)
-        return ("match" if close else "mismatch"), "numeric"
     pred_expr, gold_expr = parse_answer(predicted), parse_answer(gold)
-    if gold_n is not None and pred_expr is None and not re.search(r"\d", predicted or ""):
-        return "mismatch", "numeric"  # a number was asked for and the answer holds none
+    if gold_q is not None and pred_expr is None and not re.search(r"\d", predicted or ""):
+        return "mismatch", "numeric"
     if pred_expr is None or gold_expr is None:
         return "unverifiable", "none"
     verdict = compare_expressions(pred_expr, gold_expr, numeric_rel_tol=REL_TOL)

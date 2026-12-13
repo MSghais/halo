@@ -1,0 +1,47 @@
+entries:
+- id: eval_hle_diamond
+  domain: aa_intelligence_v5
+  sector: reasoning
+  task: intelligence_index_eval
+  knowledge: frontier_knowledge
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: MIT
+  source: hub/tasks/aa_intelligence (official HLE prompts + judge)
+  train: null
+  eval:
+  - benchmark: hle_diamond
+    tool: lm-eval
+    hf_path: cais/hle-diamond
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 1000
+  notes: 'All 1,000 questions; the 272 image questions get their text only, as AA
+    does for text-only models. Gated: accept terms on the Modal HF token''s account.
+
+    '
+- id: eval_aa_omniscience
+  domain: aa_intelligence_v5
+  sector: general
+  task: intelligence_index_eval
+  knowledge: factual_recall
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  source: hub/tasks/aa_intelligence (AA answer prompt + grader)
+  train: null
+  eval:
+  - benchmark: aa_omniscience
+    tool: lm-eval
+    hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 300
+  notes: 'Public 10% of AA-Omniscience v1.1: accuracy, Omniscience Index and hallucination
+    rate. A public sample of AA''s private set: never train or distill on it.
+
+    '

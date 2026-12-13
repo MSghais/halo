@@ -3,21 +3,27 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import tarfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from datasets import load_dataset
-from huggingface_hub import hf_hub_download, list_repo_files
 
+from posttrain.datasets.harbor import (
+    HARBOR_BUNDLE as _HARBOR_BUNDLE,
+    VULN_REPRODUCTION_POOLS as _VULN_REPRODUCTION_POOLS,
+    build_harbor_bundle_reader as _build_harbor_bundle_reader,
+    read_harbor_instruction,
+    row_excluded_from_train as _row_excluded_from_train,
+)
 from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.config import SynthConfig
 from posttrain.synth.controller import gate_template_row
+from posttrain.synth.decontam import EvalCorpus, check_question_contamination
 from posttrain.synth.export import read_jsonl
+from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.log import log, log_check
 from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import flatten_meta_for_sidecar, resolve_template_source, stamp_seed_meta
@@ -30,101 +36,12 @@ PHYSICS_HUB = str(_PHYSICS_SRC["dataset"])
 PHYSICS_REVISION = str(_PHYSICS_SRC.get("revision") or "")
 PHYSICS_CATEGORY = str(_PHYSICS_SRC.get("category") or "Physics")
 
-# Harbor inventories keep held-out rows in the same Hub split as train.
-_HELD_OUT_USAGE = frozenset({"quarantine_only", "held_out_eval"})
-_HELD_OUT_POOLS = frozenset({"dev_panel_100"})
-_NON_TRAIN_SPLITS = frozenset({"validation", "dev_100", "test", "eval", "evaluation", "valid"})
-# Crash-reproduction tasks ask for a triggering input. Template seeds stay on repair text.
-_VULN_REPRODUCTION_POOLS = frozenset({"vuln_reproduction_triage"})
-_HARBOR_BUNDLE = "harbor_bundle"
-
-
-def _record_excludes_train(record: Mapping[str, Any]) -> bool:
-    if record.get("training_admissible") is False:
-        return True
-    if str(record.get("usage") or "") in _HELD_OUT_USAGE:
-        return True
-    if str(record.get("pool") or "") in _HELD_OUT_POOLS:
-        return True
-    inner = str(record.get("split") or "").strip()
-    return bool(inner) and inner in _NON_TRAIN_SPLITS
-
-
-def _row_excluded_from_train(row: Mapping[str, Any]) -> bool:
-    """True for quarantine, held-out, or non-train rows inside a Harbor inventory split."""
-    if str(row.get("usage") or "") in _HELD_OUT_USAGE:
-        return True
-    if str(row.get("pool") or "") in _HELD_OUT_POOLS:
-        return True
-    if row.get("training_admissible") is False:
-        return True
-    column_split = str(row.get("split") or "").strip()
-    if column_split in _NON_TRAIN_SPLITS:
-        return True
-    raw_json = row.get("source_record_json")
-    if not isinstance(raw_json, str) or not raw_json.strip():
-        return False
-    try:
-        record = json.loads(raw_json)
-    except json.JSONDecodeError:
-        return False
-    return isinstance(record, dict) and _record_excludes_train(record)
-
-
-def read_harbor_instruction(archive: tarfile.TarFile) -> str | None:
-    """Text of ``instruction.md`` in a Harbor archive.
-
-    Symlinks are ignored so a link named ``instruction.md`` cannot stand in for
-    ``solution/``.
-    """
-    members = [
-        member
-        for member in archive.getmembers()
-        if member.isfile()
-        and not member.issym()
-        and not member.islnk()
-        and PurePosixPath(member.name).name == "instruction.md"
-    ]
-    if not members:
-        return None
-    member = min(members, key=lambda item: len(item.name))
-    handle = archive.extractfile(member)
-    if handle is None:
-        return None
-    return handle.read().decode("utf-8", "replace").strip()
-
 
 def build_harbor_bundle_reader(
     dataset: str, revision: str | None
 ) -> Callable[[str], str | None]:
     """Read ``tasks_new/<task_id>.tar.gz`` from a dataset repo. Missing ids return None."""
-    names: set[str] | None = None
-
-    def read(task_id: str) -> str | None:
-        nonlocal names
-        if names is None:
-            files = list_repo_files(dataset, repo_type="dataset", revision=revision)
-            names = {
-                Path(path).name.removesuffix(".tar.gz")
-                for path in files
-                if path.startswith("tasks_new/") and path.endswith(".tar.gz")
-            }
-            log(f"harbor bundles: {len(names)} archives in tasks_new; other index rows are skipped")
-        if task_id not in names:
-            return None
-        path = hf_hub_download(
-            dataset,
-            f"tasks_new/{task_id}.tar.gz",
-            repo_type="dataset",
-            revision=revision,
-        )
-        with tarfile.open(path) as archive:
-            text = read_harbor_instruction(archive)
-        if not text:
-            log(f"harbor {task_id}: archive has no instruction.md")
-        return text
-
-    return read
+    return _build_harbor_bundle_reader(dataset, revision, log=log)
 
 
 def seed_id_from_question(question: str, *, prefix: str = "phys") -> str:
@@ -289,6 +206,8 @@ def generate_template(
     seeds: Iterable[dict[str, Any]] | None = None,
     known_paths: Sequence[Path] | None = None,
     factory: ClientFactory | None = None,
+    corpus: EvalCorpus | None = None,
+    token_budget: TrainingTokenBudget | None = None,
 ) -> dict[str, Any]:
     """Write accepted template rows from a Hub source or injected seeds."""
     paths = list(known_paths or [])
@@ -331,6 +250,16 @@ def generate_template(
         row_source = seed.get("source") or {}
         meta = seed["meta"]
         seed_i += 1
+        decontam = check_question_contamination(question, corpus) if corpus is not None else None
+        if decontam is not None and not decontam["ok"]:
+            reject_reasons[str(decontam["detail"])] += 1
+            writer.write(train_row=None, sidecar={
+                "id": rid, "mode": "template", "domain": domain, "sample": 0,
+                "kept": False, "question": question, "gold": gold, "assistant": "",
+                "source": row_source, "check": {"ok": False, "decontam": decontam},
+                **flatten_meta_for_sidecar(meta),
+            })
+            continue
         log(
             f"seed {seed_i}/{cfg.limits.n} {rid}: gold={gold!r} "
             f"topic={meta.get('topic')} difficulty={meta.get('difficulty')} "
@@ -342,6 +271,12 @@ def generate_template(
             assistant, teachers, phash, check, hinted, controller = gate_template_row(
                 roles, cfg=cfg, question=question, gold=gold, factory=factory
             )
+            if decontam is not None:
+                check["decontam"] = decontam
+            if token_budget is not None:
+                check["training_tokens"] = token_budget.check(question, assistant)
+                if not check["training_tokens"]["ok"]:
+                    check = {**check, "ok": False, "detail": "training_token_budget"}
             for t in teachers.values():
                 if isinstance(t, Mapping) and t.get("name"):
                     teacher_names.add(str(t["name"]))

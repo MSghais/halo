@@ -1,0 +1,40 @@
+entries:
+- id: fr_banking_train
+  domain: banking
+  sector: banking
+  task: open_book_citation_sft
+  knowledge: french_banking
+  status: repo_known
+  halo_ready: true
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/
+  train:
+    local_path: datasets/fr_regulated/data/banking/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/fr_regulated/banking_train.jsonl
+  eval: null
+  notes: Banque Rivage pack (KYC/AML/DORA). NIS2 stays in utilities.
+- id: eval_banking_fr
+  domain: banking
+  sector: banking
+  task: open_book_citation_eval
+  knowledge: french_banking
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/ holdout docs
+  train: null
+  eval:
+  - benchmark: banking_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 456
+  notes: Document-level holdout. Never train.

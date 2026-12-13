@@ -9,7 +9,7 @@ Post-train a Qwen model with Halo so it gets measurably better at one task. Pins
 
 Same rule as the Mistral track ([`../mistral/POSTTRAINING.md`](../mistral/POSTTRAINING.md#estimand-and-freeze-owner)):
 the owner freezes task and eval, computes SE and the paired-delta SD, and stops if the minimum detectable
-effect is out of reach. Train and eval rows come from [`datasets/catalog.yaml`](../../datasets/catalog.yaml);
+effect is out of reach. Train and eval rows come from [`datasets/catalogs/`](../../datasets/catalogs/);
 never train on `train_policy: never`.
 
 | Field | Frozen value |

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import math
 import random
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -14,6 +16,7 @@ from posttrain.datasets.fr_regulated.build_examples import (
     PERSONAS,
     load_pack,
     make_excerpt,
+    make_messages,
     parse_sections,
     slim_row,
 )
@@ -22,6 +25,8 @@ from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.check import check_refuse_or_abstain
 from posttrain.synth.claims import verify_claims_against_span
 from posttrain.synth.config import SynthConfig
+from posttrain.synth.export import read_jsonl
+from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import flatten_meta_for_sidecar, stamp_seed_meta
 from posttrain.synth.teachers import RoleClients, classify_label_behavior, run_grounded_chain
 from posttrain.synth.webseeds import (
@@ -77,6 +82,7 @@ def section_seeds(
     templates: dict[str, Any],
     n: int,
     rng: random.Random,
+    known: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Build up to ``n`` section × label_type seeds from one train document."""
     personas = PERSONAS.get(domain) or ["agent"]
@@ -84,11 +90,26 @@ def section_seeds(
     sections = list(doc["sections"])
     if not sections:
         return seeds
-    seq = 0
-    while len(seeds) < n:
-        section = sections[seq % len(sections)]
-        label = LABEL_TYPES[seq % len(LABEL_TYPES)]
-        persona = personas[seq % len(personas)]
+    rng.shuffle(sections)
+    labels = list(LABEL_TYPES)
+    rng.shuffle(labels)
+    source_hash = hashlib.sha256(doc["text"].encode()).hexdigest()
+    seen = set(known or ())
+    counts = {label: len(templates.get(label) or ()) or 1 for label in labels}
+    # Shift the section cycle whenever both counters wrap to cover every section-label pair.
+    period = math.lcm(len(sections), len(labels))
+    pairs = len(sections) * len(labels)
+    for seq in range(max(counts.values()) * pairs):
+        if len(seeds) >= n:
+            break
+        variant, position = divmod(seq, pairs)
+        label_index = position % len(labels)
+        section_index = (position + position // period) % len(sections)
+        section = sections[section_index]
+        label = labels[label_index]
+        if variant >= counts[label]:
+            continue
+        persona = personas[(section_index + label_index + variant) % len(personas)]
         cid = section["citation_id"]
         topic = section["title"].lower()
         excerpt = make_excerpt(doc["text"], section)
@@ -99,12 +120,16 @@ def section_seeds(
             citation_id=cid,
             topic=topic,
             persona=persona,
-            seq=seq,
+            seq=section_index + variant,
         )
+        key = user_fingerprint({"messages": make_messages(excerpt, persona, question, "")})
+        if key in seen:
+            continue
+        seen.add(key)
         seeds.append(
             stamp_seed_meta(
                 {
-                    "id": f"{domain[:3]}-sy-{seq:04d}",
+                    "id": f"{domain}-{doc['doc_id']}-{key}",
                     "domain": domain,
                     "doc_id": doc["doc_id"],
                     "label_type": label,
@@ -118,6 +143,7 @@ def section_seeds(
                     "source": {
                         "doc_id": doc["doc_id"],
                         "path": doc.get("path"),
+                        "sha256": source_hash,
                         "license": require_publishable_license(
                             str(doc["doc_id"]), "Apache-2.0"
                         ),
@@ -127,13 +153,7 @@ def section_seeds(
                 mode="grounded",
             )
         )
-        seq += 1
-        if seq > n * 4 and len(seeds) >= n:
-            break
-        if seq > max(n * 8, 32):
-            break
-    rng.shuffle(seeds)
-    return seeds[:n]
+    return seeds
 
 
 def fetch_web_seeds(
@@ -215,6 +235,7 @@ def generate_grounded(
     coverage: Mapping[tuple[str, str], int] | None = None,
     seeds: Iterable[dict[str, Any]] | None = None,
     search_client: Any | None = None,
+    known_paths: Sequence[Path] = (),
 ) -> dict[str, Any]:
     templates = load_question_templates()
     # Empty question role uses stems; only an explicit question model writes questions.
@@ -224,10 +245,8 @@ def generate_grounded(
     if seeds is None:
         if web_coverage or web_query:
             require_grounded_web(domain)
-        pack = load_pack(domain)
-        holdout_ids = {d["doc_id"] for d in pack.get("holdout") or []}
-        doc = require_train_doc(domain, doc_id, holdout_ids)
-        rng = random.Random(0)
+        doc = require_train_doc(domain, doc_id)
+        rng = random.Random(cfg.limits.seed)
         budget = cfg.limits.n
         web_list: list[dict[str, Any]] = []
         if web_coverage:
@@ -252,9 +271,16 @@ def generate_grounded(
                 search_client=client,
             )[:budget]
         remaining = max(0, budget - len(web_list))
+        known = {
+            user_fingerprint(row)
+            for path in known_paths
+            if path.name.endswith("train.jsonl")
+            for row in read_jsonl(path)
+            if row.get("messages")
+        }
         manual = (
             section_seeds(
-                domain=domain, doc=doc, templates=templates, n=remaining, rng=rng
+                domain=domain, doc=doc, templates=templates, n=remaining, rng=rng, known=known
             )
             if remaining
             else []
@@ -267,15 +293,20 @@ def generate_grounded(
 
     pack = load_pack(domain)
     holdout_ids = {d["doc_id"] for d in pack.get("holdout") or []}
+    holdout_excerpts = {
+        make_excerpt(doc["text"], section)
+        for doc in pack.get("holdout") or []
+        for section in doc["sections"]
+    }
+    for seed in seed_list:
+        if seed.get("doc_id") in holdout_ids or seed["excerpt"] in holdout_excerpts:
+            raise ValueError(f"holdout document or excerpt refused: {seed.get('doc_id')}")
     teacher_names: set[str] = set()
     source_bits: set[str] = set()
     sample_all = bool(cfg.limits.sample_all)
     use_judge = bool(cfg.limits.judge)
     for raw in seed_list:
         seed = stamp_seed_meta(dict(raw), domain=domain, mode="grounded")
-        doc_key = str(seed.get("doc_id") or "")
-        if doc_key in holdout_ids:
-            raise ValueError(f"holdout doc_id refused: {doc_key}")
         rid = seed["id"]
         label = seed["label_type"]
         persona = seed["persona"]

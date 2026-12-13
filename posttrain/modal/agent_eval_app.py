@@ -147,28 +147,10 @@ app = modal.App(APP_NAME)
               volumes={HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol}, secrets=[_hf_secret])
 def remote_merge_adapter(run_id: str) -> str:
     """Merge a run's newest LoRA adapter into its base once per checkpoint; returns the merged directory."""
-    import torch  # noqa: PLC0415 — supplied by the Halo image
-    import transformers  # noqa: PLC0415
-    from peft import PeftModel  # noqa: PLC0415
+    from posttrain.merge_checkpoint import merge_or_copy_checkpoint  # noqa: PLC0415 — peft/torch on the Halo image
 
     runs_vol.reload()
-    adapter_dir = _find_model_dir(Path(RUNS_PATH) / run_id / "output")
-    merged = Path(RUNS_PATH) / run_id / "merged" / adapter_dir.name
-    if (merged / "config.json").is_file():
-        return str(merged)
-    base = json.loads((adapter_dir / "adapter_config.json").read_text())["base_model_name_or_path"]
-    model_type = transformers.AutoConfig.from_pretrained(base).model_type
-    model_cls = transformers.Mistral3ForConditionalGeneration if model_type == "mistral3" else transformers.AutoModelForCausalLM
-    model = PeftModel.from_pretrained(model_cls.from_pretrained(base, torch_dtype=torch.bfloat16), str(adapter_dir))
-    staging = merged.with_name(f"{merged.name}.partial")
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.parent.mkdir(parents=True, exist_ok=True)
-    model.merge_and_unload().save_pretrained(staging, safe_serialization=True)
-    transformers.AutoProcessor.from_pretrained(base).save_pretrained(staging)
-    # The run's saved tokenizer carries its trained chat template; it wins over the base's.
-    if (adapter_dir / "tokenizer_config.json").is_file():
-        transformers.AutoTokenizer.from_pretrained(adapter_dir).save_pretrained(staging)
-    staging.rename(merged)
+    merged = merge_or_copy_checkpoint(Path(RUNS_PATH) / run_id)
     runs_vol.commit()
     return str(merged)
 

@@ -31,8 +31,8 @@ uv run --group local python scripts/local_sft.py \
 uv sync --group local --group local-gpu
 uv run --group local --group local-gpu python scripts/local_sft.py \
   --config sft_path_check_minicpm.yaml --steps 10 --max-length 384 --load-4bit
-# step loss + test loss before/after land in runs/trackio
-TRACKIO_DIR=runs/trackio uv run --group local trackio show --project halo-competition-local
+# step loss + test loss before/after land in trackio-halo
+TRACKIO_DIR=trackio-halo uv run --group local trackio show --project halo-competition-local
 ```
 
 `local_sft.py` reads the checkout-relative `chat_template: posttrain/tracks/mistral/configs/templates/...`

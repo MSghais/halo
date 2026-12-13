@@ -1,0 +1,55 @@
+sector: europe
+description: 'Insurance-weighted pilot mix across insurance, banking, health_docs,
+  admin, and utilities. Same evals for Ministral 3B → 8B → 14B.
+
+  '
+source: datasets/fr_regulated/
+train_sources:
+- ref: fr_insurance_train
+  mix_weight_intent: 3
+  include_in_halo: true
+- ref: hub_seed_code_assurances
+  include_in_halo: false
+- ref: insurance_eu_compliance
+  include_in_halo: false
+- ref: finance_nemotron
+  include_in_halo: false
+- ref: finance_nemotron_document_grounded
+  include_in_halo: false
+- ref: fr_banking_train
+  mix_weight_intent: 1
+  include_in_halo: true
+- ref: fr_health_docs_train
+  mix_weight_intent: 1
+  include_in_halo: true
+- ref: fr_admin_train
+  mix_weight_intent: 1
+  include_in_halo: true
+- ref: fr_utilities_train
+  mix_weight_intent: 1
+  include_in_halo: true
+eval_benchmarks:
+- ref: eval_insurance_fr
+  role: primary
+- ref: eval_banking_fr
+  role: secondary
+- ref: eval_health_docs_fr
+  role: secondary
+- ref: eval_admin_fr
+  role: secondary
+- ref: eval_utilities_fr
+  role: secondary
+- ref: eval_fr_retention_guard
+  role: guard
+- ref: eval_aa_omniscience_finance
+  role: stretch
+- ref: eval_aa_omniscience_health
+  role: stretch
+- ref: eval_aa_omniscience_law
+  role: stretch
+halo_ready: true
+halo_dataset:
+- posttrain/datasets/out/fr_regulated/pilot_mix_train.jsonl
+notes: 'Pilot SFT on Ministral-3-3B-Base. Do not change evals when scaling students.
+
+  '

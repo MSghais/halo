@@ -146,7 +146,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(compare_answers(r"\(1.1\times 10^4\ \text{m}\)", "1.1e4 m")[0], "match")
         self.assertTrue(check_template_answer("work\nFinal: 3.70e9 m", "3.7036e9 m")["ok"])
         self.assertEqual(compare_answers(r"\(1.1\times 10^4\ \text{m}\)", "3.7036e9 m")[0], "mismatch")
-        self.assertEqual(compare_answers("12 N", "12")[0], "match")
+        self.assertEqual(compare_answers("12 N", "12")[0], "mismatch")
         self.assertEqual(compare_answers("9.8 m/s^2", "9.81 m/s^2")[0], "match")
 
     def test_symbolic_answers_compare_by_value_not_leading_number(self):
@@ -744,7 +744,7 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(summary["kept"], 0)
         self.assertEqual(side[0]["check"]["detail"], "unverifiable_no_judge")
 
-    def test_symbolic_mismatch_gets_a_hint_and_coincident_leading_number_does_not_pass(self):
+    def test_symbolic_mismatch_is_rejected_without_a_gold_hint(self):
         # The old rule passed this row because both answers start with 3.
         cfg = apply_cli_overrides(
             load_config(),
@@ -764,10 +764,10 @@ class TemplateChainTests(unittest.TestCase):
                 summary = generate_template(domain="math", cfg=cfg, roles=roles, writer=out, seeds=seeds)
             side = [json.loads(line) for line in out.sidecar_path.read_text().splitlines() if line]
         self.assertEqual(summary["kept"], 0)
-        self.assertEqual(len(writer.calls), 2)
-        self.assertEqual((side[0]["check"]["verdict"], side[0]["check"]["detail"]), ("mismatch", "gold_mismatch"))
+        self.assertEqual(len(writer.calls), 1)
+        self.assertEqual((side[0]["check"]["verdict"], side[0]["check"]["detail"]), ("mismatch", "source_gold_conflict"))
 
-    def test_mismatch_then_hint_keeps_with_hinted_flag(self):
+    def test_mismatch_is_quarantined_without_exposing_gold(self):
         cfg = apply_cli_overrides(
             load_config(),
             n=1,
@@ -776,7 +776,7 @@ class TemplateChainTests(unittest.TestCase):
             no_judge=True,
             no_teacher_fallback=True,
         )
-        # Blind wrong, then hinted correct.
+        # A source disagreement never triggers a gold-conditioned retry.
         reason = FakeCompleter(["Final: wrong", "Steps.\nFinal: 42"], "one")
         roles = RoleClients(
             specs=resolve_roles(cfg),
@@ -793,11 +793,12 @@ class TemplateChainTests(unittest.TestCase):
                 )
             side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
             train = [json.loads(l) for l in writer.train_path.read_text().splitlines() if l]
-        self.assertEqual(summary["kept"], 1)
-        self.assertTrue(side[0]["kept"])
-        self.assertTrue(side[0]["hinted"])
-        self.assertIn("42", reason.calls[1][-1]["content"])
-        self.assertIn("Final: 42", train[0]["messages"][1]["content"])
+        self.assertEqual(summary["kept"], 0)
+        self.assertFalse(side[0]["kept"])
+        self.assertFalse(side[0]["hinted"])
+        self.assertEqual(len(reason.calls), 1)
+        self.assertNotIn("42", reason.calls[0][-1]["content"])
+        self.assertEqual(train, [])
 
     def test_double_mismatch_is_sidecar_only(self):
         cfg = apply_cli_overrides(
@@ -824,7 +825,7 @@ class TemplateChainTests(unittest.TestCase):
             side = [json.loads(l) for l in writer.sidecar_path.read_text().splitlines() if l]
         self.assertEqual(train_text.strip(), "")
         self.assertFalse(side[0]["kept"])
-        self.assertEqual(side[0]["check"]["detail"], "gold_mismatch")
+        self.assertEqual(side[0]["check"]["detail"], "source_gold_conflict")
 
     def test_split_roles_call_each_model_blind(self):
         cfg = apply_cli_overrides(
@@ -1486,6 +1487,15 @@ class MergeTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
+    def setUp(self):
+        corpus = build_eval_corpus("physics", injected=[("test", " ".join(f"benchmark{i}" for i in range(20)))])
+        corpus.source = "hub"
+        corpus.required_benchmarks = DOMAIN_BENCHMARKS["physics"]
+        corpus.loaded_benchmarks = corpus.required_benchmarks
+        self.corpus_patch = patch("posttrain.synth.release.build_eval_corpus", return_value=corpus)
+        self.corpus_patch.start()
+        self.addCleanup(self.corpus_patch.stop)
+
     def test_skipped_when_disabled(self):
         cfg = apply_cli_overrides(load_config(), no_publish=True)
         with tempfile.TemporaryDirectory() as tmp:
@@ -1604,6 +1614,7 @@ class PublishTests(unittest.TestCase):
                                     "method": "final_answer",
                                     "ok": True,
                                     "verdict": "match",
+                                    "judge": {"ok": True},
                                 },
                                 "domain": "physics",
                                 "mode": "template",
@@ -1653,7 +1664,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn("config_name: prompts", card)
         self.assertIn("config_name: enriched", card)
         self.assertIn("config_name: sidecar", card)
-        self.assertIn("num_examples: 3", card)
+        self.assertIn("num_examples: 1", card)
         self.assertIn("halo-competition", dataset_card(
             domain="physics", mode="template", teachers=["deepseek-v4-flash"], source_note="x", n_kept=1
         ))
@@ -1703,7 +1714,8 @@ class PublishTests(unittest.TestCase):
                         "gold": "9",
                         "kept": True,
                         "assistant": "Final: 9",
-                        "check": {"ok": True},
+                        "mode": "template",
+                        "check": {"method": "final_answer", "ok": True, "judge": {"ok": True}},
                     }
                 )
                 + "\n",
@@ -1735,7 +1747,8 @@ class PublishTests(unittest.TestCase):
                         "gold": "3",
                         "kept": True,
                         "assistant": "Final: 3",
-                        "check": {"ok": True},
+                        "mode": "template",
+                        "check": {"method": "final_answer", "ok": True, "judge": {"ok": True}},
                     }
                 )
                 + "\n",
@@ -2067,7 +2080,7 @@ class WebCoverageTests(unittest.TestCase):
                             "gold": "",
                             "assistant": "Final: 1",
                             "domain": "code",
-                            "mode": "template",
+                            "mode": "code",
                             "source": {"license": label},
                             "teachers": {"reasoning": {"name": "deepseek-v4-flash"}},
                         }
@@ -2077,7 +2090,7 @@ class WebCoverageTests(unittest.TestCase):
                 side.write_text("\n".join(rows) + "\n", encoding="utf-8")
                 publish_domain(
                     domain="code",
-                    mode="template",
+                    mode="code",
                     train_path=train,
                     sidecar_path=side,
                     settings=cfg.publish,

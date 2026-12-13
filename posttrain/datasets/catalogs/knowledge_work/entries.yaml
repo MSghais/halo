@@ -1,0 +1,50 @@
+entries:
+- id: ultraterminal_knowledge_work
+  domain: knowledge_work
+  sector: knowledge_work
+  task: harbor_rl
+  knowledge: agentic_knowledge_work
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: other
+  source: https://huggingface.co/datasets/harness-hub/UltraTerminal
+  train:
+    hf_path: harness-hub/UltraTerminal
+    revision: bcf9795872190c41f407e20f54dbb053e0b2c298
+    split: knowledge_work
+    format: harbor
+    convert:
+      kind: harbor
+      question_field: instruction
+      row_license_field: source_license
+    train_policy: ok
+    halo_dataset: null
+  eval: null
+  notes: '712 tasks: 502 knowledge_work with nine_point_qualified=true, and 210 business_automation
+    at the three-test bar (nine-point review still open). Licences are mostly CC-BY-4.0,
+    MIT, and CC-BY-SA-4.0, plus public-domain filings. Convert skips non-commercial
+    rows. No domains.knowledge_work mix yet.
+
+    '
+- id: eval_knowledge_work_spreadsheetbench
+  domain: knowledge_work
+  sector: knowledge_work
+  task: workflow_component_eval
+  knowledge: knowledge_work
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: cc-by-sa-4.0
+  source: https://huggingface.co/datasets/KAKA22/SpreadsheetBench
+  train: null
+  eval:
+  - benchmark: knowledge_work_spreadsheetbench
+    tool: spreadsheetbench
+    hf_path: KAKA22/SpreadsheetBench
+    revision: ab0b742b0fc95b946f212d80ac7771b5531272e4
+    train_policy: never
+    role: primary
+  notes: Workbook archives, not a standard dataset split. Requires a sandbox and workbook-output
+    evaluator. Keep all tasks and answer workbooks held out; preserve source attribution
+    and licence.

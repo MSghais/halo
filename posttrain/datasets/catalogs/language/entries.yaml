@@ -1,0 +1,66 @@
+entries:
+- id: language_scholar_fr
+  domain: language
+  sector: europe
+  task: sft_chat
+  knowledge: french
+  status: wired_halo
+  halo_ready: true
+  export: true
+  source: datasets/candidates/language.yaml
+  train:
+    hf_path: kurakurai/scholar
+    revision: 5a069708cc39e7a68ea79cf52a736bd3760d8818
+    split: scholar_all
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - kurakurai/scholar@scholar_all
+  eval: null
+  notes: ODC-BY (attribution required).
+- id: french_bench_eval
+  domain: language
+  sector: europe
+  task: french_nlu
+  knowledge: french
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: packages/evals/configs/eval_profiles.yaml (french_smoke / french_light)
+  train: null
+  eval:
+  - benchmark: french_bench_boolqa
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: primary
+  - benchmark: french_bench_grammar
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  - benchmark: french_bench_vocab
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  - benchmark: french_bench_reading_comp
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  - benchmark: french_bench_arc_challenge
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  - benchmark: french_bench_hellaswag
+    tool: lm-eval
+    profile_hint: french_smoke
+    train_policy: never
+    role: secondary
+  notes: 'Eval-only until a Hub FR SFT train is chosen. Local language-lesson JSONL
+    stays out of export.
+
+    '

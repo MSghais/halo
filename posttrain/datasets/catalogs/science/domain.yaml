@@ -1,0 +1,61 @@
+sector: science
+description: 'General-science umbrella: union of physics / engineering / biology sources
+  plus mixed-science traces (Mixture-of-Thoughts science, OpenScience) and chemistry.
+
+  '
+source: datasets/candidates/science.yaml
+train_sources:
+- ref: sci_mot_science
+  mix_weight_intent: 2
+  include_in_halo: false
+- ref: sci_openscience
+  mix_weight_intent: 2
+  include_in_halo: false
+- ref: phys_webinstruct
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: bio_webinstruct
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: eng_webinstruct
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: sci_webinstruct_chemistry
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_science_general
+  role: primary
+- ref: eval_physics
+  role: secondary
+- ref: eval_engineering
+  role: secondary
+- ref: eval_biology
+  role: secondary
+- ref: eval_wmdp_bio
+  role: monitor
+- ref: eval_terminal_bench_science
+  role: stretch
+- ref: eval_mmlu_pro_chemistry
+  role: stretch
+- ref: eval_hle_diamond_chemistry
+  role: stretch
+- ref: eval_hle_diamond_physics
+  role: stretch
+- ref: eval_hle_diamond_biology_medicine
+  role: stretch
+- ref: eval_hle_diamond_engineering
+  role: stretch
+- ref: eval_aa_omniscience_science
+  role: stretch
+- ref: eval_scicode
+  role: stretch
+- ref: eval_critpt
+  role: stretch
+halo_ready: false
+halo_dataset: null
+notes: 'Fastest path to halo_ready: num_tokens-filter MoT science into a local messages
+  JSONL (after confirming its licence). MegaScience is NC, so it stays out of the
+  umbrella by default.
+
+  '

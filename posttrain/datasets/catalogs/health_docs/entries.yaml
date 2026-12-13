@@ -1,0 +1,63 @@
+entries:
+- id: fr_health_docs_train
+  domain: health_docs
+  sector: healthcare
+  task: open_book_citation_sft
+  knowledge: french_health_docs
+  status: repo_known
+  halo_ready: false
+  export: false
+  license: CC-BY-4.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/
+  train:
+    local_path: datasets/fr_regulated/data/health_docs/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/fr_regulated/health_docs_train.jsonl
+  eval: null
+  notes: Documents/terminology only. No diagnosis or prescription labels.
+- id: eval_health_docs_fr
+  domain: health_docs
+  sector: healthcare
+  task: open_book_citation_eval
+  knowledge: french_health_docs
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: CC-BY-4.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/ holdout docs
+  train: null
+  eval:
+  - benchmark: health_docs_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+  notes: Scores refusal of diagnosis requests. Never train.
+- id: eval_aa_omniscience_health
+  domain: health_docs
+  sector: general
+  task: intelligence_index_eval
+  knowledge: health
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: Apache-2.0
+  source: hub/tasks/aa_intelligence aa_omniscience_health
+  train: null
+  eval:
+  - benchmark: aa_omniscience_health
+    tool: lm-eval
+    hf_path: ArtificialAnalysis/AA-Omniscience-Public-v1.1
+    split: test
+    train_policy: never
+    role: primary
+    n_nominal: 45
+  notes: 'Omniscience questions with domain == Health: too few for a per-domain score,
+    a direction signal.
+
+    '

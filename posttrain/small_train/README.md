@@ -106,9 +106,15 @@ uv run modal run small_train/modal_app.py::logs --run-id qwen2.5-0.5b_math_lora
 modal volume get halo-small-train <run_id>/tb ./tb && tensorboard --logdir ./tb
 
 # Trackio (local SQLite on the hf-cache volume; no Space, no Hub sync)
-modal volume get hf-cache trackio ./trackio
-TRACKIO_DIR=./trackio uvx 'trackio<0.21' show --project halo-small-train
+bash posttrain/scripts/pull_trackio_modal.sh --small-train
+bash posttrain/scripts/pull_trackio_modal.sh --small-train --show
+# Halo experiments (insurance full, etc.) default without --small-train:
+#   → posttrain/trackio-halo/ft-mistral.db  project ft-mistral
 ```
+
+Existing Modal small-train runs live in `hf-cache/trackio/halo-small-train.db`.
+Newer cells write `halo-small-train-modal` once that project has logged —
+`--small-train --project halo-small-train-modal` then.
 
 Group by `domain` in the Trackio sidebar includes the training run (loss / perplexity /
 tokens / held-out curves) and the `_base` / `_tuned` score arms (`score/loss/...`,
@@ -223,7 +229,7 @@ uv run modal run small_train/modal_app.py::report --tag dec02-a
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--domain` / `--sources` | — | catalog domain mix, or comma-separated entry ids (`catalog.yaml` or `datasets/candidates/*.yaml`) |
+| `--domain` / `--sources` | — | catalog domain mix, or comma-separated entry ids (`catalogs/` or `datasets/candidates/*.yaml`) |
 | `--student` / `--students` | `qwen2.5-0.5b` | key in `students.yaml` |
 | `--n-train` / `--n-eval` | 2000 / 200 | rows in total, split equally across sources |
 | `--max-steps` | 0 (= `--epochs` 1) | cap steps; effective batch = `--batch-size` × `--grad-accum` (4×4) |

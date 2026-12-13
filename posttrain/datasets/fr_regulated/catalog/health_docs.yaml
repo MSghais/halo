@@ -36,7 +36,7 @@ entries:
   task: open_book_citation_sft
   knowledge: french_health_docs
   status: repo_known
-  halo_ready: true
+  halo_ready: false
   export: false
   source_kind: local
   language: fr
@@ -164,7 +164,7 @@ domains:
       role: primary
     - ref: eval_fr_retention_guard
       role: guard
-    halo_ready: true
+    halo_ready: false
     halo_dataset:
     - posttrain/datasets/out/fr_regulated/health_docs_train.jsonl
     notes: Hub rows stay out of Halo until parts are filtered and verify.py passes.

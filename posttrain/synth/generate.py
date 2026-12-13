@@ -1,27 +1,32 @@
-"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace ...``."""
+"""CLI: ``python -m posttrain.synth.generate template|grounded|code|tool_trace|<domain seed command> ...``."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+from typing import Any
+
+from huggingface_hub import HfApi
 
 from posttrain.datasets.prepare import require_publishable_license
 from posttrain.synth.code import generate_code
 from posttrain.synth.config import apply_cli_overrides, load_config
-from posttrain.synth.export import write_exports, write_jsonl
+from posttrain.synth.decontam import build_eval_corpus
+from posttrain.synth.domains import seed_commands
+from posttrain.synth.export import read_jsonl, write_exports, write_jsonl
 from posttrain.synth.grounded import generate_grounded
+from posttrain.synth.lengths import TrainingTokenBudget
 from posttrain.synth.log import log
 from posttrain.synth.meta import domain_spec, resolve_template_source
 from posttrain.synth.publish import (
-    HUB_SIDECAR,
-    HUB_TRAIN,
     default_hub_downloader,
-    default_repo_id,
     publish_domain,
     pull_hub_jsonl,
     repo_exists,
+    resolve_hub_layout,
 )
 from posttrain.synth.sandbox import verify_sandbox
 from posttrain.synth.teachers import open_roles
@@ -44,7 +49,7 @@ def _add_shared_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--temperature", type=float, default=None)
     p.add_argument("--max-tokens", type=int, default=None)
     p.add_argument("--max-pages", type=int, default=None)
-    p.add_argument("--seed", type=int, default=None, help="Hub shuffle seed")
+    p.add_argument("--seed", type=int, default=None, help="Hub shuffle or manual sampling seed")
     p.add_argument("--offset", type=int, default=None, help="skip first N matching Hub rows")
     p.add_argument(
         "--sample-all",
@@ -100,6 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     tp = sub.add_parser("template", help="generate answers from a question/answer dataset")
     _add_shared_flags(tp)
     tp.add_argument("--domain", default="physics")
+    tp.add_argument("--student-tokenizer", default=None, help="target student tokenizer for complete-answer length checks")
+    tp.add_argument("--max-training-tokens", type=int, default=None, help="maximum full conversation tokens; requires --student-tokenizer")
     tp.add_argument(
         "--dataset",
         default=None,
@@ -118,6 +125,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tp.add_argument(
         "--source-license", default=None, help="source licence label recorded in provenance"
+    )
+    tp.add_argument(
+        "--seeds",
+        type=Path,
+        default=None,
+        help="JSONL of instruction-only seeds (e.g. datasets/out/<entry>.seeds.jsonl); skips Hub stream",
     )
 
     gp = sub.add_parser("grounded", help="grounded open-book (insurance manuals)")
@@ -141,6 +154,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_shared_flags(wp)
     wp.add_argument("--domain", default="general_worker")
+
+    for command in seed_commands().values():
+        dp = sub.add_parser(command.name, help=command.help)
+        _add_shared_flags(dp)
+        if command.default_domain:
+            dp.add_argument("--domain", default=command.default_domain)
+        else:
+            dp.add_argument("--domain", required=True)
+        command.add_arguments(dp)
     return p
 
 
@@ -179,8 +201,40 @@ def main(argv: list[str] | None = None) -> int:
         score_student=getattr(args, "score_student", None),
     )
     template_source = None
+    template_seeds: list[dict[str, Any]] | None = None
+    corpus = None
+    token_budget = None
     if args.mode == "template":
-        if args.dataset is None:
+        if bool(args.student_tokenizer) != (args.max_training_tokens is not None):
+            raise ValueError("give both --student-tokenizer and --max-training-tokens")
+        if args.student_tokenizer:
+            from transformers import AutoTokenizer  # noqa: PLC0415 — optional target-tokenizer audit
+
+            token_budget = TrainingTokenBudget(
+                AutoTokenizer.from_pretrained(args.student_tokenizer), args.student_tokenizer, args.max_training_tokens
+            )
+        seeds_path = getattr(args, "seeds", None)
+        if seeds_path is not None:
+            if args.dataset is not None:
+                raise ValueError("--seeds cannot be combined with --dataset")
+            path = Path(seeds_path)
+            if not path.is_file():
+                raise ValueError(f"--seeds file not found: {path}")
+            loaded = list(read_jsonl(path))
+            if not loaded:
+                raise ValueError(f"--seeds file is empty: {path}")
+            limit = int(cfg.limits.n)
+            offset = int(cfg.limits.offset or 0)
+            template_seeds = loaded[offset : offset + limit]
+            if not template_seeds:
+                raise ValueError(
+                    f"--seeds has {len(loaded)} rows but offset={offset} n={limit} leaves none"
+                )
+            log(
+                f"template seeds: using {len(template_seeds)} of {len(loaded)} "
+                f"from {path} (offset={offset})"
+            )
+        elif args.dataset is None:
             template_source = resolve_template_source(args.domain)
         else:
             split_name = args.split.casefold().replace("-", "_").split("_")
@@ -200,6 +254,15 @@ def main(argv: list[str] | None = None) -> int:
                 "category": args.category,
                 "source_license": args.source_license,
             }
+    commands = seed_commands()
+    template_like = ("template", *commands)
+    if args.mode in template_like and cfg.publish.enabled:
+        if not cfg.limits.judge:
+            raise ValueError("template publication requires a reasoning judge; use --no-publish for unchecked experiments")
+        corpus = build_eval_corpus(args.domain)
+    injected_seeds, injected_note = None, ""
+    if args.mode in commands:
+        injected_seeds, injected_note = commands[args.mode].fetch_seeds(args, cfg)
     if args.mode == "code":
         verify_sandbox(cfg.sandbox)
     # Workplace bank needs no teacher API; skip role clients.
@@ -216,22 +279,19 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.mode == "grounded" and (web_coverage or web_query):
         require_grounded_web(domain)
-    if args.mode == "template" and cfg.publish.enabled and cfg.publish.append:
+    if args.mode in template_like and cfg.publish.enabled and cfg.publish.append:
         # Pull Hub fingerprints so a fresh local dir still skips published seeds.
         try:
-            import os
-
-            from huggingface_hub import HfApi  # noqa: PLC0415
-
             token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
             api = HfApi(token=token)
-            repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
+            layout = resolve_hub_layout(domain, repo=cfg.publish.repo, api=api)
+            repo_id = layout.repo_id
             if repo_exists(api, repo_id):
                 download = default_hub_downloader(token)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 for hub_path, local_name in (
-                    (HUB_SIDECAR, ".hub_sidecar.jsonl"),
-                    (HUB_TRAIN, ".hub_train.jsonl"),
+                    (layout.sidecar, ".hub_sidecar.jsonl"),
+                    (layout.train, ".hub_train.jsonl"),
                 ):
                     rows = pull_hub_jsonl(repo_id, hub_path, download=download)
                     if not rows:
@@ -248,17 +308,14 @@ def main(argv: list[str] | None = None) -> int:
         count_paths = [out_dir / "sidecar.jsonl", out_dir / ".hub_sidecar.jsonl"]
         if cfg.publish.enabled and cfg.publish.append:
             try:
-                import os
-
-                from huggingface_hub import HfApi  # noqa: PLC0415
-
                 token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
                 api = HfApi(token=token)
-                repo_id = default_repo_id(domain, repo=cfg.publish.repo, api=api)
+                layout = resolve_hub_layout(domain, repo=cfg.publish.repo, api=api)
+                repo_id = layout.repo_id
                 if repo_exists(api, repo_id):
                     download = default_hub_downloader(token)
                     out_dir.mkdir(parents=True, exist_ok=True)
-                    rows = pull_hub_jsonl(repo_id, HUB_SIDECAR, download=download)
+                    rows = pull_hub_jsonl(repo_id, layout.sidecar, download=download)
                     if rows:
                         dest = out_dir / ".hub_sidecar.jsonl"
                         write_jsonl(dest, rows)
@@ -275,8 +332,22 @@ def main(argv: list[str] | None = None) -> int:
                 roles=roles,
                 writer=writer,
                 source=template_source,
+                seeds=template_seeds,
                 known_paths=known_paths or None,
+                corpus=corpus,
+                token_budget=token_budget,
             )
+        elif args.mode in commands:
+            summary = generate_template(
+                domain=domain,
+                cfg=cfg,
+                roles=roles,
+                writer=writer,
+                seeds=injected_seeds,
+                known_paths=known_paths or None,
+                corpus=corpus,
+            )
+            summary["source_note"] = injected_note
         elif args.mode == "code":
             summary = generate_code(
                 domain=domain, cfg=cfg, roles=roles, writer=writer, known_paths=known_paths
@@ -300,6 +371,7 @@ def main(argv: list[str] | None = None) -> int:
                 web_query=web_query,
                 web_coverage=web_coverage,
                 coverage=coverage,
+                known_paths=known_paths if cfg.publish.append else (),
             )
     summary["train_path"] = str(writer.train_path)
     summary["sidecar_path"] = str(writer.sidecar_path)
@@ -318,11 +390,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     except RuntimeError as exc:
         summary["publish"] = {"status": "error", "detail": str(exc)}
-        print(json.dumps(summary, ensure_ascii=False, indent=2))
-        print(f"error: {exc}", file=sys.stderr)
+        sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+        sys.stderr.write(f"error: {exc}\n")
         return 1
     summary["publish"] = pub
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     return 0
 
 
@@ -330,5 +402,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001 — CLI surface
-        print(f"error: {exc}", file=sys.stderr)
+        sys.stderr.write(f"error: {exc}\n")
         raise SystemExit(1) from exc

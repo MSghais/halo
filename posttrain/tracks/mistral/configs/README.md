@@ -6,7 +6,7 @@ resolve from the repo root (`/workspace` in a local Halo container and on Modal,
 `halo_app.py` (relative dirs land under `/workspace` in the image).
 
 Do not invent Halo keys. Start from Halo `examples/` field sets (comments kept where useful).
-Train sides map to [`datasets/catalog.yaml`](../../../datasets/catalog.yaml):
+Train sides map to [`datasets/catalogs/`](../../../datasets/catalogs/):
 `path_smoke` / `sft_path_check` → `chat_ultrachat`; `distill_path_check` → `instruct_tulu3`.
 
 Ministral-3-**Base** has no shipped `chat_template`. Path-check YAMLs set

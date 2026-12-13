@@ -1,0 +1,34 @@
+sector: healthcare
+description: 'Clinical exam knowledge (USMLE, MedMCQA, French pharmacy). Not health-document
+  citation.
+
+  '
+source: openlifescienceai/medmcqa; GBaker/MedQA-USMLE-4-options; DrBenchmark/FrenchMedMCQA
+train_sources:
+- ref: med_medmcqa
+  mix_weight_intent: 3
+  include_in_halo: false
+- ref: med_medqa
+  mix_weight_intent: 1
+  include_in_halo: false
+- ref: med_frenchmedmcqa
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_medqa
+  role: primary
+- ref: eval_medmcqa
+  role: secondary
+- ref: eval_mmlu_pro_health
+  role: secondary
+- ref: eval_frenchmedmcqa
+  role: secondary
+- ref: eval_mmlu_medicine
+  role: guard
+halo_ready: false
+halo_dataset: null
+notes: 'Multiple-choice columns, not messages. Convert before Halo. MedQA test, MedMCQA
+  validation and test, and FrenchMedMCQA validation and test are never train rows.
+  Tasks live in hub/tasks/medicine. MedMCQA scores validation, not its unlabeled test.
+
+  '

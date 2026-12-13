@@ -133,6 +133,11 @@ def require_converter(entry: dict) -> None:
     train = entry.get("train") or {}
     if train.get("format") == "messages":
         return
+    spec = train.get("convert") or {}
+    kind = str(spec.get("kind") or "").strip()
+    fmt = str(train.get("format") or "").strip()
+    if kind in convert_mod.SPECIAL_CONVERT_KINDS or fmt in {"harbor", "preference_pairs"}:
+        return
     try:
         convert_mod.detect_converter(entry)
     except ValueError as exc:

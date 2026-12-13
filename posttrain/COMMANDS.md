@@ -8,7 +8,7 @@ their own location, so `python posttrain/scripts/…` from the repo root works t
 
 | Piece | Ready now? |
 | --- | --- |
-| Dataset catalog (domains / sectors) | Yes — [`datasets/catalog.yaml`](datasets/catalog.yaml) |
+| Dataset catalog (domains / sectors) | Yes — [`datasets/catalogs/`](datasets/catalogs/) |
 | List domains / `halo_ready` entries | Yes — `datasets/list_catalog.py` |
 | Data validate / convert (CPU) | Yes — `datasets/validate.py`, `convert.py`, `capture_fixtures.py` |
 | Prepare non-ready domain → Hub | Yes — `datasets/prepare.py` (auto from `modal-commands.sh train`; also `local-commands.sh prepare`) |
@@ -33,7 +33,7 @@ Workflow: [December 11 track branches](docs/2026-12-11-track-branch-workflow.md)
 ## Enabled domains / sectors (catalog v1 — multi train + multi eval)
 
 Each **domain** can list several train sources and several eval benchmarks
-(`domains:` in [`datasets/catalog.yaml`](datasets/catalog.yaml), same idea as
+(`domains:` in [`datasets/catalogs/`](datasets/catalogs/), same idea as
 catalog domain mixes).
 
 | domain | sector | #train | #eval | Paste into Halo today |
@@ -119,7 +119,7 @@ uv sync --group local --group local-gpu
 uv run --group local --group local-gpu python scripts/local_sft.py \
   --config sft_path_check_minicpm.yaml --steps 10 --max-length 384 --load-4bit
 # local Trackio DB for that smoke (held-out test loss before → after). Not the Modal project.
-TRACKIO_DIR=runs/trackio uv run --group local trackio show --project halo-competition-local
+TRACKIO_DIR=trackio-halo uv run --group local trackio show --project halo-competition-local
 
 # 5–6) Modal — full flag reference: modal/README.md
 modal run modal/halo_app.py::parse_config \
@@ -218,7 +218,7 @@ cp -a tracks/mistral/configs /path/to/hackathon-repo/configs
 
 ## 4. Switch domain / student / teacher (compose CLI)
 
-Domains stay in [`datasets/catalog.yaml`](datasets/catalog.yaml). Students and teachers live in
+Domains stay in [`datasets/catalogs/`](datasets/catalogs/). Students and teachers live in
 [`tracks/mistral/models.yaml`](tracks/mistral/models.yaml). Compose writes a Halo
 YAML under `tracks/mistral/configs/generated/` (gitignored) plus a `.meta.json` sidecar. No Modal launch from
 `matrix` — print argv only.

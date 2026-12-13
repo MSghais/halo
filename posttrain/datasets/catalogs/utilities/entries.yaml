@@ -1,0 +1,40 @@
+entries:
+- id: fr_utilities_train
+  domain: utilities
+  sector: utilities
+  task: open_book_citation_sft
+  knowledge: french_utilities
+  status: repo_known
+  halo_ready: false
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/
+  train:
+    local_path: datasets/fr_regulated/data/utilities/train.jsonl
+    format: messages
+    conversation_field: messages
+    train_policy: ok
+    halo_dataset:
+    - posttrain/datasets/out/fr_regulated/utilities_train.jsonl
+  eval: null
+  notes: HydraVal NIS2/procedures pack.
+- id: eval_utilities_fr
+  domain: utilities
+  sector: utilities
+  task: open_book_citation_eval
+  knowledge: french_utilities
+  status: eval_only
+  halo_ready: false
+  export: false
+  license: Apache-2.0
+  revision: local-seed-2026-12-03
+  source: datasets/fr_regulated/ holdout docs
+  train: null
+  eval:
+  - benchmark: utilities_fr
+    tool: lm-eval
+    train_policy: never
+    role: primary
+    n_nominal: 27
+  notes: Document-level holdout. Never train.

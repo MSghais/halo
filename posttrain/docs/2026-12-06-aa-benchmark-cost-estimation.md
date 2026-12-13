@@ -3,7 +3,7 @@
 **Date:** 2026-12-06  
 **Status:** Estimate before any run. Nothing here was measured on a live run. Each input is marked **measured** (counted from a cached dataset or from this repo's prompt strings), **assumed** (a stated guess), or **unverified** (not checked against the harness). Replace the assumed rows with the usage logged by a `--limit` smoke run.
 
-Which benchmarks need what is declared in [hub/benchmarks.yaml](../hub/benchmarks.yaml) (`judge: true`, `harness:`) and [datasets/catalog.yaml](../datasets/catalog.yaml) (`n_nominal`). The judge client is `_chat` in [hub/tasks/aa_intelligence/utils.py](../hub/tasks/aa_intelligence/utils.py).
+Which benchmarks need what is declared in [hub/benchmarks.yaml](../hub/benchmarks.yaml) (`judge: true`, `harness:`) and [datasets/catalogs/](../datasets/catalogs/) (`n_nominal`). The judge client is `_chat` in [hub/tasks/aa_intelligence/utils.py](../hub/tasks/aa_intelligence/utils.py).
 
 ## Three separate bills
 

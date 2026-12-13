@@ -1,0 +1,18 @@
+sector: knowledge_work
+description: 'Produce a checked report or spreadsheet from supplied files.
+
+  '
+source: ultraterminal_knowledge_work catalog entry (Harbor task inventory)
+train_sources: []
+eval_benchmarks:
+- ref: eval_knowledge_work_spreadsheetbench
+  role: primary
+halo_ready: false
+halo_dataset: null
+notes: 'Priority: larger integration. Promote admissible UltraTerminal knowledge-work
+  tasks through a harness after task-level licence and quality checks. The inventory
+  contains task bundles, not Halo messages; keep it outside train_sources until verified
+  trajectories or a compatible training path exist. Validate report evidence and spreadsheet
+  outputs on held-out tasks.
+
+  '

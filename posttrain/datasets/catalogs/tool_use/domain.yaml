@@ -1,0 +1,21 @@
+sector: software
+description: 'Select tools, supply arguments, interpret results, and recover from
+  errors.
+
+  '
+source: ToolACE; optional gated xLAM inventory; planned executed domain trajectories
+train_sources:
+- ref: tool_use_toolace
+  mix_weight_intent: 1
+  include_in_halo: false
+eval_benchmarks:
+- ref: eval_tool_use_bfcl
+  role: primary
+halo_ready: false
+halo_dataset: null
+notes: 'Priority: supporting capability. ToolACE needs a tool-aware converter; add
+  trajectories executed against the domain harnesses. Validate tool schemas, arguments,
+  observations, recovery, and stopping behavior. Hold out task families and tool variants
+  before enabling this domain.
+
+  '

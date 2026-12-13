@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import threading
-import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 
+from posttrain.websearch.transport import request_json
 from posttrain.websearch.types import Page, SearchHit
 
 logger = logging.getLogger(__name__)
@@ -19,31 +16,13 @@ logger = logging.getLogger(__name__)
 API_KEY_ENV = "TAVILY_API_KEY"
 BASE_URL = "https://api.tavily.com"
 EXTRACT_BATCH = 20  # Tavily's per-call URL limit
-RETRIES = 5
-TIMEOUT_SEC = 120
 
 Post = Callable[[str, dict, str], dict]
 
 
 def post_json(url: str, body: dict, api_key: str) -> dict:
-    """The decoded JSON reply to a bearer-authenticated POST. Retries 429, 5xx and network errors
-    with backoff; any other 4xx raises RuntimeError at once, since the API will never accept it."""
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-    )
-    for attempt in range(RETRIES):
-        try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT_SEC) as resp:
-                return json.loads(resp.read())
-        except urllib.error.HTTPError as err:
-            if err.code != 429 and err.code < 500:
-                raise RuntimeError(f"{url} HTTP {err.code}: {err.read()[:500]!r}") from err
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            pass
-        time.sleep(min(30, 2**attempt))
-    raise RuntimeError(f"{url} unreachable after {RETRIES} attempts")
+    """The decoded JSON reply to a bearer-authenticated POST (retries as ``request_json``)."""
+    return request_json(url, body=body, headers={"Authorization": f"Bearer {api_key}"})
 
 
 class TavilyBackend:

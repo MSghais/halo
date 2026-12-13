@@ -56,7 +56,7 @@ from posttrain.providers import resolve_endpoint  # noqa: E402
 
 TRAINING_CHART_PATH = "halo/training.png"
 
-TRACK = load_track()
+TRACK = load_track(student=os.environ.get("POSTTRAIN_STUDENT"))
 
 APP_NAME = "halo-competition-release"
 HF_CACHE_PATH = "/root/.cache/huggingface"
@@ -68,13 +68,14 @@ runs_vol = modal.Volume.from_name("halo-competition-runs", create_if_missing=Tru
 image = (
     modal.Image.from_registry(TRACK.halo_image)
     # lm-eval extras: ifeval (langdetect, immutabledict). Do not let pip move torch.
-    .pip_install("lm-eval[ifeval]>=0.4.9,<0.5", "pyyaml>=6")
+    .pip_install("lm-eval[ifeval]>=0.4.9,<0.5", "pyyaml>=6", "trackio>=0.21.1,<1")
     .env(
         {
             "HF_HOME": HF_CACHE_PATH,
             "HUGGINGFACE_HUB_CACHE": f"{HF_CACHE_PATH}/hub",
             "HF_DATASETS_CACHE": f"{HF_CACHE_PATH}/datasets",
             TRACK_ENV: TRACK.name,
+            "POSTTRAIN_STUDENT": os.environ.get("POSTTRAIN_STUDENT", ""),
         }
     )
     .add_local_dir(
@@ -120,6 +121,17 @@ def _find_model_dir(output: Path) -> Path:
     raise FileNotFoundError(f"no adapter_config.json / config.json under {output}")
 
 
+def _resolve_run_checkpoint(run_dir: Path, checkpoint_path: str) -> Path:
+    if not checkpoint_path:
+        return _find_model_dir(run_dir / "output")
+    checkpoint = Path(checkpoint_path).resolve()
+    if not checkpoint.is_relative_to(run_dir.resolve()):
+        raise ValueError("checkpoint_path must be inside the run directory")
+    if not (checkpoint / "config.json").is_file() or (checkpoint / "adapter_config.json").exists():
+        raise ValueError("checkpoint_path must contain a standalone model")
+    return checkpoint
+
+
 def _model_args(model_dir: Path | None, hub_model: str | None, base_override: str) -> dict:
     if hub_model:
         return {"pretrained": hub_model, "kind": "hub"}
@@ -154,6 +166,28 @@ def _ensure_mistral3_lm() -> None:
         AUTO_MODEL_CLASS = transformers.Mistral3ForConditionalGeneration
 
     _MISTRAL3_LM_READY = True
+
+
+def _qwen4_evaluator(args: dict, batch_size: str):
+    """Use the same text tower, external n-gram table and tokenizer as Qwen4 SFT."""
+    from halo.distributed.parallelism_config import ParallelismConfig
+    from halo.model_loading.parallel.loader import load_distributed_model
+    from halo.models.upstream.qwen4_processor import RELEASE_TOKENIZER_SUBFOLDER
+    from lm_eval.models.huggingface import HFLM
+    from peft import PeftModel
+
+    model, tokenizer = load_distributed_model(
+        args["pretrained"],
+        parallelism_config=ParallelismConfig(world_size=1, gpus_per_node=1, use_grouped_gemm=False),
+        revision=args.get("revision"),
+        text_only_model=True,
+        tokenizer_subfolder=RELEASE_TOKENIZER_SUBFOLDER,
+        attn_implementation="sdpa",
+        trust_remote_code=False,
+    )
+    if args.get("peft"):
+        model = PeftModel.from_pretrained(model, args["peft"], is_trainable=False)
+    return HFLM(pretrained=model.eval(), tokenizer=tokenizer, backend="causal", batch_size=batch_size)
 
 
 def _slug(s: str) -> str:
@@ -235,6 +269,7 @@ def _evaluate(
     tokenizer: str = "",
     tokenizer_revision: str = "",
     reuse_baseline: bool = True,
+    checkpoint_path: str = "",
 ) -> dict:
     """lm-eval one model. A baseline at a pinned commit is cached on the runs volume under a key of
     every setting and the evaluator's files, and returned from there when ``reuse_baseline``.
@@ -245,6 +280,8 @@ def _evaluate(
     runs_vol.reload()
     if bool(run_id) == bool(model):
         raise ValueError("pass exactly one of --run-id (trained run) or --model (Hub baseline)")
+    if checkpoint_path and not run_id:
+        raise ValueError("checkpoint_path requires a trained run")
 
     bench_map = load_benchmarks()
     meta: dict = {}
@@ -252,7 +289,7 @@ def _evaluate(
     if run_id:
         run_dir = Path(RUNS_PATH) / run_id
         meta = json.loads((run_dir / "meta.json").read_text())
-        model_dir = _find_model_dir(run_dir / "output")
+        model_dir = _resolve_run_checkpoint(run_dir, checkpoint_path)
         out_root = run_dir / "eval"
     else:
         out_root = Path(RUNS_PATH) / "baselines" / _slug(model) / "eval"
@@ -326,7 +363,10 @@ def _evaluate(
         trust_remote_code=False,
     )
     model_name = lm_eval_model_name(getattr(config, "model_type", None))
-    if model_name == "mistral3":
+    if config.model_type == "qwen4_moe":
+        model_name = _qwen4_evaluator(model_args, batch_size)
+        model_args = None
+    elif model_name == "mistral3":
         _ensure_mistral3_lm()
         model_args["backend"] = "causal"
 
@@ -403,6 +443,7 @@ def _evaluate(
 
 _EVAL_RESOURCES = {
     "gpu": TRACK.gpu,
+    "memory": TRACK.memory,
     "timeout": 4 * 60 * 60,
     "volumes": {HF_CACHE_PATH: hf_cache_vol, RUNS_PATH: runs_vol},
 }
@@ -432,7 +473,7 @@ def evaluator_for(task_names: list[str]) -> modal.Function:
     volumes={RUNS_PATH: runs_vol},
     secrets=[_hf_secret],
 )
-def remote_card_context(run_id: str, repo_name: str) -> dict:
+def remote_card_context(run_id: str, repo_name: str, checkpoint_path: str = "") -> dict:
     """Repo id, weight bytes and Trackio series for the experiment model card."""
     from huggingface_hub import HfApi
 
@@ -442,7 +483,7 @@ def remote_card_context(run_id: str, repo_name: str) -> dict:
         raise ValueError("invalid repo name")
     runs_vol.reload()
     run_dir = Path(RUNS_PATH) / run_id
-    model_dir = _find_model_dir(run_dir / "output")
+    model_dir = _resolve_run_checkpoint(run_dir, checkpoint_path)
     weights_bytes = sum(
         path.stat().st_size
         for path in model_dir.iterdir()
@@ -480,13 +521,15 @@ def remote_publish(
     commit_message: str = "",
     comparison: str = "",
     training_png: bytes | None = None,
+    checkpoint_path: str = "",
+    experiment: dict | None = None,
 ) -> dict:
     from huggingface_hub import HfApi
 
     runs_vol.reload()
     run_dir = Path(RUNS_PATH) / run_id
     meta = json.loads((run_dir / "meta.json").read_text())
-    model_dir = _find_model_dir(run_dir / "output")
+    model_dir = _resolve_run_checkpoint(run_dir, checkpoint_path)
 
     api = HfApi()
     if "/" not in repo_id:
@@ -512,6 +555,8 @@ def remote_publish(
         cfg = Path(meta["config_snapshot"]) if meta.get("config_snapshot") else run_config_path(meta)
         if cfg.is_file():
             shutil.copy2(cfg, prov / "config.yaml")
+        if experiment:
+            (prov / "experiment.json").write_text(json.dumps(experiment, indent=2) + "\n")
         if training_png:
             chart = stage / TRAINING_CHART_PATH
             chart.parent.mkdir(parents=True, exist_ok=True)
@@ -527,6 +572,10 @@ def remote_publish(
             folder_path=str(stage),
             revision=revision or None,
             commit_message=commit_message or f"Halo run {run_id}",
+            delete_patterns=[
+                "adapter_config.json", "adapter_model.*", "model.safetensors",
+                "model-*-of-*.safetensors", "model.safetensors.index.json",
+            ] if checkpoint_path else None,
         )
     return {"repo_id": repo_id, "private": private, "files": files, "commit": str(info)}
 

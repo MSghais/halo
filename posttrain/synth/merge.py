@@ -8,7 +8,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from posttrain.synth.export import read_jsonl, write_jsonl
+from posttrain.synth.check import strip_eq_markup
+from posttrain.synth.export import write_jsonl
 
 _ID_TAIL_RE = re.compile(r"^(?P<prefix>.*?)(?P<num>\d+)$")
 
@@ -49,7 +50,8 @@ def question_key(row: Mapping[str, Any]) -> str:
 
 
 def _fp(text: str) -> str:
-    return hashlib.sha256(text.strip().encode()).hexdigest()[:24]
+    normalized = " ".join(strip_eq_markup(text).split())
+    return hashlib.sha256(normalized.encode()).hexdigest()[:24]
 
 
 def _next_id(used: set[str], preferred: str) -> str:

@@ -1,0 +1,101 @@
+entries:
+- id: privacy_gretel_pii
+  domain: privacy
+  sector: privacy
+  task: domain_sft
+  knowledge: privacy
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/gretelai/gretel-pii-masking-en-v1
+  train:
+    hf_path: gretelai/gretel-pii-masking-en-v1
+    revision: e06eb1499ca8d54470f085021cd8e54f9efac7fd
+    split: train
+    format: columns
+    train_policy: train_split_only
+    halo_dataset: null
+    convert:
+      kind: columns
+      user: text
+      assistant: entities
+  eval: null
+  notes: Synthetic English entity extraction (text to serialized entities), not a
+    complete redaction workflow. Existing columns converter supports a local data
+    smoke. Validation and test are held out; run overlap checks before reporting results.
+- id: privacy_nemotron_pii
+  domain: privacy
+  sector: privacy
+  task: domain_sft
+  knowledge: privacy
+  status: repo_known
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/nvidia/Nemotron-PII
+  train:
+    hf_path: nvidia/Nemotron-PII
+    revision: b70ffaf5ff39e079776134c5bf4381f00a9fd1ed
+    split: train
+    format: columns
+    train_policy: train_split_only
+    halo_dataset: null
+    convert:
+      kind: columns
+      user: text
+      assistant: spans
+  eval: null
+  notes: Synthetic English span extraction (text to serialized spans). Preserve source
+    attribution. Test is held out. Verify offsets, label compatibility, and overlap
+    with other PII sources before mixing.
+- id: eval_privacy_gretel
+  domain: privacy
+  sector: privacy
+  task: workflow_component_eval
+  knowledge: privacy
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: apache-2.0
+  source: https://huggingface.co/datasets/gretelai/gretel-pii-masking-en-v1
+  train: null
+  eval:
+  - benchmark: privacy_gretel_pii
+    tool: pii
+    hf_path: gretelai/gretel-pii-masking-en-v1
+    revision: e06eb1499ca8d54470f085021cd8e54f9efac7fd
+    train_policy: never
+    role: primary
+    split: test
+  - benchmark: privacy_gretel_pii_validation
+    tool: pii
+    hf_path: gretelai/gretel-pii-masking-en-v1
+    revision: e06eb1499ca8d54470f085021cd8e54f9efac7fd
+    train_policy: never
+    role: secondary
+    split: validation
+  notes: Entity extraction component evaluation only. Never train or distill on test.
+    Needs a label-normalizing PII evaluator; not an lm-eval task.
+- id: eval_privacy_nemotron
+  domain: privacy
+  sector: privacy
+  task: workflow_component_eval
+  knowledge: privacy
+  status: eval_only
+  halo_ready: false
+  export: true
+  license: cc-by-4.0
+  source: https://huggingface.co/datasets/nvidia/Nemotron-PII
+  train: null
+  eval:
+  - benchmark: privacy_nemotron_pii
+    tool: pii
+    hf_path: nvidia/Nemotron-PII
+    revision: b70ffaf5ff39e079776134c5bf4381f00a9fd1ed
+    train_policy: never
+    role: primary
+    split: test
+  notes: Held-out span extraction component evaluation. Never train or distill on
+    test. Requires offset-aware precision/recall scoring and a redaction workflow
+    evaluator.

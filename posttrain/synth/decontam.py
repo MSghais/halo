@@ -6,6 +6,7 @@ filter matches the same overlap rule as catalog train/eval checks.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,11 +14,13 @@ from typing import Any
 
 import yaml
 
-from posttrain.datasets.contamination import BenchmarkIndex, item_text
+from posttrain.datasets.contamination import ITEM_FIELDS, BenchmarkIndex, tokens
 from posttrain.layout import HUB_DIR
+from posttrain.synth.check import strip_eq_markup
 from posttrain.synth.log import log
 from posttrain.synth.merge import user_fingerprint
-from posttrain.synth.ngrams import jaccard, ngrams
+from posttrain.synth.meta import domain_spec
+from posttrain.synth.ngrams import jaccard, ngrams, normalize_text
 
 BENCHMARKS_PATH = HUB_DIR / "benchmarks.yaml"
 
@@ -69,12 +72,26 @@ DOMAIN_BENCHMARKS: dict[str, tuple[str, ...]] = {
 }
 
 
+def required_benchmarks(domain: str) -> tuple[str, ...] | None:
+    """Eval ids a domain's rows are checked against: ``DOMAIN_BENCHMARKS``, else the domain's
+    taxonomy ``decontam_benchmarks`` (domain packages declare theirs there). None when neither."""
+    if domain in DOMAIN_BENCHMARKS:
+        return DOMAIN_BENCHMARKS[domain]
+    declared = domain_spec(domain).get("decontam_benchmarks")
+    return tuple(declared) if declared else None
+
+
 @dataclass
 class EvalCorpus:
     """Indexed eval prompts for one domain (or an injected test corpus)."""
 
     index: BenchmarkIndex = field(default_factory=BenchmarkIndex)
     n_docs: int = 0
+    required_benchmarks: tuple[str, ...] = ()
+    loaded_benchmarks: tuple[str, ...] = ()
+    complete: bool = False
+    source: str = "unverified"
+    coverage: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def docs(self) -> int:
@@ -91,17 +108,18 @@ def load_benchmarks_yaml(path: Path = BENCHMARKS_PATH) -> dict[str, Any]:
 
 
 def extract_row_text(row: Mapping[str, Any]) -> str:
-    """Best-effort question/prompt text from a Hub eval row."""
-    text = item_text(dict(row))
-    if text.strip():
-        return text.strip()
-    for key in ("question", "prompt", "input", "text"):
-        val = row.get(key)
+    """Extract prompt fields only, never answer or metadata columns. Column names match
+    case-insensitively (cti-bench and SecQA capitalise ``Question`` / ``Prompt``)."""
+    by_name = {str(k).casefold(): v for k, v in row.items()}
+    for key in (*ITEM_FIELDS, "messages"):
+        val = by_name.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
         if isinstance(val, list) and val:
             parts: list[str] = []
             for turn in val:
-                if isinstance(turn, dict) and turn.get("role") == "user":
-                    parts.append(str(turn.get("content") or ""))
+                if isinstance(turn, dict) and turn.get("role") == "user" and isinstance(turn.get("content"), str):
+                    parts.append(turn["content"])
             if parts:
                 return "\n".join(parts).strip()
     return ""
@@ -145,15 +163,17 @@ def load_hub_benchmark_texts(
     kwargs: dict[str, Any] = {"split": split, "streaming": True}
     if config:
         kwargs["name"] = config
+    if spec.get("revision"):
+        kwargs["revision"] = spec["revision"]
     log(f"decontam: loading {benchmark_id} ← {hf} split={split} config={config!r}")
     ds = load_dataset(str(hf), **kwargs)
     texts: list[str] = []
-    for row in ds:
+    for position, row in enumerate(ds):
         if not _row_matches_benchmark(benchmark_id, row, spec):
             continue
         text = extract_row_text(row)
         if not text:
-            continue
+            raise ValueError(f"{benchmark_id} row {position} has no readable prompt")
         texts.append(text)
         if max_rows is not None and len(texts) >= max_rows:
             break
@@ -167,50 +187,80 @@ def build_eval_corpus(
     max_per_benchmark: int | None = None,
     injected: Sequence[tuple[str, str]] | None = None,
 ) -> EvalCorpus:
-    """Load (or inject) eval question texts for ``domain`` into a BenchmarkIndex."""
-    corpus = EvalCorpus()
+    """Index all required benchmarks; raise on missing, failed or empty benchmark loads.
+
+    A capped corpus is incomplete. Explicit injected corpora are offline fixtures and
+    carry their own benchmark scope rather than claiming Hub coverage.
+    """
+    if max_per_benchmark is not None and max_per_benchmark <= 0:
+        raise ValueError("max_per_benchmark must be positive or None")
+    corpus = EvalCorpus(source="injected" if injected is not None else "hub")
     pairs: list[tuple[str, str]]
     if injected is not None:
-        pairs = [(bid, text) for bid, text in injected if text.strip()]
+        pairs = [(bid, text) for bid, text in injected if bid and text.strip()]
+        corpus.required_benchmarks = tuple(dict.fromkeys(bid for bid, _ in pairs))
     else:
-        benches = benches or load_benchmarks_yaml()
-        ids = DOMAIN_BENCHMARKS.get(domain) or ()
+        ids = required_benchmarks(domain)
+        if not ids:
+            raise ValueError(f"domain {domain!r} has no required decontamination benchmarks")
+        corpus.required_benchmarks = ids
+        benches = load_benchmarks_yaml() if benches is None else benches
         pairs = []
         for bid in ids:
             spec = benches.get(bid)
-            if not isinstance(spec, Mapping):
-                log(f"decontam: skip unknown benchmark {bid!r}")
-                continue
-            if not spec.get("hf_dataset"):
-                log(f"decontam: skip {bid} (no hf_dataset)")
-                continue
+            if not isinstance(spec, Mapping) or not spec.get("hf_dataset"):
+                raise ValueError(f"required decontamination benchmark {bid!r} has no Hub dataset metadata")
             try:
                 texts = load_hub_benchmark_texts(bid, spec, max_rows=max_per_benchmark)
-            except Exception as exc:  # noqa: BLE001 — Hub probe must not kill the filter
-                log(f"decontam: failed {bid}: {exc}")
-                continue
-            for text in texts:
-                pairs.append((bid, text))
+            except Exception as exc:
+                raise RuntimeError(f"could not load required decontamination benchmark {bid!r}: {exc}") from exc
+            if not texts:
+                raise RuntimeError(f"required decontamination benchmark {bid!r} has no question texts")
+            corpus.coverage[bid] = {"revision": spec.get("revision"), "matched": len(texts)}
+            pairs.extend((bid, text) for text in texts)
             log(f"decontam: {bid} → {len(texts)} texts")
 
     per_bench: dict[str, int] = {}
+    digests = {bid: hashlib.sha256() for bid in corpus.required_benchmarks}
     for bid, text in pairs:
         idx = per_bench.get(bid, 0)
-        if corpus.index.add(bid, idx, text):
+        prompt = strip_eq_markup(text)
+        normalized = " ".join(tokens(prompt))
+        if not normalized:
+            raise ValueError(f"{bid} has a prompt empty after normalization")
+        digests[bid].update((normalized + "\n").encode())
+        if corpus.index.add(bid, idx, prompt):
             per_bench[bid] = idx + 1
             corpus.n_docs += 1
+    for bid, counts in corpus.coverage.items():
+        indexed = per_bench.get(bid, 0)
+        counts.update(indexed=indexed, too_short=counts["matched"] - indexed, sha256=digests[bid].hexdigest())
+    corpus.loaded_benchmarks = tuple(bid for bid in corpus.required_benchmarks if per_bench.get(bid))
+    missing = set(corpus.required_benchmarks) - set(corpus.loaded_benchmarks)
+    if missing:
+        raise RuntimeError(f"required decontamination benchmarks have no indexable questions: {sorted(missing)}")
+    if not corpus.n_docs:
+        raise ValueError("decontamination corpus has no indexable questions")
+    corpus.complete = max_per_benchmark is None
     return corpus
 
 
 def check_question_contamination(question: str, corpus: EvalCorpus) -> dict[str, Any]:
-    """Flag when BenchmarkIndex reports exact or near overlap with an eval item."""
-    q = (question or "").strip()
+    """Flag overlap; an incomplete corpus never certifies a question as clean."""
+    q = strip_eq_markup(question)
     hits = corpus.index.match(q)
+    evidence = {
+        "n": corpus.index.n,
+        "complete": corpus.complete,
+        "source": corpus.source,
+        "required_benchmarks": list(corpus.required_benchmarks),
+        "loaded_benchmarks": list(corpus.loaded_benchmarks),
+    }
     if not hits:
         return {
-            "ok": True,
-            "detail": "clean",
-            "n": corpus.index.n,
+            **evidence,
+            "ok": corpus.complete,
+            "detail": "clean" if corpus.complete else "incomplete_corpus",
             "benchmarks": [],
             "kinds": [],
         }
@@ -218,9 +268,9 @@ def check_question_contamination(question: str, corpus: EvalCorpus) -> dict[str,
     kinds = sorted({k for _, _, k in hits})
     detail = "exact_overlap" if "exact" in kinds else "near_overlap"
     return {
+        **evidence,
         "ok": False,
         "detail": detail,
-        "n": corpus.index.n,
         "benchmarks": benches,
         "kinds": kinds,
     }
@@ -241,7 +291,7 @@ def near_duplicate_ids(
         if not rid or rid in drop or rid in seen_ids:
             continue
         seen_ids.add(rid)
-        q = str(row.get("question") or "")
+        q = normalize_text(strip_eq_markup(str(row.get("question") or "")))
         fp = user_fingerprint({"question": q})
         if fp in seen_fp and seen_fp[fp] != rid:
             drop.add(rid)
@@ -295,5 +345,9 @@ def annotate_decontam(
         "dropped_contam": n_contam,
         "dropped_near_dup": n_near,
         "eval_docs": corpus.n_docs,
+        "benchmark_coverage": corpus.coverage,
+        "corpus_complete": corpus.complete,
+        "required_benchmarks": list(corpus.required_benchmarks),
+        "loaded_benchmarks": list(corpus.loaded_benchmarks),
     }
     return out, stats

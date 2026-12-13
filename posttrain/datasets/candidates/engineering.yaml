@@ -1,5 +1,5 @@
 # Domain inventory: engineering. Hub ids/licences/splits checked on the Hub 2026-12-03.
-# Active registry is datasets/catalog.yaml; this file adds unwired candidates.
+# Active registry is datasets/catalogs/; this file adds unwired candidates.
 version: 1
 standalone: true
 domain: engineering

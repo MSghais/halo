@@ -166,7 +166,7 @@ def run_template_chain(
     split = roles.split_answer()
     if split:
         reason_system = (
-            "You write a short worked solution for a STEM problem. At most 20 lines. "
+            "You write a concise, complete worked solution for a STEM problem. Use only necessary equations, substitutions and unit conversions. Do not repeat the question or add redundant explanations. "
             "Do not write a Final: line."
         )
         if hinted:
@@ -211,8 +211,9 @@ def run_template_chain(
         {
             "role": "system",
             "content": (
-                "You write a short worked solution for a STEM problem. "
-                "At most 20 lines of reasoning. "
+                "You write a concise, complete worked solution for a STEM problem. "
+                "Use only necessary equations, substitutions and unit conversions. "
+                "Do not repeat the question or add redundant explanations. "
                 "The last line MUST be exactly: Final: <answer> "
                 "using plain text only (digits, e-notation, units; no LaTeX)."
             ),

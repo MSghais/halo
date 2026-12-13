@@ -1,0 +1,18 @@
+sector: reasoning
+description: General reasoning evals (BBH, MuSR, ARC-Challenge, GPQA, MMLU-Pro)
+source: lm-eval 0.4.13 tasks; Open LLM Leaderboard v2 subset
+train_sources:
+- ref: reasoning_stratos
+  mix_weight_intent: 1
+  include_in_halo: true
+eval_benchmarks:
+- ref: eval_reasoning
+  role: primary
+- ref: eval_hle
+  role: stretch
+- ref: eval_hle_diamond
+  role: stretch
+halo_ready: true
+halo_dataset:
+- posttrain/datasets/out/reasoning_stratos.messages.jsonl
+notes: Bespoke-Stratos train, length-filtered at conversion.

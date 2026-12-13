@@ -1,0 +1,15 @@
+sector: utilities
+description: French utilities / NIS2 open-book citation
+source: datasets/fr_regulated/
+train_sources:
+- ref: fr_utilities_train
+  mix_weight_intent: 1
+  include_in_halo: true
+eval_benchmarks:
+- ref: eval_utilities_fr
+  role: primary
+- ref: eval_fr_retention_guard
+  role: guard
+halo_ready: false
+halo_dataset:
+- posttrain/datasets/out/fr_regulated/utilities_train.jsonl

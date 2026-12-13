@@ -30,6 +30,64 @@ modal run …::launch ──────►  Halo ECR image (track.yaml halo_ima
 
 ## Matched before/after experiments
 
+For insurance SFT, choose a budget from
+[`insurance.yaml`](../tracks/mistral/presets/insurance.yaml):
+
+```bash
+# From the repository root, preview without starting a GPU:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke --dry-run
+
+# Same budget words on the laptop (numeric caps only; tasks stay --eval-tasks):
+bash posttrain/local-commands.sh experiment --domain insurance --preset smoke --dry-run
+
+# Run baseline, training and evaluation, then upload the model privately:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset smoke
+
+# Use every available row and the recipe's training budget; --mode is an alias for --adapter:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset full --mode qlora
+
+# Two-stage SFT then DPO (needs datasets/out/synth/insurance/dpo.jsonl):
+bash posttrain/modal-commands.sh experiment --domain insurance --preset sft-dpo
+
+# Override a preset's limits and steps:
+bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
+  --train-limit 1000 --heldout-limit 100 --eval-limit 200 --steps 100
+```
+
+| Preset | Kind | Training row cap | Held-out loss row cap | Task eval cap | Training steps |
+| --- | --- | --- | --- | --- | --- |
+| `smoke` | budget | 16 | all | 5 | 10 |
+| `pilot` | budget | all | all | all | 20 |
+| `full` | budget | all | all | all | recipe budget (`--steps 0`) |
+| `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
+
+`--adapter` and `--mode` are the same flag (default `lora`); Modal writes `--adapter` into the
+composed recipe and the Hub repo name (`<student>-<domain>-<method>-<adapter>`). Preset is the
+row/step budget (or a method stack), not LoRA vs full. A stack scores the pinned base, the
+first-stage checkpoint and the final standalone export on the same eval. It publishes that
+final export in one repo whose name and card record both stages. Explicit flags override
+preset values in either argument order. Budget presets select the domain eval spec and require
+SFT/catalog. Stack presets own methods, data and per-stage steps. You can edit the YAML to
+change the budgets. `full` means all available data; it does not generate data or establish
+final submission readiness. The selected eval spec still controls the tasks and seeds unless
+`--eval-tasks` / `--eval-limit` override them.
+
+Recipe knobs shared with local (`--lr`, `--lora-r`, `--lora-alpha`, `--max-length`, `--epochs`,
+`--seed`) patch the composed YAML through `scripts/patch_recipe.py`. `train` gets an automatic
+`--variant` when the patch changes the recipe (`--tag` can supply the variant instead).
+`--epochs` needs `--steps 0`. `--tag` on `experiment` prefixes the experiment id.
+
+Local `local-commands.sh` accepts the same shared words, including `--data synth`, `--eval-spec`,
+and the recipe knobs above. Local-only flags (`--sources`, `--jsonl`, …) are refused here with
+a pointer to that script.
+
+Row limits cap existing splits. The insurance seed pack has 1,520 train rows. The SFT
+recipe holds out one percent for loss (about 16 rows) and the task eval is 456 questions
+from held-out documents. Larger limits retain the available rows. Held-out loss rows are
+separate from task evaluation questions. The experiment saves the resolved row limits, selected counts
+and evaluation settings in its artifacts. Pass `--no-hf-push` to skip model uploads or
+`--foreground` to keep the run attached.
+
 From the repository root, use the [Modal command helper](../modal-commands.sh) to select a
 student and domain, compose its SFT config and launch the existing apps:
 
@@ -42,7 +100,7 @@ bash posttrain/modal-commands.sh experiment --track qwen --student qwen3.5-9b --
 ```
 
 The helper defaults to Mistral, ten training steps, detached Modal runs and the apps' Trackio
-logging. It disables Hub uploads. `--dry-run` prints commands without writing configs or calling
+logging. It enables private Hub uploads; `--no-hf-push` skips them. `--dry-run` prints commands without writing configs or calling
 Modal. `parse` composes and parses the config on a Modal CPU; `baseline` stops after baseline
 scoring. `--steps 0` uses the recipe budget. Model and dataset loading can take longer than training.
 
@@ -92,7 +150,7 @@ of an experiment started on the previous code is refused.
 
 The evaluation YAML declares `name`, `domain`, `seeds`, `limit`, `num_fewshot`,
 `apply_chat_template` and `batch_size`, plus either `tasks` or `roles`. `domain` is a
-`datasets/catalog.yaml` domain. Without `tasks`, the tasks are the lm-eval names of the
+`datasets/catalogs/` domain. Without `tasks`, the tasks are the lm-eval names of the
 domain's `eval_benchmarks` whose role is in `roles` (default: every role), mapped through
 `hub/benchmarks.yaml`; a benchmark with no lm-eval task (MATH-500 today) is printed as
 skipped. Explicit `tasks` must hold every primary task of the domain, and a domain whose
@@ -220,7 +278,7 @@ Shared flags on `dry_run` / `launch`:
 | `--max-steps` | `10` | Caps the run (`--max_steps=` on Halo). Use `0` to leave YAML epochs alone |
 | `--variant` | `""` | Arm suffix (`[a-z0-9.-]`). Required with `--overrides`: the arm becomes `<stem>__<variant>` |
 | `--trackio` / `--no-trackio` | on | Launch a copy of the YAML with `report_to: trackio`, `project: <track id>`, `trackio_static_space_id: false`; SQLite under `/runs/<run id>/trackio` |
-| `--trackio-run` | `stable` | `stable` overwrites the Halo arm name in Trackio; `unique` uses `arm@UTC`. Artifact dirs stay stamped either way |
+| `--trackio-run` | `unique` | `stable` overwrites the Halo arm name in Trackio; `unique` uses `arm@UTC`. Artifact dirs stay stamped either way |
 | `--report-to-none` | off | Force `--report_to=none`; turns Trackio off. With `--no-trackio` alone the YAML's `report_to` stands (`none` in every committed YAML) |
 
 `::parse_config` checks that Trackio copy with the image's Halo parser (CPU); `--no-trackio` checks the YAML as committed.
@@ -378,22 +436,61 @@ checkout-relative paths resolve as in a local Halo container. Add new YAMLs ther
 | `/root/.cache/huggingface` | `hf-cache` |
 | `/runs/<run_id>/config.trackio.yaml` | The YAML a Trackio run launched |
 | `/runs/<run_id>/trackio/` | That run's Trackio SQLite (`TRACKIO_DIR`) |
-| `/runs/trackio/` | Shared Trackio DB (domain-stamped copy of every finished run) |
+| `/runs/trackio/` | Shared Trackio DB (successful training runs and paired evaluations) |
 
 `<run_id>` is `<arm>@<UTC stamp>`. `meta.json` records arm, variant, overrides, method,
-config, image tag, cmd, exit code and the Trackio project/run. Treat it as a **path
-result**, not a claim. Each run still writes its own SQLite first; after the job, the
-run is stamped with `domain` and copied into `/runs/trackio` under a file lock so
-Group by `domain` covers every Halo launch. Default `--trackio-run stable` overwrites
-the arm's shared Trackio entry; `--trackio-run unique` keeps stamped history.
+config, image tag, cmd, exit code and the Trackio project/run. The default `--trackio-run unique` keeps stamped history.
+Use `--trackio-run stable` to replace the arm only after successful training. A failed
+job keeps its own logs. The shared writer uses the project key in the Modal Dict
+`halo-trackio-writers` from volume reload through commit. If a worker dies with the
+key held, confirm no writer is active before removing that project's stale key.
+
+### Benchmark results and local sync
+
+For a compact Trackio view, pull the project from the repository root with
+`bash posttrain/scripts/pull_trackio_modal.sh --project ft-hf --graphs`.
+Replace `ft-hf` with the desired track. The view pairs benchmark bars with training
+curves by training run ID. Hover over points for optimizer steps and values.
+A warning marks a saved tuned loss that differs from the last logged evaluation.
+Check the checkpoint before using that result. The view never replaces measurements.
+
+This is a snapshot. Repeat the command to refresh it. To view an existing local
+copy offline, run `python3 posttrain/scripts/trackio_graphs.py posttrain/trackio-halo/ft-hf.db`
+and open the printed file URL. The HTML embeds the selected project's metrics.
+Use `--show` for the standard dashboard with all diagnostics.
+
+
+Filter by `arm=evaluation` for the summary table, inline rate bars and per-seed
+scores. Filter by `arm=train` for training curves. Task size counts the whole task.
+Individual metrics can cover fewer examples. Delta means tuned minus reference.
+Limited runs and single-seed comparisons are previews.
+
+The local launcher refreshes `posttrain/trackio-halo` from Modal after training
+and comparison. A detached job can finish after the launcher disconnects. Pull
+again to refresh. Modal owns matching run IDs. Local-only runs stay local.
+The laptop smoke project stays separate because it uses a different trainer.
+
+Run these from the repository root with the posttrain local dependency group installed.
+
+```bash
+bash posttrain/scripts/pull_trackio_modal.sh --project ft-mistral --preview
+bash posttrain/scripts/pull_trackio_modal.sh --project ft-mistral --backfill
+bash posttrain/scripts/pull_trackio_modal.sh --project ft-mistral --show
+```
+
+Preview checks saved experiments without updating either dashboard. Backfill saves
+a verified copy under `trackio-backups/<project>/` before updating the private
+volume and local mirror. Repeating it skips existing comparisons. Use a fresh
+`--dest` if a local schema differs from the cloud copy.
 
 Inspect volume (Modal CLI):
 
 ```bash
 modal volume ls halo-competition-runs
 modal volume get halo-competition-runs <run_id>/meta.json ./meta.json
-modal volume get halo-competition-runs trackio ./trackio
-TRACKIO_DIR=./trackio uv run --group local trackio show --project ft-mistral
+bash posttrain/scripts/pull_trackio_modal.sh --show
+# → posttrain/trackio-halo/ft-mistral.db  (Halo experiments; insurance full, etc.)
+# small-train cells: bash posttrain/scripts/pull_trackio_modal.sh --small-train --show
 ```
 
 ### Auto-push to Hugging Face
