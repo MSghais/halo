@@ -8,6 +8,7 @@ from typing import Any
 from posttrain.synth.check import check_template_answer, extract_final
 from posttrain.synth.config import ModelSpec, SynthConfig, resolve_independent_teacher, resolve_teacher_pool
 from posttrain.synth.difficulty import student_band
+from posttrain.synth.domains.math.verification import check_math_answer
 from posttrain.synth.log import log
 from posttrain.synth.teachers import (
     ClientFactory,
@@ -74,9 +75,12 @@ def _blind_pool(cfg: SynthConfig) -> list[ModelSpec]:
     return pool[:2]
 
 
-def check_answer_evidence(assistant: str, gold: str) -> dict[str, Any]:
+def check_answer_evidence(assistant: str, gold: str, *, domain: str = "", question: str = "") -> dict[str, Any]:
     """Reference-answer check with explicit program evidence, independent of the reasoning judge."""
-    check = check_template_answer(assistant, gold)
+    check = (
+        check_math_answer(assistant, gold, question=question)
+        if domain == "math" else check_template_answer(assistant, gold)
+    )
     program_verified = check.get("verdict") == "match"
     return {
         **check,
@@ -91,6 +95,7 @@ def gate_template_row(
     cfg: SynthConfig,
     question: str,
     gold: str,
+    domain: str = "",
     factory: ClientFactory | None = None,
 ) -> tuple[str, dict[str, dict[str, Any]], str, dict[str, Any], bool, dict[str, Any]]:
     """Blind teacher pool → reference check → judge → optional critic → optional student band.
@@ -120,7 +125,7 @@ def gate_template_row(
         teachers[f"teacher_try_{i}"] = try_teachers.get("reasoning") or next(
             iter(try_teachers.values())
         )
-        evidence = check_answer_evidence(solution, gold)
+        evidence = check_answer_evidence(solution, gold, domain=domain, question=question)
         steps.append(
             {
                 "step": "blind_solve",
@@ -179,7 +184,7 @@ def gate_template_row(
                 )
                 teachers.update(rev_teachers)
                 assistant = revised
-                check = check_answer_evidence(assistant, gold)
+                check = check_answer_evidence(assistant, gold, domain=domain, question=question)
                 steps.append(
                     {
                         "step": "critic_revise",

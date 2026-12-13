@@ -15,6 +15,11 @@ CONTROL_TASKS = ("family_choice", "control_choice", "enhancement_parent")
 
 _PARAM = re.compile(r"\{\{\s*insert:\s*param,\s*[^}]+\}\}")
 _STATEMENT_CHARS = 1100
+_RESPONSE_FORMAT = (
+    'Quote a short exact phrase from the requirement and explain why it supports your choice. '
+    'Use three lines:\nEvidence: <verbatim phrase>\nExplanation: <one sentence>\n'
+    + final_line("<letter>")
+)
 
 
 @dataclass(frozen=True)
@@ -86,7 +91,7 @@ def family_choice_seed(control: Control, controls: Sequence[Control], rng: rando
     question = (
         "A compliance team is mapping this security requirement to NIST SP 800-53 Rev. 5:\n\n"
         f"{_requirement(control)}\n\n"
-        f"Which control family does it belong to?\n{listing}\n" + final_line("<letter>")
+        f"Which control family does it belong to?\n{listing}\n" + _RESPONSE_FORMAT
     )
     return label_seed("controls", "family_choice", question, gold, source=source, difficulty="easy", answer_type="mcq")
 
@@ -104,7 +109,7 @@ def control_choice_seed(control: Control, controls: Sequence[Control], rng: rand
     listing, gold = lettered_options(f"{control.label} {control.title}", rng.sample(siblings, 3), rng)
     question = (
         "Which NIST SP 800-53 Rev. 5 control states this requirement?\n\n"
-        f"{_requirement(control)}\n\n{listing}\n" + final_line("<letter>")
+        f"{_requirement(control)}\n\n{listing}\n" + _RESPONSE_FORMAT
     )
     return label_seed("controls", "control_choice", question, gold, source=source, difficulty="medium", answer_type="mcq")
 
@@ -124,7 +129,7 @@ def enhancement_parent_seed(control: Control, controls: Sequence[Control], rng: 
     question = (
         f"This NIST SP 800-53 Rev. 5 control enhancement, \"{title}\", states:\n\n"
         f"{requirement}\n\n"
-        f"Which base control does it enhance?\n{listing}\n" + final_line("<letter>")
+        f"Which base control does it enhance?\n{listing}\n" + _RESPONSE_FORMAT
     )
     return label_seed("controls", "enhancement_parent", question, gold, source=source, difficulty="hard", answer_type="mcq")
 
@@ -154,3 +159,22 @@ def build_control_seeds(
             yield builders[task](control, controls, rng, source)
 
     return take_in_turn({t: stream(t) for t in CONTROL_TASKS}, n=n, tasks=tasks, known_tasks=CONTROL_TASKS)
+
+
+def check_control_explanation(question: str, assistant: str, check: dict[str, Any]) -> dict[str, Any]:
+    """Require evidence from the requirement itself, excluding the choices and instructions."""
+    parts = question.split("\n\n")
+    requirement = parts[1] if len(parts) >= 3 else ""
+    match = re.fullmatch(
+        r"Evidence:[ \t]*([^\n]+)\nExplanation:[ \t]*([^\n]+)\nFinal:[ \t]*([A-D])",
+        assistant.strip(),
+    )
+    if not match:
+        return {**check, "ok": False, "detail": "control_explanation_format"}
+    quote, explanation, letter = match.groups()
+    quote = quote.strip(' "“”')
+    if len(quote.split()) < 2 or quote not in requirement or quote in "[organization-defined value]":
+        return {**check, "ok": False, "detail": "missing_control_evidence"}
+    if letter != check.get("final") or len(explanation.split()) < 5 or explanation.strip() == quote:
+        return {**check, "ok": False, "detail": "missing_control_explanation"}
+    return {**check, "evidence_span": quote}

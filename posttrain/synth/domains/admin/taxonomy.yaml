@@ -1,0 +1,20 @@
+version: 1
+
+domains:
+  general_worker:
+    language: en
+    mode: tool_trace
+    default_topic: finance_ops
+    default_task_type: tool_trace
+    default_answer_type: free
+    topics:
+      - finance_ops
+      - healthcare_admin
+      - logistics
+      - customer_facing
+      - scheduling
+    caps:
+      per_topic: 20
+      per_difficulty: 40
+    # Hand-authored workplace scenarios in synth/workplace.py. Held out from
+    # mercor/coworker-bench task names. Program rewards for offline GRPO.

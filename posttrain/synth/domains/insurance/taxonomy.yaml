@@ -1,0 +1,40 @@
+version: 1
+
+domains:
+  insurance:
+    language: fr
+    mode: grounded
+    default_topic: insurance
+    default_task_type: open_book_qa
+    default_answer_type: span
+    topics:
+      - objet
+      - garanties
+      - exclusions
+      - sinistre
+      - franchise
+      - general
+    label_task_types:
+      answer: open_book_qa
+      refuse_decision: refuse
+      refuse_pii: refuse
+      abstain: abstain
+    caps:
+      per_topic: 40
+      per_difficulty: 60
+    # Source queries for coverage-driven web seeds (never question banks).
+    web:
+      domains:
+        - legifrance.gouv.fr
+        - europa.eu
+      topics:
+        objet: "objet du contrat assurance habitation"
+        garanties: "garanties assurance habitation"
+        exclusions: "exclusions assurance habitation"
+        sinistre: "déclaration sinistre assurance"
+        franchise: "franchise assurance habitation"
+        general: "code des assurances france"
+      difficulty_suffix:
+        easy: "définition"
+        medium: "règle applicable"
+        hard: "jurisprudence calcul"
