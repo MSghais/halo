@@ -68,6 +68,16 @@ Raw per-task summaries: [`eval/`](./eval).
 {% else -%}
 No evaluation has been run for this checkpoint yet.
 {% endif %}
+{% for block in stage_comparisons %}
+
+### {{ block.title }}
+
+| Benchmark | Split | n | Shots | Metric | {{ block.after_name }} | {{ block.before_name }} | Δ |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: |
+{% for r in block.rows -%}
+| {{ r.display }} | {{ r.split }} | {{ r.n }} | {{ r.shots }} | `{{ r.metric }}`{% if r.auto %} (auto){% endif %} | {{ r.value }} | {{ r.baseline }} | {{ r.delta }} |
+{% endfor %}
+{% endfor %}
 {% if trackio %}
 
 ## Training curves
@@ -95,6 +105,45 @@ Logged with Trackio during the Halo run.
 {{ usage_snippet }}
 ```
 
+{% if pipeline_stages %}
+## Pipeline stages
+
+{% for stage in pipeline_stages -%}
+### Stage {{ stage.index }}: {{ stage.method_label }}
+
+| Source | Rows | Size |
+| --- | ---: | ---: |
+{% for d in stage.datasets -%}
+| {% if d.kind == "hub" %}[{{ d.id }}](https://huggingface.co/datasets/{{ d.id }}){% else %}`{{ d.id }}`{% endif %}{% if d.split %} (`{{ d.split }}`){% endif %} | {{ d.rows if d.rows is not none else "—" }} | {{ d.size }} |
+{% endfor %}
+{% if not stage.datasets -%}
+No dataset was recorded on this stage's training config.
+{% endif %}
+
+| Hyperparameter | Value |
+| --- | --- |
+{% for k, v in stage.hparams -%}
+| `{{ k }}` | {{ v }} |
+{% endfor %}
+
+{% endfor -%}
+A Hub source is named by its dataset id. A local source is a file in this checkout; its
+row count is the number of JSONL lines and its size is that file. Evaluation benchmarks
+are catalogued `train_policy: never` and were not in the training mix (see
+`datasets/catalogs/` in the source repo). This is a statement about what was selected,
+not an n-gram decontamination audit.
+
+## Training procedure
+
+| Compute | |
+| --- | --- |
+| Hardware | {{ hardware }} |
+| Wall clock | {{ wall_clock }} |
+| Steps cap (`max_steps`) | {{ max_steps }} |
+| Exit code | {{ exit_code }} |
+
+The exact Halo YAML and run metadata are in [`halo/`](./halo) in this repo.
+{% else %}
 ## Training data
 
 | Source | Rows | Size |
@@ -127,6 +176,7 @@ not an n-gram decontamination audit.
 | Exit code | {{ exit_code }} |
 
 The exact Halo YAML and run metadata are in [`halo/`](./halo) in this repo.
+{% endif %}
 
 ## Limitations
 

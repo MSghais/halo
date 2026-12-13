@@ -177,6 +177,22 @@ class PresetCommandTests(unittest.TestCase):
             self.assertIn(f"--max-steps {steps}", launch)
             self.assertIn(f"--train-limit {train} --heldout-limit {heldout} --eval-limit {limit}", launch)
 
+    def test_qwen_cyber_stacks_dry_run(self):
+        opts = ["--track", "qwen", "--student", "qwen4-35b-a3b", "--domain", "cyber", "--dry-run"]
+        for preset, second in (("sft-kto", "kto"), ("sft-grpo", "grpo/offline")):
+            result = self.run_helper(
+                "experiment", *opts, "--preset", preset,
+                "--eval-spec", "tracks/qwen/evals/cyber-heldout.yaml",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            launch = next(line for line in result.stdout.splitlines() if "experiment_app.py::run" in line)
+            self.assertIn("--stages", launch)
+            self.assertIn("sft", launch)
+            self.assertIn(second, launch)
+            self.assertIn("qwen4-35b-a3b", result.stdout)
+            self.assertIn("cyber-heldout.yaml", launch)
+            self.assertIn("--data synth", result.stdout)
+
     def test_split_only_preserves_overrides(self):
         opts = ["--track", "qwen", "--student", "qwen4-35b-a3b", "--domain", "cyber", "--dry-run"]
         result = self.run_helper("train", *opts, "--steps", "3", "--train-limit", "12", "--split-preset", "pilot")

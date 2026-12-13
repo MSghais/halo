@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 from posttrain.synth.check import gold_answer, label_gold
 from posttrain.synth.config import load_config
 from posttrain.synth.domains.cyber.attack import (
@@ -29,7 +31,13 @@ from posttrain.synth.domains.cyber.sources import CATALOG_SOURCES
 from posttrain.synth.generate import build_parser
 from posttrain.synth.label_seeds import lettered_options, take_in_turn
 from posttrain.synth.meta import domain_spec, load_taxonomy
-from posttrain.synth.publish import HubLayout, build_license_notice, publish_domain, resolve_hub_layout
+from posttrain.synth.publish import (
+    HubLayout,
+    build_license_notice,
+    merge_eval_rows,
+    publish_domain,
+    resolve_hub_layout,
+)
 from posttrain.websearch import LicensePolicy
 from posttrain.websearch.catalogs import PinnedCatalog, load_catalog
 
@@ -258,6 +266,43 @@ class FamilyPublishTests(unittest.TestCase):
         self.assertIn("license: other", card)
         self.assertIn("The MITRE Corporation", hub.files["LICENSE"])
         self.assertIn("us-gov-public-domain", hub.files["LICENSE"])
+
+    def test_eval_rides_beside_train_and_stays_out_of_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "cyber_attack"
+            out.mkdir()
+            train, side, held = out / "train.jsonl", out / "sidecar.jsonl", out / "eval.jsonl"
+            train.write_text(json.dumps({"id": "a1", "messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "x\nFinal: A"}]}) + "\n", encoding="utf-8")
+            side.write_text(json.dumps({"id": "a1", "mode": "template", "kept": True, "question": "q", "gold": label_gold("A"),
+                                        "assistant": "x\nFinal: A", "check": {"ok": True, "method": "final_answer"},
+                                        "source": {"license": "mitre-attack-terms-of-use"}}) + "\n", encoding="utf-8")
+            held.write_text(json.dumps({"id": "e1", "messages": [{"role": "user", "content": "held q"}], "gold": "B",
+                                        "train_policy": "never", "split": "test"}) + "\n", encoding="utf-8")
+            hub = FakeHub()
+            with patch("posttrain.synth.publish.validate_template_release", side_effect=lambda d, t, s: s):
+                got = publish_domain(
+                    domain="cyber_attack", mode="template", train_path=train, sidecar_path=side,
+                    settings=load_config().publish, teachers=["t"], source_note="ATT&CK", n_kept=1,
+                    token="hf_test", api=hub, download=lambda repo, path: None, eval_path=held,
+                )
+        self.assertEqual(got["eval_rows"], 1)
+        self.assertEqual(json.loads(hub.files["attack/eval.jsonl"])["id"], "e1")
+        self.assertEqual(json.loads(hub.files["attack/meta.json"])["eval_rows"], 1)
+        self.assertEqual([p for p, text in hub.files.items() if "held q" in text], ["attack/eval.jsonl"])
+        configs = {c["config_name"]: c for c in yaml.safe_load(hub.files["README.md"].split("---")[1])["configs"]}
+        self.assertEqual(configs["default"]["data_files"][0]["path"], ["attack/train.jsonl"])
+        self.assertEqual(configs["attack_eval"]["data_files"], [{"split": "test", "path": "attack/eval.jsonl"}])
+
+    def test_eval_merge_refuses_trainable_or_training_prompts(self):
+        train = [{"id": "t", "messages": [{"role": "user", "content": "shared"}]}]
+        held = {"id": "e", "messages": [{"role": "user", "content": "held"}], "train_policy": "never"}
+        merged, stats = merge_eval_rows([held], [held, {**held, "id": "e2", "messages": [{"role": "user", "content": "new"}]}], train)
+        self.assertEqual([r["id"] for r in merged], ["e", "e2"])
+        self.assertEqual(stats, {"kept_existing": 1, "appended": 1, "skipped_dupes": 1})
+        with self.assertRaisesRegex(ValueError, "train_policy"):
+            merge_eval_rows([], [{**held, "train_policy": "train"}], train)
+        with self.assertRaisesRegex(ValueError, "also training prompts"):
+            merge_eval_rows([], [{**held, "messages": [{"role": "user", "content": "shared"}]}], train)
 
     def test_notice_only_for_licences_that_require_one(self):
         self.assertNotIn("Required notices", build_license_notice(["us-gov-public-domain"]))

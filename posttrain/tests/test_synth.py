@@ -50,6 +50,7 @@ from posttrain.synth.export import (
     build_dpo_rows,
     build_enriched_rows,
     build_grpo_offline_rows,
+    build_kto_rows,
     build_prompts_rows,
     write_exports,
     write_jsonl,
@@ -1307,6 +1308,16 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(prompt_text, "2+2?")
         self.assertNotIn("Target answer", prompt_text)
 
+    def test_kto_labels_from_rewards_and_size_one(self):
+        rows = build_kto_rows(self._sidecar())
+        self.assertEqual([row["label"] for row in rows], [False, True])
+        self.assertEqual(rows[0]["completion"][0]["content"], "Final: 5")
+        self.assertEqual(rows[1]["completion"][0]["content"], "Because.\nFinal: 4")
+        size_one = [self._sidecar()[1]]
+        alone = build_kto_rows(size_one)
+        self.assertEqual(len(alone), 1)
+        self.assertTrue(alone[0]["label"])
+
     def test_grpo_offline_rewards_and_write_exports(self):
         rows = build_grpo_offline_rows(self._sidecar())
         self.assertEqual(rows[0]["rewards"], [0.0, 1.0])
@@ -1342,11 +1353,14 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(summary["exports"]["dpo"]["rows"], 1)
             self.assertEqual(summary["exports"]["prompts"]["rows"], 1)
             self.assertEqual(summary["exports"]["grpo_offline"]["rows"], 1)
+            self.assertEqual(summary["exports"]["kto"]["rows"], 2)
+            self.assertEqual(summary["exports"]["kto"]["n_true"], 1)
+            self.assertEqual(summary["exports"]["kto"]["n_false"], 1)
             self.assertEqual(summary["exports"]["traces"]["rows"], 0)
             self.assertEqual(summary["exports"]["enriched"]["rows"], 1)
             configs = list_export_configs(out)
             names = {c["name"] for c in configs}
-            self.assertEqual(names, {"dpo", "grpo_offline", "prompts", "enriched"})
+            self.assertEqual(names, {"dpo", "grpo_offline", "kto", "prompts", "enriched"})
             self.assertNotIn("traces", names)
             hub = list_hub_configs(out)
             self.assertIn("sidecar", {c["name"] for c in hub})
@@ -1404,6 +1418,7 @@ class VerdictExportTests(unittest.TestCase):
         kept = self._attempt(0, "Final: L(sin t - t cos t) = 2/(s^2+1)^2", gold,
                              {"ok": True, "verdict": "unverifiable"}, True)
         self.assertEqual(build_grpo_offline_rows([kept]), [])
+        self.assertEqual(build_kto_rows([kept]), [])
         self.assertEqual(build_prompts_rows([kept]), [])
 
     def test_legacy_sidecar_rewards_are_recomputed(self):
@@ -1415,6 +1430,12 @@ class VerdictExportTests(unittest.TestCase):
         self.assertEqual(build_grpo_offline_rows([legacy]), [])
         self.assertEqual(build_grpo_offline_rows([good]), [])
         self.assertEqual(build_grpo_offline_rows([legacy, good])[0]["rewards"], [0.0, 1.0])
+        # KTO keeps size-1 groups and uses the same recomputed labels.
+        self.assertEqual([row["label"] for row in build_kto_rows([good])], [True])
+        self.assertEqual(
+            [row["label"] for row in build_kto_rows([legacy, good])],
+            [False, True],
+        )
 
 
 class MergeTests(unittest.TestCase):
@@ -1654,13 +1675,14 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(hub.repo[2], True)  # private by default
         self.assertEqual(hub.visibility, ("tester/halo-synth-physics", True, "dataset"))
         self.assertEqual(
-            got["exports"], ["grpo_offline", "prompts", "enriched", "sidecar"]
+            got["exports"], ["grpo_offline", "kto", "prompts", "enriched", "sidecar"]
         )
         paths = {p for p, _ in hub.files}
         self.assertIn("README.md", paths)
         self.assertIn("data/train.jsonl", paths)
         self.assertIn("data/prompts.jsonl", paths)
         self.assertIn("data/grpo_offline.jsonl", paths)
+        self.assertIn("data/kto.jsonl", paths)
         self.assertIn("data/enriched.jsonl", paths)
         self.assertNotIn("data/dpo.jsonl", paths)
         self.assertIn("sidecar.jsonl", paths)

@@ -1,0 +1,8 @@
+# Pipeline check only. Do not use these scores as a final competition result.
+name: code-smoke
+domain: code
+tasks: [humaneval]
+seeds: [1234]
+limit: 50
+apply_chat_template: true
+batch_size: 32

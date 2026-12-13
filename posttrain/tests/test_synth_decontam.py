@@ -1,7 +1,10 @@
 """Incomplete benchmark coverage must not be reported as a clean synthetic dataset."""
 
 import hashlib
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from posttrain.synth.decontam import (
@@ -10,11 +13,23 @@ from posttrain.synth.decontam import (
     annotate_decontam,
     build_eval_corpus,
     check_question_contamination,
+    load_hub_benchmark_texts,
     near_duplicate_ids,
 )
 
 
 class CorpusCoverageTests(unittest.TestCase):
+    def test_cybermetric_reads_question_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "CyberMetric-2000-v1.json"
+            path.write_text(json.dumps({
+                "questions": [{"question": "When should passwords change?", "solution": "A"}],
+            }))
+            spec = {"hf_dataset": "tihanyin/CyberMetric", "config": "CyberMetric-2000-v1"}
+            with patch("huggingface_hub.hf_hub_download", return_value=str(path)):
+                texts = load_hub_benchmark_texts("cybermetric_2000", spec)
+        self.assertEqual(texts, ["When should passwords change?"])
+
     def test_partial_schema_loss_cannot_be_certified(self):
         rows = [
             {"question": "Which of the listed forces is acting on the body?"},
