@@ -23,7 +23,8 @@ def evaluation(seed, score, subject="baseline"):
 
 
 class BackendTests(unittest.TestCase):
-    def test_mistral3_composite_is_not_scored_as_a_causal_lm(self):
+    def test_composite_backends(self):
+        self.assertEqual(lm_eval_model_name("inkling2_loop"), "inkling2_loop")
         self.assertEqual(lm_eval_model_name("mistral3"), "mistral3")
         for model_type in ("ministral3", "gemma3", "llama", None):
             with self.subTest(model_type=model_type):
