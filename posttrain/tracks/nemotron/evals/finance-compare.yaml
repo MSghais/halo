@@ -1,11 +1,9 @@
+# Capped preview of the held-out filings eval. Not a reported score.
 name: finance-compare
 domain: finance
+tasks: [finance_filings]
 seeds: [1234]
+limit: 200
 num_fewshot: 0
-apply_chat_template: false
+apply_chat_template: true
 batch_size: 16
-limits:
-  mmlu_professional_accounting: 200
-  mmlu_high_school_microeconomics: 0
-  mmlu_high_school_macroeconomics: 0
-  boolq: 200

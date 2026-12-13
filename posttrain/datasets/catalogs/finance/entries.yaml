@@ -47,21 +47,36 @@ entries:
     # metadata gains keys partway through the file (63,056 rows); read both columns as JSON.
     json_columns: [metadata, messages]
     convert:
-      kind: messages
-      column: messages
-      max_total_chars: 4000
+      kind: finance_filings_split
+      min_eval_rows: 400
     train_policy: ok
     halo_dataset: null
   eval: null
   notes: 'One 1 GB JSONL of 10-K / 10-Q excerpt + question -> short answer, every row
     answerable, tagged by metadata.question_type (retrieval, numerical and ratio
-    analysis, adjustments, trends, beat-or-miss, risk factors, projections). User turns
-    run 1k-13k chars, and filing tables tokenize near 2 chars a token, so
-    max_total_chars 4000 keeps rows under max_length 2048: about 11% of a 1,780-row
-    head sample. assistant.reasoning_content is dropped.
+    analysis, adjustments, trends, beat-or-miss, risk factors, projections). Convert
+    kind finance_filings_split holds out documents for hub/tasks/finance and drops
+    those documents from train. assistant.reasoning_content is dropped.
     OpenMDW-1.1 is permissive; keep the attribution in any published card.
 
     '
+- id: eval_finance_filings
+  domain: finance
+  sector: finance
+  task: finance_document_eval
+  knowledge: financial_document_reasoning
+  status: eval_only
+  halo_ready: false
+  export: true
+  source: hub/tasks/finance (built by datasets/finance_filings.py)
+  train: null
+  eval:
+  - benchmark: finance_filings
+    tool: lm-eval
+    task_path: hub/tasks/finance
+    train_policy: never
+    role: primary
+  notes: Document-held-out filing QA; rebuild with datasets/finance_filings.py. Never train.
 - id: eval_finance_mmlu
   domain: finance
   sector: finance
@@ -77,7 +92,7 @@ entries:
     tool: lm-eval
     profile_hint: finance
     train_policy: never
-    role: primary
+    role: secondary
   - benchmark: mmlu_high_school_microeconomics
     tool: lm-eval
     profile_hint: finance
@@ -93,7 +108,7 @@ entries:
     profile_hint: finance
     train_policy: never
     role: guard
-  notes: MMLU finance slices + BoolQ guard; never train.
+  notes: Side MMLU finance slices + BoolQ guard; never train. Not the finance primary.
 - id: eval_mmlu_pro_finance
   domain: finance
   sector: finance

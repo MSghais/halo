@@ -13,6 +13,10 @@ students:
     role: track
     chat_template: null
     assistant_message_template: "[/INST]"
+    # One-GPU train batch per method (rows per step unchanged from the template's 1 x 4).
+    # SFT LoRA at max_length 2048 peaks at 32 GB on an H100.
+    train_batch:
+      sft: {per_device_train_batch_size: 4, gradient_accumulation_steps: 1}
   ministral3-14b-instruct:
     model_name_or_path: mistralai/Ministral-3-14B-Instruct-2512-BF16
     tokenizer_family: ministral3-instruct-2512
