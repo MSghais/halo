@@ -34,7 +34,8 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
                               not with --data synth or a stack preset)
   --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
-                              for insurance, banking, admin, fr_regulated. Qwen and Inkling cyber support budget presets.
+                              for insurance, banking, admin, fr_regulated. Qwen cyber adds sft-kto and sft-grpo;
+                              Inkling cyber adds sft-grpo. smoke / pilot / full stay budgets on both.
   --steps N                   training steps (default 10, or preset); 0 uses the recipe budget
   --train-limit N|full        training rows (alias: --n-train; default: recipe dataset)
   --heldout-limit N|full      held-out loss rows (alias: --n-eval; default: recipe split)

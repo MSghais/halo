@@ -257,6 +257,8 @@ def chat_to_messages(
     stats = SessionStats()
     out = _Turns()
     tool_names_by_id: dict[str, str] = {}
+    # Calls with no id, answered in order by results that carry no name or id (Toucan).
+    unanswered: list[str] = []
     if tools:
         out.push("system", _tools_preamble(tools))
 
@@ -285,18 +287,25 @@ def chat_to_messages(
                 name = str(fn.get("name") or "tool")
                 if call.get("id"):
                     tool_names_by_id[str(call["id"])] = name
+                else:
+                    unanswered.append(name)
                 parts.append(_tool_call_block(name, fn.get("arguments"), stats))
             if parts:
                 stats.n_assistant_turns += 1
                 out.push("assistant", "\n".join(parts))
         elif role == "tool_call":
             call = _parse_literal(text)
-            out.push("assistant", _tool_call_block(str(call.get("name") or "tool"), call.get("arguments"), stats))
+            name = str(call.get("name") or "tool")
+            unanswered.append(name)
+            out.push("assistant", _tool_call_block(name, call.get("arguments"), stats))
         elif role == "tool":
             if text.lstrip().startswith("<tool_response"):
                 out.push("user", text)
                 continue
-            name = str(turn.get("name") or tool_names_by_id.get(str(turn.get("tool_call_id"))) or "tool")
+            name = turn.get("name") or tool_names_by_id.get(str(turn.get("tool_call_id")))
+            if not name and unanswered:
+                name = unanswered.pop(0)
+            name = str(name or "tool")
             out.push("user", _tool_response_block(name, text, bool(turn.get("is_error")), opts, stats))
         else:
             raise ValueError(f"unknown chat role {raw_role!r}")

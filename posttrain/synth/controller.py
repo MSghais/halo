@@ -39,6 +39,20 @@ def roles_with_teacher(roles: RoleClients, spec: ModelSpec, client: Completer) -
     return replace(roles, specs=specs, clients=clients)
 
 
+def resolve_teacher_roles(
+    roles: RoleClients, cfg: SynthConfig, factory: ClientFactory | None = None
+) -> list[tuple[ModelSpec, RoleClients]]:
+    """``(teacher, roles bound to it)`` for every teacher a seed is solved by: each fan-out teacher,
+    primary first, under ``limits.teacher_fanout``; otherwise only the configured reasoning role."""
+    if not cfg.limits.teacher_fanout:
+        return [(roles.specs["reasoning"], roles)]
+    factory = factory or default_client_factory
+    return [
+        (spec, roles if spec.name == roles.specs["reasoning"].name else roles_with_teacher(roles, spec, factory(spec, None)))
+        for spec in resolve_fanout_teachers(cfg)
+    ]
+
+
 def critic_revise_assistant(
     roles: RoleClients,
     *,
@@ -281,15 +295,10 @@ def gate_template_fanout(
     single-teacher gate (blind solve, gold check, judge, critic). Returns one attempt per call, in
     teacher-pool order, with ``teacher`` and ``teacher_sample`` set. A teacher's gold mismatch reads
     ``teacher_gold_mismatch``; ``source_gold_conflict`` stays only when no teacher matched the gold."""
-    factory = factory or default_client_factory
     single = replace(cfg.limits, teacher_fallback=False)
     attempts: list[dict[str, Any]] = []
-    for spec in resolve_fanout_teachers(cfg):
+    for spec, teacher_roles in resolve_teacher_roles(roles, cfg, factory):
         teacher_cfg = replace(cfg, roles={**cfg.roles, "reasoning": spec.name}, limits=single)
-        teacher_roles = (
-            roles if spec.name == roles.specs["reasoning"].name
-            else roles_with_teacher(roles, spec, factory(spec, None))
-        )
         for teacher_sample in range(max(1, cfg.limits.samples)):
             log(f"fanout teacher={spec.name} teacher_sample={teacher_sample}")
             assistant, teachers, phash, check, hinted, controller = gate_template_row(

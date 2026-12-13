@@ -62,7 +62,9 @@ bash posttrain/modal-commands.sh experiment --domain insurance --preset pilot \
 | `sft-dpo` | stack | all | all | all | recipe budget per stage (SFT → DPO) |
 
 Qwen4 cyber stacks live in [`tracks/qwen/presets/cyber.yaml`](../tracks/qwen/presets/cyber.yaml)
-(`sft-kto`, `sft-grpo`). The domain `eval_spec` stays `cyber.yaml` so smoke and pilot stay small.
+(`sft-kto`, `sft-grpo`). Inkling cyber has the same `sft-grpo` stack in
+[`tracks/inkling/presets/cyber.yaml`](../tracks/inkling/presets/cyber.yaml), student
+`inkling2-mini`, LoRA on the text-tower attention. The domain `eval_spec` stays `cyber.yaml` so smoke and pilot stay small.
 A reported run passes `--student qwen4-35b-a3b` and `--eval-spec tracks/qwen/evals/cyber-heldout.yaml`.
 Stage 2 reads `datasets/out/synth/cyber/kto.jsonl` or `grpo_offline.jsonl`, written by
 `python -m posttrain.synth.export --domain cyber` from the `cyber_*` sidecars. Phase 1 is

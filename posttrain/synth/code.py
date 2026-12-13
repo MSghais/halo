@@ -12,11 +12,12 @@ from typing import Any
 
 from posttrain.synth.check import extract_final
 from posttrain.synth.config import SandboxSettings, SynthConfig
+from posttrain.synth.controller import resolve_teacher_roles
 from posttrain.synth.log import log
 from posttrain.synth.merge import user_fingerprint
 from posttrain.synth.meta import build_meta, domain_spec, flatten_meta_for_sidecar
 from posttrain.synth.sandbox import SandboxResult, run_python
-from posttrain.synth.teachers import RoleClients, judge_reasoning_supports_final, prompt_hash
+from posttrain.synth.teachers import ClientFactory, RoleClients, judge_reasoning_supports_final, prompt_hash
 from posttrain.synth.template import load_known_question_fingerprints
 from posttrain.synth.writer import RunWriter
 
@@ -198,15 +199,20 @@ def generate_code(
     writer: RunWriter,
     known_paths: Sequence[Path] | None = None,
     runner: Runner = run_python,
+    factory: ClientFactory | None = None,
 ) -> dict[str, Any]:
     """Write ``cfg.limits.n`` solved output-prediction rows (or stop after a bounded number of tries).
-    ``known_paths`` are snapshots of earlier sidecars, taken before ``writer`` truncated them."""
+    ``known_paths`` are snapshots of earlier sidecars, taken before ``writer`` truncated them. Under
+    ``limits.teacher_fanout`` every fan-out teacher solves each puzzle and every passing attempt is kept
+    in the sidecar; the first one is the SFT row."""
     spec = domain_spec(domain)
     rng = random.Random(cfg.limits.seed * 1_000_003 + cfg.limits.offset)
     known = load_known_question_fingerprints(list(known_paths or []))
     teacher_names: set[str] = set()
     reject_reasons: Counter[str] = Counter()
     rows_done = 0
+    fanout = bool(cfg.limits.teacher_fanout)
+    solvers = resolve_teacher_roles(roles, cfg, factory)
     for row_i in range(cfg.limits.n * MAX_PUZZLE_TRIES_PER_ROW):
         if rows_done >= cfg.limits.n:
             break
@@ -234,41 +240,44 @@ def generate_code(
         )
         log(f"seed {rows_done + 1}/{cfg.limits.n} {rid}: gold={gold_repr!r} topic={puzzle['topic']}")
         wrote_train = False
-        for sample_i in range(max(1, cfg.limits.samples)):
-            msgs = [{"role": "system", "content": SOLVER_SYSTEM}, {"role": "user", "content": question}]
-            assistant, solver = roles.call("reasoning", msgs)
-            teacher_names.add(solver["name"])
-            check = check_predicted_output(assistant, gold_repr)
-            teachers = {"question": puzzle["teacher"], "reasoning": solver}
-            if check["ok"] and not has_trace(assistant):
-                check.update(ok=False, detail="missing_trace")
-            if check["ok"] and cfg.limits.judge:
-                judge = judge_reasoning_supports_final(roles, question=question, assistant=assistant)
-                teachers["judge"] = judge.pop("teacher")
-                teacher_names.add(teachers["judge"]["name"])
-                check["judge"] = judge
-                if not judge["ok"]:
-                    check.update(ok=False, detail="unsupported_trace")
-            log(f"{rid} sample={sample_i} {'KEEP' if check['ok'] else 'REJECT'} final={check['final']!r}")
-            if not check["ok"]:
-                reject_reasons[str(check["detail"])] += 1
-            side = {
-                "id": rid, "mode": "code", "domain": domain, "kept": check["ok"] and not wrote_train,
-                "sample": sample_i, "check": check,
-                "teachers": teachers,
-                "source": {"generator": puzzle["teacher"]["name"]},
-                "prompt_hash": puzzle["prompt_hash"], "question": question, "gold": gold_repr,
-                "code": code, "call": call, "assistant": assistant,
-                **flatten_meta_for_sidecar(meta),
-            }
-            train_row = None
-            if side["kept"]:
-                train_row = {"id": rid, "messages": [{"role": "user", "content": question},
-                                                     {"role": "assistant", "content": assistant}]}
-                wrote_train = True
-                known.add(fp)
-            writer.write(train_row=train_row, sidecar=side)
-            if wrote_train and not cfg.limits.sample_all:
+        for teacher_spec, solver_roles in solvers:
+            for sample_i in range(max(1, cfg.limits.samples)):
+                msgs = [{"role": "system", "content": SOLVER_SYSTEM}, {"role": "user", "content": question}]
+                assistant, solver = solver_roles.call("reasoning", msgs)
+                teacher_names.add(solver["name"])
+                check = check_predicted_output(assistant, gold_repr)
+                teachers = {"question": puzzle["teacher"], "reasoning": solver}
+                if check["ok"] and not has_trace(assistant):
+                    check.update(ok=False, detail="missing_trace")
+                if check["ok"] and cfg.limits.judge:
+                    judge = judge_reasoning_supports_final(solver_roles, question=question, assistant=assistant)
+                    teachers["judge"] = judge.pop("teacher")
+                    teacher_names.add(teachers["judge"]["name"])
+                    check["judge"] = judge
+                    if not judge["ok"]:
+                        check.update(ok=False, detail="unsupported_trace")
+                log(f"{rid} sample={sample_i} {'KEEP' if check['ok'] else 'REJECT'} final={check['final']!r}")
+                if not check["ok"]:
+                    reject_reasons[str(check["detail"])] += 1
+                side = {
+                    "id": rid, "mode": "code", "domain": domain, "kept": check["ok"] and (fanout or not wrote_train),
+                    "sample": sample_i, **({"teacher": teacher_spec.name} if fanout else {}), "check": check,
+                    "teachers": teachers,
+                    "source": {"generator": puzzle["teacher"]["name"]},
+                    "prompt_hash": puzzle["prompt_hash"], "question": question, "gold": gold_repr,
+                    "code": code, "call": call, "assistant": assistant,
+                    **flatten_meta_for_sidecar(meta),
+                }
+                train_row = None
+                if side["kept"] and not wrote_train:
+                    train_row = {"id": rid, "messages": [{"role": "user", "content": question},
+                                                         {"role": "assistant", "content": assistant}]}
+                    wrote_train = True
+                    known.add(fp)
+                writer.write(train_row=train_row, sidecar=side)
+                if check["ok"] and not cfg.limits.sample_all:
+                    break
+            if wrote_train and not fanout and not cfg.limits.sample_all:
                 break
         rows_done += 1
     log(

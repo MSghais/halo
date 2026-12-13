@@ -164,6 +164,20 @@ class PresetCommandTests(unittest.TestCase):
         self.assertIn("--max-steps 100", launch)
         self.assertIn("--train-limit 128 --heldout-limit 16 --eval-limit 50", launch)
 
+    def test_inkling_cyber_grpo_stack_dry_run(self):
+        result = self.run_helper(
+            "experiment", "--track", "inkling", "--student", "inkling2-mini", "--domain", "cyber",
+            "--preset", "sft-grpo", "--eval-spec", "tracks/qwen/evals/cyber-heldout.yaml", "--dry-run",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launch = next(line for line in result.stdout.splitlines() if "experiment_app.py::run" in line)
+        self.assertIn("--stages", launch)
+        self.assertIn("sft", launch)
+        self.assertIn("grpo/offline", launch)
+        self.assertIn("inkling2-mini__cyber__grpo-offline__lora.yaml", result.stdout)
+        self.assertIn("cyber-heldout.yaml", launch)
+        self.assertIn("--data synth", result.stdout)
+
     def test_qwen_cyber_presets(self):
         opts = ["--track", "qwen", "--student", "qwen4-35b-a3b", "--domain", "cyber", "--dry-run"]
         for name, steps, train, heldout, limit in [
