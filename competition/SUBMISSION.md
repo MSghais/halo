@@ -40,6 +40,12 @@ Halo's `examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-lora.yaml`.
 
 Draft publish fields only. No measured comparison yet. No final_review.
 
+
+## Writeup and post
+
+- Writeup: https://huggingface.co/spaces/MSGEncrypted/halo-post-training-writeup
+- X post: https://x.com/MSG_Encrypted/status/2132217318566453589
+
 ## Acknowledgment
 
 - Rules read and accepted by: @MSghais, 2026-12-05
