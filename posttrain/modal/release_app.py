@@ -202,6 +202,38 @@ def _qwen4_evaluator(args: dict, batch_size: str):
     return HFLM(pretrained=model, tokenizer=tokenizer, backend="causal", batch_size=batch_size)
 
 
+def _inkling2_evaluator(args: dict, batch_size: str):
+    """Load Mini through Halo so from_pretrained dequantizes modelopt experts to bf16.
+
+    lm-eval's string path calls AutoQuantizationConfig.from_dict on the release's modelopt
+    claim, which transformers 5.26 cannot build. Halo's EP1 load dequantizes and drops that claim.
+    """
+    import torch
+    from lm_eval.models.huggingface import HFLM
+    from peft import PeftModel
+
+    from halo.distributed.parallelism_config import ParallelismConfig
+    from halo.model_loading.parallel.loader import load_distributed_model
+
+    model, tokenizer = load_distributed_model(
+        args["pretrained"],
+        parallelism_config=ParallelismConfig(world_size=1, gpus_per_node=1, use_grouped_gemm=False),
+        revision=args.get("revision"),
+        dtype=torch.bfloat16,
+        trust_remote_code=False,
+    )
+    if args.get("peft"):
+        model = PeftModel.from_pretrained(model, args["peft"], is_trainable=False)
+    # The release names no pad token; the SFT recipe uses this literal for packed rows.
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = "<|endoftext|>"
+    model = model.eval()
+    if torch.cuda.is_available():
+        allocated_gib = torch.cuda.memory_allocated() / (1024**3)
+        print(f"inkling2 evaluator: cuda allocated {allocated_gib:.1f} GiB after load", flush=True)
+    return HFLM(pretrained=model, tokenizer=tokenizer, backend="causal", batch_size=batch_size)
+
+
 def _slug(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_")
 
@@ -303,6 +335,10 @@ def _score_tasks(
     model_name = lm_eval_model_name(getattr(config, "model_type", None))
     if config.model_type == "qwen4_moe":
         model_name = _qwen4_evaluator(model_args, batch_size)
+        model_args = None
+    elif config.model_type == "inkling2_loop":
+        # Before COMPOSITE_LM_CLASSES: that path still string-loads and hits modelopt.
+        model_name = _inkling2_evaluator(model_args, batch_size)
         model_args = None
     elif model_name in COMPOSITE_LM_CLASSES:
         _ensure_composite_lm(model_name)
