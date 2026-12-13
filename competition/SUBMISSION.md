@@ -9,17 +9,16 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: google/gemma-4-E2B-it
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
-- Best-use tracks: none yet
+- Best-use tracks: modal, openrouter, nebius
 - Team lead: @MSghais
 - Branch of the public fork that holds the final code: ft-gemma
 
 ## What changed and why
 
 Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Gemma
-files under `posttrain/tracks/gemma/`): Halo LoRA SFT for Gemma 4 E2B (`google/gemma-4-E2B-it`),
-the smallest full Gemma 4 checkpoint already path-smoked on one H100. Training runs through
-Halo (`halo launch` / `torchrun`), not a separate trainer.
-Measured results are not filled yet.
+files under `posttrain/tracks/gemma/`): Halo LoRA SFT for Gemma 4 E2B (`google/gemma-4-E2B-it`)
+on the cyber catalog mix. Training runs through Halo (`halo launch` / `torchrun`), not a
+separate trainer.
 
 ## Result
 
@@ -29,17 +28,19 @@ eval on a frozen task.
 ## How to reproduce
 
 ```bash
-# Filled when run.command is set after a measured eval.
+bash posttrain/modal-commands.sh experiment --track gemma --student gemma4-e2b-it --domain cyber --method sft --adapter lora --preset pilot
 ```
+
+Eval / config: `posttrain/tracks/qwen/evals/cyber-compare.yaml`. Replace `run.command` with a short judge-facing eval after the
+measured run.
 
 ## What it builds on
 
-nothing
+Halo Gemma 4 path-smoke and the shared posttrain workshop.
 
 ## Limits
 
-Path checks and domain iteration only so far. No prune/quantize claim. No final_review.
-26B-A4B is a later, larger model for this track, not this branch's student.
+Draft publish fields only. 26B-A4B is a later, larger model for this track, not this branch's student. No final_review.
 
 ## Acknowledgment
 
