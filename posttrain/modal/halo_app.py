@@ -124,7 +124,9 @@ if mount_configs:
     for local_path in training_files(TRACK, mount_configs):
         image = image.add_local_file(str(local_path), remote_path=f"{CONTAINER_REPO_ROOT}/{checkout_relative(local_path)}")
 
-app = modal.App(APP_NAME, image=image)
+# The image mounts posttrain/ on PYTHONPATH. Only a file-based CLI entrypoint
+# needs Modal's source mount, otherwise each function walks the entire package.
+app = modal.App(APP_NAME, image=image, include_source=not __package__)
 
 _hf_secret = modal.Secret.from_name("huggingface")
 

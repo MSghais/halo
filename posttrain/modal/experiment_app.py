@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -28,7 +29,9 @@ from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
 from posttrain.tracking import publish_comparison, volume_snapshot  # noqa: E402
 from posttrain.modal import halo_app, release_app  # noqa: E402
 
-app = modal.App("halo-competition-experiments")
+# The image mounts posttrain/ on PYTHONPATH. Only a file-based CLI entrypoint
+# needs Modal's source mount, otherwise each function walks the entire package.
+app = modal.App("halo-competition-experiments", include_source=not __package__)
 app.include(halo_app.app)
 app.include(release_app.app)
 TRACK = halo_app.TRACK
@@ -548,6 +551,10 @@ def run(
     The baseline of a pinned base model is read from the runs volume when an earlier run
     evaluated it with the same settings and evaluator; ``--rerun-baseline`` evaluates it again.
     """
+    started = os.environ.get("POSTTRAIN_DEPLOY_START")
+    if started:
+        elapsed = datetime.now(UTC).timestamp() - int(started)
+        print(f"Modal app ready after {elapsed:.1f}s. Checking experiment inputs.", flush=True)
     if stage not in {"all", "baseline", "train", "evaluate", "compare"}:
         raise ValueError("stage must be all, baseline, train, evaluate or compare")
     if trackio_run not in TRACKIO_RUN_MODES:

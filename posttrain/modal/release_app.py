@@ -85,7 +85,9 @@ image = (
     )
 )
 
-app = modal.App(APP_NAME, image=image)
+# The image mounts posttrain/ on PYTHONPATH. Only a file-based CLI entrypoint
+# needs Modal's source mount, otherwise each function walks the entire package.
+app = modal.App(APP_NAME, image=image, include_source=not __package__)
 _hf_secret = modal.Secret.from_name("huggingface")
 # JUDGE_API_KEY, JUDGE_MODEL or JUDGE_PROVIDER, optional JUDGE_BASE_URL: read by hub/tasks/aa_intelligence.
 _judge_secret = modal.Secret.from_name("llm-judge")

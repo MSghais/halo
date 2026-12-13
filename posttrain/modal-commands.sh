@@ -86,6 +86,11 @@ run() {
     printf '%q ' "$@"
     printf '\n'
   else
+    if [[ "${1:-}" == uv && " $* " == *" modal run "* ]]; then
+      export POSTTRAIN_DEPLOY_START
+      POSTTRAIN_DEPLOY_START=$(date +%s)
+      printf 'Starting Modal deployment for %s/%s (Hub push=%s)\n' "$track" "$domain" "$hf_push" >&2
+    fi
     "$@"
   fi
 }
