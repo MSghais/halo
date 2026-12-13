@@ -1,0 +1,7 @@
+name: finance-smoke
+domain: finance
+seeds: [1234]
+limit: 5
+num_fewshot: 0
+apply_chat_template: false
+batch_size: 16

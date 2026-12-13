@@ -1,0 +1,58 @@
+# Offline GRPO skeleton for compose_config.py — no model / dataset (filled at compose time).
+# Follows Halo examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-gsm8k-ep8.yaml at EP8.
+# Dataset is posttrain/datasets/out/synth/<domain>/grpo_offline.jsonl (prompt / completions / rewards).
+# compose copies moe_balancing and the LoRA keys from the student's SFT recipe over this file.
+
+# --- Parallelism (EP=8: one dispatch group, DP=8) ---
+expert_parallel_size: 8               # 128 routed experts -> 16/rank
+moe_balancing: none
+
+# --- LoRA: attention + Mamba via PEFT; up_proj/down_proj peel to native EP expert-LoRA ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, in_proj, out_proj, up_proj, down_proj]
+merge_expert_lora_on_save: true       # a servable checkpoint; merge_peft_adapters.py refuses expert LoRA
+
+# --- Offline GRPO ---
+loss_type: dapo
+initial_min_log_prob: -0.5
+use_chunked_grpo_logprobs: true       # no [tokens x 131k] logits plane
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true                 # EP requires reentrant GC
+learning_rate: 5.0e-06
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 2
+
+# --- Sequence Lengths ---
+max_prompt_length: 512
+max_completion_length: 2048
+test_size: 0.01
+
+# --- Output ---
+eval_strategy: "no"
+num_eval_examples: 4
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+enable_efficiency_metrics: true
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- Tokens ---
+pad_token: <unk>                      # the release's pad id; the tokenizer would pad with <|im_end|>

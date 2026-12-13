@@ -18,8 +18,10 @@ from posttrain.experiments import STACK_FIRST_METHODS, STACK_SECOND_METHODS, sta
 
 POSTTRAIN_DIR = Path(__file__).resolve().parents[1]
 
-_BUDGET_FIELDS = ("steps", "train_limit", "heldout_limit", "eval_limit")
-_STACK_SHARED = ("train_limit", "heldout_limit", "eval_limit", "adapter", "stages")
+_BUDGET_REQUIRED = ("steps", "train_limit", "heldout_limit")
+_BUDGET_OPTIONAL = frozenset({"eval_spec"})
+_STACK_REQUIRED = ("train_limit", "heldout_limit", "adapter", "stages")
+_STACK_OPTIONAL = frozenset({"eval_spec"})
 _STAGE_REQUIRED = ("method", "data", "steps")
 _ADAPTERS = frozenset({"lora", "qlora", "full"})
 _DATA_SOURCES = frozenset({"catalog", "synth"})
@@ -62,11 +64,19 @@ def _validate_limit(field: str, value: object, *, allow_full: bool = True) -> ob
 
 
 def _validate_budget(name: str, budget: dict) -> dict:
-    if not isinstance(budget, dict) or set(budget) != set(_BUDGET_FIELDS):
-        raise ValueError(f"preset {name!r} must declare {', '.join(_BUDGET_FIELDS)}")
+    if not isinstance(budget, dict):
+        raise ValueError(f"preset {name!r} must be a mapping")
+    keys = set(budget)
+    if not set(_BUDGET_REQUIRED) <= keys or keys - set(_BUDGET_REQUIRED) - _BUDGET_OPTIONAL:
+        raise ValueError(
+            f"preset {name!r} must declare {', '.join(_BUDGET_REQUIRED)} "
+            f"(optional eval_spec); got {sorted(keys)}"
+        )
     out = {}
-    for field in _BUDGET_FIELDS:
+    for field in _BUDGET_REQUIRED:
         out[field] = _validate_limit(field, budget[field], allow_full=field != "steps")
+    if "eval_spec" in budget:
+        out["eval_spec"] = _validate_eval_spec(budget["eval_spec"])
     return out
 
 
@@ -96,10 +106,13 @@ def _validate_stage(index: int, stage: object, *, default_adapter: str) -> dict:
 
 
 def _validate_stack(name: str, budget: dict) -> dict:
-    if not isinstance(budget, dict) or set(budget) != set(_STACK_SHARED):
+    if not isinstance(budget, dict):
+        raise ValueError(f"stack preset {name!r} must be a mapping")
+    keys = set(budget)
+    if not set(_STACK_REQUIRED) <= keys or keys - set(_STACK_REQUIRED) - _STACK_OPTIONAL:
         raise ValueError(
-            f"stack preset {name!r} must declare "
-            f"{', '.join(_STACK_SHARED)}"
+            f"stack preset {name!r} must declare {', '.join(_STACK_REQUIRED)} "
+            f"(optional eval_spec); got {sorted(keys)}"
         )
     adapter = budget["adapter"]
     if adapter not in _ADAPTERS:
@@ -114,13 +127,15 @@ def _validate_stack(name: str, budget: dict) -> dict:
     for stage in stages:
         if "sdpg" in stage or stage["method"] == "grpo/online":
             raise ValueError("online GRPO / OPD stages are not supported yet")
-    return {
+    out = {
         "train_limit": _validate_limit("train_limit", budget["train_limit"]),
         "heldout_limit": _validate_limit("heldout_limit", budget["heldout_limit"]),
-        "eval_limit": _validate_limit("eval_limit", budget["eval_limit"]),
         "adapter": adapter,
         "stages": stages,
     }
+    if "eval_spec" in budget:
+        out["eval_spec"] = _validate_eval_spec(budget["eval_spec"])
+    return out
 
 
 def load_preset(track: str, domain: str, preset: str) -> dict:
@@ -131,13 +146,20 @@ def load_preset(track: str, domain: str, preset: str) -> dict:
     if not isinstance(presets, dict) or preset not in presets:
         raise ValueError(f"unknown preset {preset!r} for {track}/{domain}")
     budget = presets[preset]
+    default_spec = _validate_eval_spec(config["eval_spec"])
     if isinstance(budget, dict) and "stages" in budget:
         stack = _validate_stack(preset, budget)
-        eval_spec = _validate_eval_spec(config["eval_spec"])
-        return {"kind": "stack", "eval_spec": eval_spec, **stack}
+        return {
+            "kind": "stack",
+            "eval_spec": stack.pop("eval_spec", default_spec),
+            **stack,
+        }
     validated = _validate_budget(preset, budget)
-    eval_spec = _validate_eval_spec(config["eval_spec"])
-    return {"kind": "budget", "eval_spec": eval_spec, **validated}
+    return {
+        "kind": "budget",
+        "eval_spec": validated.pop("eval_spec", default_spec),
+        **validated,
+    }
 
 
 def resolve_preset(track: str, domain: str, preset: str) -> list[str]:
@@ -145,14 +167,14 @@ def resolve_preset(track: str, domain: str, preset: str) -> list[str]:
     loaded = load_preset(track, domain, preset)
     if loaded["kind"] != "budget":
         raise ValueError(f"preset {preset!r} is a stack; use load_preset")
-    return [str(loaded[field]) for field in _BUDGET_FIELDS] + [loaded["eval_spec"]]
+    return [str(loaded[field]) for field in _BUDGET_REQUIRED] + [loaded["eval_spec"]]
 
 
 def format_shell(loaded: dict) -> str:
     """Emit key=value lines the Modal helper can source."""
     lines = [f"kind={loaded['kind']}", f"eval_spec={loaded['eval_spec']}"]
     if loaded["kind"] == "budget":
-        for field in _BUDGET_FIELDS:
+        for field in _BUDGET_REQUIRED:
             lines.append(f"{field}={loaded[field]}")
         return "\n".join(lines) + "\n"
     lines.extend(
@@ -160,7 +182,6 @@ def format_shell(loaded: dict) -> str:
             f"adapter={loaded['adapter']}",
             f"train_limit={loaded['train_limit']}",
             f"heldout_limit={loaded['heldout_limit']}",
-            f"eval_limit={loaded['eval_limit']}",
             f"stage_count={len(loaded['stages'])}",
         ]
     )
@@ -185,7 +206,7 @@ def main() -> None:
         "--format",
         choices=("lines", "shell", "json"),
         default="lines",
-        help="lines: budget five-line protocol; shell/json: budget or stack",
+        help="lines: budget four-line protocol; shell/json: budget or stack",
     )
     args = parser.parse_args()
     try:

@@ -28,6 +28,7 @@ from posttrain.synth.config import (
     load_config,
     parse_decisions,
     parse_model_row,
+    resolve_fanout_teachers,
     resolve_roles,
     resolve_served,
     resolve_teacher_pool,
@@ -221,7 +222,7 @@ class ConfigTests(unittest.TestCase):
         for name in (
             "deepseek-v4-flash",
             "glm-5.4",
-            "minimax-m3.1-flash",
+            "minimax-m3",
             "inkling-2-small",
             "kimi-k3.1-pro",
             "deepseek-v3",
@@ -254,7 +255,8 @@ class ConfigTests(unittest.TestCase):
     def test_decisions_default_to_openrouter_and_another_family(self):
         cfg = load_config()
         judge, label = cfg.decisions.calls["judge"], cfg.decisions.calls["label"]
-        self.assertEqual((judge.model, judge.provider), ("glm-5.4", "openrouter"))
+        self.assertEqual((judge.model, judge.provider), ("gemini-3.8-flash", "openrouter"))
+        self.assertNotIn(judge.model, cfg.roles["teacher_pool"])
         self.assertEqual((label.model, label.provider), ("gpt-oss-safeguard-20b", "openrouter"))
         self.assertNotEqual(judge.model, cfg.roles["all"])
         self.assertEqual(cfg.decisions.temperature, 0.0)
@@ -286,7 +288,7 @@ class ConfigTests(unittest.TestCase):
             return FakeCompleter([])
 
         roles = open_roles(load_config(), factory=factory)
-        self.assertIn(("glm-5.4", "openrouter"), opened)
+        self.assertIn(("gemini-3.8-flash", "openrouter"), opened)
         self.assertIn(("gpt-oss-safeguard-20b", "openrouter"), opened)
         self.assertEqual(set(roles.decision_clients), {"judge", "label"})
         opened.clear()
@@ -300,13 +302,14 @@ class ConfigTests(unittest.TestCase):
 
     def test_teacher_pool_and_student_limits(self):
         cfg = load_config()
-        self.assertEqual(cfg.roles["teacher_pool"], ["deepseek-v4-flash", "glm-5.4"])
+        self.assertEqual(cfg.roles["teacher_pool"], ["deepseek-v4-flash", "kimi-k3.1-pro", "glm-5.4", "minimax-m3"])
         self.assertTrue(cfg.limits.teacher_fallback)
         self.assertTrue(cfg.limits.critic_revise)
         self.assertEqual(cfg.limits.student_model, "inkling-2-small")
         self.assertFalse(cfg.limits.score_student)
         pool = resolve_teacher_pool(cfg)
-        self.assertEqual([s.name for s in pool], ["deepseek-v4-flash", "glm-5.4"])
+        self.assertEqual([s.name for s in pool], ["deepseek-v4-flash", "kimi-k3.1-pro", "glm-5.4", "minimax-m3"])
+        self.assertEqual([s.name for s in resolve_fanout_teachers(cfg)], [s.name for s in pool])
         cfg2 = apply_cli_overrides(
             cfg,
             teacher_pool=["glm-5.4", "kimi-k3.1-pro"],
@@ -716,7 +719,7 @@ class TemplateChainTests(unittest.TestCase):
         self.assertEqual(side[0]["check"]["judge"]["verdict"], "supported")
         self.assertFalse(side[1]["kept"])
         self.assertEqual(side[1]["check"]["detail"], "judge_rejected")
-        self.assertEqual(side[0]["teachers"]["judge"]["name"], "glm-5.4")
+        self.assertEqual(side[0]["teachers"]["judge"]["name"], "gemini-3.8-flash")
         # The writer never grades its own row, and the judge runs deterministic with a schema.
         self.assertEqual(len(writer.calls), 2)
         self.assertEqual(judge.kwargs[0]["temperature"], 0.0)
@@ -2096,7 +2099,7 @@ class WebCoverageTests(unittest.TestCase):
                 side = Path(tmp) / "sidecar.jsonl"
                 train.write_text(
                     '{"id":"code-1","messages":[{"role":"user","content":"q"},'
-                    '{"role":"assistant","content":"Final: 1"}]}\n',
+                    '{"role":"assistant","content":"One.\\nFinal: 1"}]}\n',
                     encoding="utf-8",
                 )
                 rows = [
@@ -2106,8 +2109,8 @@ class WebCoverageTests(unittest.TestCase):
                             "kept": True,
                             "sample": i,
                             "question": "q",
-                            "gold": "",
-                            "assistant": "Final: 1",
+                            "gold": "1",
+                            "assistant": "One.\nFinal: 1",
                             "domain": "code",
                             "mode": "code",
                             "source": {"license": label},

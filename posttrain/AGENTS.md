@@ -74,4 +74,5 @@ HALO_HF_PUSH=0 modal run modal/halo_app.py::parse_config --method sft --config s
 - [`tracks/mistral/TRACK.md`](tracks/mistral/TRACK.md) — Mistral Halo / image pins
 - [`tracks/mistral/POSTTRAINING.md`](tracks/mistral/POSTTRAINING.md) — freeze table, estimand, checklist
 - [`tracks/gemma/TRACK.md`](tracks/gemma/TRACK.md) — Gemma 4 E2B Halo / image pins (`ft-gemma`)
+- [`tracks/nemotron/TRACK.md`](tracks/nemotron/TRACK.md) — Nemotron 3.5 Lightning EP8 pins and finance / accounting / admin / worker domains (`ft-nemotron`)
 - [`.cursor/plans/`](.cursor/plans/) — active work plans

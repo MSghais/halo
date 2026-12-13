@@ -1,0 +1,4 @@
+task: tailored_banking
+include: _base_yaml
+dataset_kwargs:
+  domain: banking

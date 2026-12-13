@@ -452,6 +452,14 @@ benchmarks:
     judge: true
     metric: pass_at_1,harbor
     task_type: agent
+  accounting_bench:
+    display: AccountingBench
+    hf_dataset: mercor/AccountingBench-harbor
+    split: test
+    task: null
+    reason: "10 Harbor accounting tasks (instruction + files); no driver in modal/agent_eval_app.py yet; ::evaluate skips"
+    metric: null
+    task_type: agent
   critpt:
     display: CritPt
     aa_index: [v5]

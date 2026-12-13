@@ -16,6 +16,7 @@ from typing import Any, Protocol
 from huggingface_hub.utils import RepositoryNotFoundError
 
 from posttrain.hub.cyber_suite import MANIFEST, check_training, evaluation_card
+from posttrain.synth.code import validate_code_release
 from posttrain.synth.config import PublishSettings, apply_cli_overrides, load_config
 from posttrain.synth.domains.admin import validate_admin_release
 from posttrain.synth.domains.insurance.release import validate_insurance_release
@@ -841,6 +842,8 @@ def publish_domain(
         validate_insurance_release(read_jsonl(train_path), read_jsonl(sidecar_path))
     elif domain == "general_worker":
         validate_admin_release(read_jsonl(train_path), read_jsonl(sidecar_path))
+    if mode == "code":
+        validate_code_release(read_jsonl(train_path), read_jsonl(sidecar_path))
     if mode == "template" and not merge_info.get("merged"):
         checked = validate_template_release(domain, read_jsonl(train_path), read_jsonl(sidecar_path))
         write_jsonl(sidecar_path, checked)

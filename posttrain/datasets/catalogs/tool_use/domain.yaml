@@ -8,6 +8,10 @@ train_sources:
 - ref: tool_use_toolace
   mix_weight_intent: 1
   include_in_halo: false
+trace_sources:
+- ref: agent_toucan_sft
+- ref: agent_hermes_glm
+- ref: agent_hermes_kimi
 eval_benchmarks:
 - ref: eval_tool_use_bfcl
   role: primary

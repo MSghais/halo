@@ -16,6 +16,10 @@ Agent traces (train.format: claude_code_events) — one Hub session file per row
     uv run --group local python datasets/convert.py --entry agent_security_audits -n 300 \
         --max-tool-result-chars 1500 --max-total-chars 24000
 
+Agent traces (train.format: tool_messages) — one Hub row of chat turns per row, -n = rows kept:
+    uv run --group local python datasets/convert.py --entry agent_toucan_sft -n 5000 \
+        --max-total-chars 24000
+
 Harbor inventories (format: harbor) — instruction-only seeds by default:
     uv run --group local python datasets/convert.py --entry ultracyber -n 200
     uv run --group local python datasets/convert.py --entry ultraterminal_hard -n 200 --with-solution
@@ -31,11 +35,12 @@ import argparse
 import contextlib
 import hashlib
 import importlib.util
+import itertools
 import json
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -232,23 +237,46 @@ def detect_converter(entry: dict) -> Callable[[dict], dict[str, Any]]:
     raise ValueError(f"no converter for entry {eid!r} (format={fmt!r})")
 
 
-def stream_rows(
-    hf_path: str, *, split: str, subset: str | None, n: int | None, revision: str | None = None
-) -> list[dict]:
-    from datasets import load_dataset
+def iter_rows(
+    hf_path: str,
+    *,
+    split: str,
+    subset: str | None,
+    revision: str | None = None,
+    data_files: str | list[str] | None = None,
+    json_columns: list[str] | None = None,
+) -> Iterator[dict]:
+    """Stream Hub rows one at a time; ``data_files`` reads only those repo files.
+
+    ``json_columns`` reads those columns as untyped JSON, for a JSONL source whose nested
+    schema changes between rows (the builder cannot cast it to the first rows' schema).
+    """
+    from datasets import Features, Json, load_dataset
 
     kwargs: dict[str, Any] = {"path": hf_path, "split": split, "streaming": True}
     if revision:
         kwargs["revision"] = revision
     if subset:
         kwargs["name"] = subset
-    ds = load_dataset(**kwargs)
-    out: list[dict] = []
-    for i, row in enumerate(ds):
-        if n is not None and i >= n:
-            break
-        out.append(dict(row))
-    return out
+    if data_files:
+        kwargs["data_files"] = data_files
+    if json_columns:
+        kwargs["features"] = Features({col: Json() for col in json_columns})
+    for row in load_dataset(**kwargs):
+        yield dict(row)
+
+
+def stream_rows(
+    hf_path: str,
+    *,
+    split: str,
+    subset: str | None,
+    n: int | None,
+    revision: str | None = None,
+    json_columns: list[str] | None = None,
+) -> list[dict]:
+    rows = iter_rows(hf_path, split=split, subset=subset, revision=revision, json_columns=json_columns)
+    return list(itertools.islice(rows, n))
 
 
 def benchmark_index(sources: list[dict]) -> contamination.BenchmarkIndex:
@@ -261,101 +289,245 @@ def benchmark_index(sources: list[dict]) -> contamination.BenchmarkIndex:
     return index
 
 
+class _TraceSplitWriter:
+    """Writes rendered traces to ``<id>.messages.jsonl`` (train), ``<id>.heldout.messages.jsonl``
+    and a line-aligned ``<id>.index.jsonl``, then the ``<id>.messages.meta.json`` summary.
+
+    The held-out split hashes each trace's source id, so it is stable across runs and ``-n``.
+    """
+
+    def __init__(
+        self,
+        entry_id: str,
+        out_dir: Path,
+        *,
+        opts: agent_traces.RenderOptions,
+        heldout_frac: float,
+        overlap: contamination.BenchmarkIndex | None,
+    ) -> None:
+        self.entry_id = entry_id
+        self.out_dir = out_dir
+        self.opts = opts
+        self.heldout_frac = heldout_frac
+        self.overlap = overlap
+        self.out_path = out_dir / f"{entry_id}.messages.jsonl"
+        self.heldout_path = out_dir / f"{entry_id}.heldout.messages.jsonl"
+        self.index_path = out_dir / f"{entry_id}.index.jsonl"
+        self.counts = {
+            "train": 0,
+            "heldout": 0,
+            "skipped_empty": 0,
+            "skipped_too_long": 0,
+            "skipped_error": 0,
+            "skipped_filter": 0,
+            "dropped_overlap": 0,
+        }
+        self.totals = {"tool_calls": 0, "tool_errors": 0, "truncated_results": 0}
+        self.teachers: set[str] = set()
+
+    def __enter__(self) -> _TraceSplitWriter:
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self._files = contextlib.ExitStack()
+        self._train = self._files.enter_context(self.out_path.open("w", encoding="utf-8"))
+        self._held = self._files.enter_context(self.heldout_path.open("w", encoding="utf-8"))
+        self._index = self._files.enter_context(self.index_path.open("w", encoding="utf-8"))
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._files.close()
+
+    @property
+    def written(self) -> int:
+        return self.counts["train"] + self.counts["heldout"]
+
+    def skip(self, reason: str) -> None:
+        self.counts[reason] += 1
+
+    def write(
+        self,
+        source_id: str,
+        category: str | None,
+        messages: list[dict[str, str]],
+        stats: agent_traces.SessionStats,
+    ) -> None:
+        if not messages:
+            too_long = self.opts.max_total_chars and stats.total_chars > self.opts.max_total_chars
+            self.skip("skipped_too_long" if too_long else "skipped_empty")
+            return
+        row = {"messages": messages}
+        if self.overlap is not None and self.overlap.match(contamination.row_text(row)):
+            self.skip("dropped_overlap")
+            return
+        split = "heldout" if agent_traces.heldout_bucket(source_id, self.heldout_frac) else "train"
+        (self._held if split == "heldout" else self._train).write(json.dumps(row, ensure_ascii=False) + "\n")
+        # Side index kept out of the training JSONL so mixes keep one column.
+        self._index.write(
+            json.dumps(
+                {
+                    "split": split,
+                    "source": source_id,
+                    "category": category,
+                    "teacher_models": sorted(stats.teacher_models),
+                    "n_turns": len(messages),
+                    "n_tool_calls": stats.n_tool_calls,
+                    "n_tool_errors": stats.n_tool_errors,
+                    "tools": stats.tool_names,
+                    "chars": stats.total_chars,
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+        self.counts[split] += 1
+        self.totals["tool_calls"] += stats.n_tool_calls
+        self.totals["tool_errors"] += stats.n_tool_errors
+        self.totals["truncated_results"] += stats.n_truncated_results
+        self.teachers |= stats.teacher_models
+
+    def write_meta(self, source: dict) -> Path:
+        meta = {
+            "entry_id": self.entry_id,
+            **source,
+            "counts": self.counts,
+            "totals": self.totals,
+            "teacher_models": sorted(self.teachers),
+            "render": {
+                "keep_thinking": self.opts.keep_thinking,
+                "max_tool_result_chars": self.opts.max_tool_result_chars,
+                "max_total_chars": self.opts.max_total_chars,
+                "heldout_frac": self.heldout_frac,
+            },
+            "output": str(self.out_path),
+            "heldout_output": str(self.heldout_path),
+            "index_output": str(self.index_path),
+            "halo_ready_note": (
+                "Train JSONL only. Never mix the heldout JSONL into dataset:. Flip halo_ready "
+                "only after validate.py --entry PASSes (token_length needs --config)."
+            ),
+        }
+        meta_path = self.out_dir / f"{self.entry_id}.messages.meta.json"
+        meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps(meta, indent=2, sort_keys=True))
+        return self.out_path
+
+
 def convert_agent_traces(
     entry: dict,
     *,
     n: int | None,
     out_dir: Path,
-    opts: "agent_traces.RenderOptions",
+    opts: agent_traces.RenderOptions,
     heldout_frac: float,
 ) -> Path:
-    """One Hub session file → one messages row; held-out files go to a separate JSONL."""
+    """One Hub session file → one messages row; ``n`` counts session files."""
     train = entry["train"]
-    entry_id = entry["id"]
     repo = train["hf_path"]
     patterns = list(train.get("files") or ["**/*.jsonl"])
     files, sha = agent_traces.resolve_hub_files(
         repo, patterns=patterns, n=n, revision=train.get("revision")
     )
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{entry_id}.messages.jsonl"
-    heldout_path = out_dir / f"{entry_id}.heldout.messages.jsonl"
-    index_path = out_dir / f"{entry_id}.index.jsonl"
-    counts = {"train": 0, "heldout": 0, "skipped_empty": 0, "skipped_too_long": 0, "skipped_error": 0}
-    totals = {"tool_calls": 0, "tool_errors": 0, "truncated_results": 0}
-    teachers: set[str] = set()
-    with (
-        out_path.open("w", encoding="utf-8") as f_train,
-        heldout_path.open("w", encoding="utf-8") as f_held,
-        index_path.open("w", encoding="utf-8") as f_idx,
-    ):
+    exclude = _convert_spec(entry).get("exclude_overlap")
+    overlap = benchmark_index(exclude) if exclude else None
+    with _TraceSplitWriter(
+        entry["id"], out_dir, opts=opts, heldout_frac=heldout_frac, overlap=overlap
+    ) as writer:
         for fname in files:
             try:
                 events = agent_traces.read_events(agent_traces.download_file(repo, fname, revision=sha))
                 messages, stats = agent_traces.events_to_messages(events, opts)
             except Exception as exc:  # noqa: BLE001
                 print(f"skip {fname}: {exc}", file=sys.stderr)
-                counts["skipped_error"] += 1
+                writer.skip("skipped_error")
                 continue
-            if not messages:
-                too_long = opts.max_total_chars and stats.total_chars > opts.max_total_chars
-                counts["skipped_too_long" if too_long else "skipped_empty"] += 1
+            writer.write(fname, str(Path(fname).parent), messages, stats)
+    return writer.write_meta(
+        {
+            "hf_path": repo,
+            "revision": sha,
+            "file_patterns": patterns,
+            "n_files_requested": n,
+            "n_files_listed": len(files),
+        }
+    )
+
+
+def _row_turns(row: dict, field_name: str) -> list[dict]:
+    turns = row[field_name]
+    if isinstance(turns, str):
+        turns = json.loads(turns)
+    if not isinstance(turns, list):
+        raise ValueError(f"column {field_name!r} is {type(turns).__name__}, not a list of turns")
+    return turns
+
+
+def convert_tool_messages(
+    entry: dict,
+    *,
+    n: int | None,
+    out_dir: Path,
+    opts: agent_traces.RenderOptions,
+    heldout_frac: float,
+    rows_fn: Callable[..., Iterable[dict]] | None = None,
+) -> Path:
+    """One Hub row's chat-turn trajectory → one messages row; ``n`` counts rows written.
+
+    ``train.convert``: ``column`` (turn list, default ``messages``; a JSON string is decoded),
+    ``keep_if`` (``{column: value}``, every one must equal), ``tools_column`` (tool schemas added
+    to the system prompt), ``id_column`` (held-out hash key; default the first turns' text),
+    ``model_column`` / ``category_column`` (index fields), ``exclude_overlap``.
+    """
+    train = entry["train"]
+    spec = _convert_spec(entry)
+    column = str(spec.get("column") or "messages")
+    keep_if = dict(spec.get("keep_if") or {})
+    overlap = benchmark_index(spec["exclude_overlap"]) if spec.get("exclude_overlap") else None
+    rows = (rows_fn or iter_rows)(
+        train["hf_path"],
+        split=train.get("split") or "train",
+        subset=train.get("subset"),
+        revision=train.get("revision"),
+        data_files=train.get("data_files"),
+    )
+    with _TraceSplitWriter(
+        entry["id"], out_dir, opts=opts, heldout_frac=heldout_frac, overlap=overlap
+    ) as writer:
+        for i, row in enumerate(rows):
+            if n is not None and writer.written >= n:
+                break
+            if any(row.get(key) != value for key, value in keep_if.items()):
+                writer.skip("skipped_filter")
                 continue
-            split = "heldout" if agent_traces.heldout_bucket(fname, heldout_frac) else "train"
-            (f_held if split == "heldout" else f_train).write(
-                json.dumps({"messages": messages}, ensure_ascii=False) + "\n"
-            )
-            # Line-aligned side index (kept out of the training JSONL so mixes keep one column).
-            f_idx.write(
-                json.dumps(
-                    {
-                        "split": split,
-                        "source_file": fname,
-                        "category": str(Path(fname).parent),
-                        "teacher_models": sorted(stats.teacher_models),
-                        "n_turns": len(messages),
-                        "n_tool_calls": stats.n_tool_calls,
-                        "n_tool_errors": stats.n_tool_errors,
-                        "tools": stats.tool_names,
-                        "chars": stats.total_chars,
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
-            counts[split] += 1
-            totals["tool_calls"] += stats.n_tool_calls
-            totals["tool_errors"] += stats.n_tool_errors
-            totals["truncated_results"] += stats.n_truncated_results
-            teachers |= stats.teacher_models
-    meta = {
-        "entry_id": entry_id,
-        "hf_path": repo,
-        "revision": sha,
-        "file_patterns": patterns,
-        "n_files_requested": n,
-        "n_files_listed": len(files),
-        "counts": counts,
-        "totals": totals,
-        "teacher_models": sorted(teachers),
-        "render": {
-            "keep_thinking": opts.keep_thinking,
-            "max_tool_result_chars": opts.max_tool_result_chars,
-            "max_total_chars": opts.max_total_chars,
-            "heldout_frac": heldout_frac,
-        },
-        "output": str(out_path),
-        "heldout_output": str(heldout_path),
-        "index_output": str(index_path),
-        "halo_ready_note": (
-            "Train JSONL only. Never mix the heldout JSONL into dataset:. Flip halo_ready "
-            "only after validate.py --entry PASSes (token_length needs --config)."
-        ),
-    }
-    meta_path = out_dir / f"{entry_id}.messages.meta.json"
-    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps(meta, indent=2, sort_keys=True))
-    return out_path
+            try:
+                turns = _row_turns(row, column)
+                tools = row.get(spec["tools_column"]) if spec.get("tools_column") else None
+                if isinstance(tools, str):
+                    tools = json.loads(tools)
+                messages, stats = agent_traces.chat_to_messages(turns, opts, tools=tools)
+            except Exception as exc:  # noqa: BLE001
+                print(f"skip row {i}: {exc}", file=sys.stderr)
+                writer.skip("skipped_error")
+                continue
+            if spec.get("model_column") and row.get(spec["model_column"]):
+                stats.teacher_models.add(str(row[spec["model_column"]]))
+            if spec.get("id_column"):
+                source_id = str(row[spec["id_column"]])
+            else:
+                head = json.dumps(turns[:3], ensure_ascii=False, sort_keys=True, default=str)
+                source_id = hashlib.sha256(head.encode()).hexdigest()[:16]
+            category = str(row.get(spec["category_column"])) if spec.get("category_column") else None
+            writer.write(source_id, category, messages, stats)
+    return writer.write_meta(
+        {
+            "hf_path": train["hf_path"],
+            "revision": train.get("revision"),
+            "split": train.get("split") or "train",
+            "subset": train.get("subset"),
+            "data_files": train.get("data_files"),
+            "column": column,
+            "keep_if": keep_if,
+            "n_requested": n,
+        }
+    )
 
 
 def _convert_spec(entry: dict) -> dict:
@@ -744,8 +916,16 @@ def convert_entry(
         raise ValueError(
             f"{entry_id}: train_policy is {REVIEW_REQUIRED!r}; refuse convert until reviewed"
         )
-    if train.get("format") == agent_traces.FORMAT:
+    if train.get("format") == catalog_lib.TRACE_EVENTS_FORMAT:
         return convert_agent_traces(
+            entry,
+            n=n,
+            out_dir=out_dir,
+            opts=opts or agent_traces.RenderOptions(),
+            heldout_frac=heldout_frac,
+        )
+    if train.get("format") == catalog_lib.TRACE_MESSAGES_FORMAT:
+        return convert_tool_messages(
             entry,
             n=n,
             out_dir=out_dir,
@@ -783,12 +963,16 @@ def convert_entry(
             file=sys.stderr,
         )
     converter = detect_converter(entry)
+    stream_kwargs: dict[str, Any] = {}
+    if train.get("json_columns"):
+        stream_kwargs["json_columns"] = list(train["json_columns"])
     rows = (stream_rows_fn or stream_rows)(
         train["hf_path"],
         split=train.get("split") or "train",
         subset=train.get("subset"),
         n=n,
         revision=train.get("revision"),
+        **stream_kwargs,
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{entry_id}.messages.jsonl"
@@ -860,7 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="preference_pairs only: shell command; stdin JSON pair, exit 0 to keep",
     )
-    agent = p.add_argument_group("agent traces (train.format: claude_code_events)")
+    agent = p.add_argument_group("agent traces (train.format: claude_code_events / tool_messages)")
     agent.add_argument("--drop-thinking", action="store_true", help="omit <think> blocks")
     agent.add_argument(
         "--max-tool-result-chars", type=int, default=2000,
@@ -872,7 +1056,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     agent.add_argument(
         "--heldout-frac", type=float, default=0.05,
-        help="fraction of session files hashed into the held-out JSONL (default 0.05)",
+        help="fraction of sessions hashed into the held-out JSONL (default 0.05)",
     )
     args = p.parse_args(argv)
     n = None if args.n == 0 else args.n

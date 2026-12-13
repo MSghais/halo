@@ -1,0 +1,4 @@
+task: tailored_admin
+include: _base_yaml
+dataset_kwargs:
+  domain: admin

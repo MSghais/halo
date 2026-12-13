@@ -33,10 +33,14 @@ def user_fingerprint(row: Mapping[str, Any]) -> str:
 
 
 def sidecar_fingerprint(row: Mapping[str, Any]) -> str:
-    """Attempt key: question (or prompt_hash) + sample index."""
+    """Attempt key: question (or prompt_hash) + sample index; a fan-out attempt is keyed by its
+    teacher and per-teacher sample instead, so a re-run with new teachers appends."""
     q = (row.get("question") or "").strip()
     if not q:
         q = str(row.get("prompt_hash") or row.get("id") or "")
+    teacher = row.get("teacher")
+    if teacher:
+        return f"{_fp(q)}::{teacher}::{int(row.get('teacher_sample') or 0)}"
     sample = int(row.get("sample") or 0)
     return f"{_fp(q)}::{sample}"
 
@@ -146,7 +150,7 @@ def merge_train_and_sidecar(
     new_train: Sequence[Mapping[str, Any]],
     new_sidecar: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """Append-dedupe train by user text and sidecar by question+sample with a shared id map."""
+    """Append-dedupe train by user text and sidecar by ``sidecar_fingerprint`` with a shared id map."""
     used_ids = {
         str(r.get("id") or "")
         for r in list(existing_train) + list(existing_sidecar)

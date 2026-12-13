@@ -1,11 +1,9 @@
 sector: finance
-description: Nemotron finance SFT + MMLU finance probes
-source: finetune_jobs finance-lora; eval_profiles finance
+description: Nemotron SEC-filing document-grounded QA + MMLU finance probes
+source: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1; eval_profiles finance
 train_sources:
-- ref: finance_nemotron
-  mix_weight_intent: 1
-  include_in_halo: false
 - ref: finance_nemotron_document_grounded
+  mix_weight_intent: 1
   include_in_halo: false
 eval_benchmarks:
 - ref: eval_finance_mmlu
@@ -22,4 +20,7 @@ eval_benchmarks:
   role: stretch
 halo_ready: false
 halo_dataset: null
-notes: Prepare messages before Halo.
+notes: 'Run datasets/prepare.py --domain finance before compose. finance_nemotron
+  (whole filings, 15k-30k tokens a row) stays a catalog entry for a long-context run.
+
+  '
