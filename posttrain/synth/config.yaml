@@ -46,11 +46,12 @@ models:
       nebius: moonshotai/Kimi-K3.1-Pro
       baseten: moonshotai/Kimi-K3.1-Pro
       openrouter: moonshotai/kimi-k3.1-pro
-  gpt-5.4-mini:
-    # Judge: a family outside every teacher in teacher_pool.
+  gemini-3.8-flash:
+    # Judge: a family outside every teacher in teacher_pool. It accepts temperature 0 with a
+    # strict schema; OpenAI's GPT-5 models refuse temperature, which every decision call sends.
     provider: openrouter
     served:
-      openrouter: openai/gpt-5.4-mini
+      openrouter: google/gemini-3.8-flash
   gpt-oss-safeguard-20b:
     # Policy classifier: reads a written policy and labels the text against it.
     provider: openrouter
@@ -77,7 +78,7 @@ roles:
 #   label: does the assistant answer, refuse or abstain, as its seed's label_type says? (grounded)
 decisions:
   judge:
-    model: gpt-5.4-mini
+    model: gemini-3.8-flash
     provider: openrouter
   label:
     model: gpt-oss-safeguard-20b
