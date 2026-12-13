@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -28,7 +29,9 @@ from posttrain.scripts.sync_trackio import refresh_local  # noqa: E402
 from posttrain.tracking import publish_comparison, volume_snapshot  # noqa: E402
 from posttrain.modal import halo_app, release_app  # noqa: E402
 
-app = modal.App("halo-competition-experiments")
+# The image mounts posttrain/ on PYTHONPATH. Only a file-based CLI entrypoint
+# needs Modal's source mount, otherwise each function walks the entire package.
+app = modal.App("halo-competition-experiments", include_source=not __package__)
 app.include(halo_app.app)
 app.include(release_app.app)
 TRACK = halo_app.TRACK
@@ -165,6 +168,14 @@ def _score(root: Path, state: dict, subject: str, reuse_baseline: bool = True) -
         }
         if subject == "baseline":
             kwargs["reuse_baseline"] = reuse_baseline
+            if (reuse_baseline and key not in saved and not state.get("pending")
+                    and re.fullmatch(r"[0-9a-f]{40}", revision or "")):
+                cached = release_app.baseline_lookup_for(spec["tasks"]).remote(**kwargs)
+                if cached is not None:
+                    saved[key] = cached
+                    _save(root, state)
+                    results.append(cached)
+                    continue
         elif checkpoint_path:
             kwargs["checkpoint_path"] = checkpoint_path
         results.append(_call(root, state, key, release_app.evaluator_for(spec["tasks"]), **kwargs))
@@ -195,6 +206,8 @@ def _publish_experiment_card(root: Path, state: dict) -> None:
     from posttrain.scripts.build_model_card import write_card_artifacts  # noqa: PLC0415 — jinja2 and huggingface_hub are the hub group
 
     train = dict(state["results"]["train"])
+    if preset := state["request"].get("budget_preset"):
+        train["budget_preset"] = preset
     stages = _stage_records(state)
     train["stages"] = [{"method": s["method"], "adapter": s["adapter"]} for s in stages]
     if stages:
@@ -362,7 +375,9 @@ def _run_stack(
             frozen = _dump_yaml(training)
             sys.stdout.write(
                 halo_app.remote_parse_config.remote(
-                    item["method"], item["config"], trackio, frozen
+                    item["method"], item["config"], trackio, frozen,
+                    train_limit=train_limit if stage == "all" else "",
+                    heldout_limit=heldout_limit if stage == "all" else "",
                 )
                 + "\n"
             )
@@ -530,6 +545,7 @@ def run(
     eval_limit: str = "",
     eval_tasks: str = "",
     tag: str = "",
+    budget_preset: str = "",
 ) -> None:
     """Stages: baseline, train, evaluate, compare, or all. Resume by experiment id.
 
@@ -538,6 +554,10 @@ def run(
     The baseline of a pinned base model is read from the runs volume when an earlier run
     evaluated it with the same settings and evaluator; ``--rerun-baseline`` evaluates it again.
     """
+    started = os.environ.get("POSTTRAIN_DEPLOY_START")
+    if started:
+        elapsed = datetime.now(UTC).timestamp() - int(started)
+        print(f"Modal app ready after {elapsed:.1f}s. Checking experiment inputs.", flush=True)
     if stage not in {"all", "baseline", "train", "evaluate", "compare"}:
         raise ValueError("stage must be all, baseline, train, evaluate or compare")
     if trackio_run not in TRACKIO_RUN_MODES:
@@ -551,6 +571,8 @@ def run(
         raise ValueError("pass exactly one of --config or --stages")
     if not eval_spec:
         raise ValueError("pass --eval-spec for the experiment")
+    if budget_preset and (stages or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", budget_preset)):
+        raise ValueError("use a lowercase budget preset name for a single-stage experiment")
     if tag and not re.fullmatch(r"[a-zA-Z0-9._-]+", tag):
         raise ValueError("tag must be letters, digits, '.', '_' or '-'")
     trackio = trackio and not report_to_none
@@ -625,6 +647,7 @@ def run(
         "train_limit": train_limit,
         "heldout_limit": heldout_limit,
         "tag": tag or None,
+        **({"budget_preset": budget_preset} if budget_preset else {}),
     }
     if resume and not re.fullmatch(r"[a-zA-Z0-9._-]+", resume):
         raise ValueError("resume must be an experiment id")
@@ -643,7 +666,11 @@ def run(
         training = _freeze_stage(original, max_steps=max_steps, pin_revision=True)
         frozen = _dump_yaml(training)
         sys.stdout.write(
-            halo_app.remote_parse_config.remote(method, request["config"], trackio, frozen) + "\n"
+            halo_app.remote_parse_config.remote(
+                method, request["config"], trackio, frozen,
+                train_limit=train_limit if stage == "all" else "",
+                heldout_limit=heldout_limit if stage == "all" else "",
+            ) + "\n"
         )
         state = {
             "schema": "halo-experiment/v1",

@@ -1,0 +1,15 @@
+task: cyber_access
+custom_dataset: !function decisions.cases
+dataset_kwargs:
+  scenario: access
+test_split: test
+output_type: multiple_choice
+doc_to_text: "{{question}}"
+doc_to_choice: ["A", "B", "C", "D"]
+doc_to_target: "{{answer}}"
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

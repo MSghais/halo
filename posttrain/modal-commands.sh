@@ -25,24 +25,26 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --data SOURCE               catalog (default) or synth
   --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
-                              for insurance, banking, admin, fr_regulated. Qwen cyber supports budget presets.
+                              for insurance, banking, admin, fr_regulated. Qwen and Inkling cyber support budget presets.
   --steps N                   training steps (default 10, or preset); 0 uses the recipe budget
   --train-limit N|full        training rows (alias: --n-train; default: recipe dataset)
   --heldout-limit N|full      held-out loss rows (alias: --n-eval; default: recipe split)
   --eval-limit N|full         examples per benchmark task (default: eval spec; 0 = full)
   --eval-tasks T              override eval-spec tasks on experiment/baseline
   --eval-spec PATH            evaluation YAML (math defaults to tracks/mistral/evals/math-smoke.yaml)
-  --lr X | --lora-r N | --lora-alpha N | --max-length N | --epochs E | --seed N
+  --lr X | --lora-r N | --lora-alpha N | --max-length N|auto | --epochs E | --seed N
                               patch the composed recipe; train gets an auto --variant
   --tag NAME                  experiment-id prefix; on train, Halo --variant (lowercase)
   --dry-run                   print commands only; no files, downloads or Modal calls
 
 Modal only:
-  --track NAME                mistral (default, or POSTTRAIN_TRACK) / qwen
+  --track NAME                mistral (default, or POSTTRAIN_TRACK) / qwen / inkling
+  --max-length auto           size Qwen4 SFT from local JSONL conversations before row caps
   --teacher ID                required for teacher-distill
   --foreground                keep Modal attached (default: --detach)
   --no-prepare                do not auto-convert a domain that is not halo_ready
   --no-hf-push                skip pushing the trained model to Hugging Face
+  -- --report-to-none --sweep-lrs 5e-5,1e-4   train only, Qwen4 LoRA, requires --no-hf-push
 
 Needs local-commands.sh (rejected here): --sources, --jsonl, --domains-multiple,
   --dataset-dir.
@@ -85,6 +87,11 @@ run() {
     printf '%q ' "$@"
     printf '\n'
   else
+    if [[ "${1:-}" == uv && " $* " == *" modal run "* ]]; then
+      export POSTTRAIN_DEPLOY_START
+      POSTTRAIN_DEPLOY_START=$(date +%s)
+      printf 'Starting Modal deployment for %s/%s (Hub push=%s)\n' "$track" "$domain" "$hf_push" >&2
+    fi
     "$@"
   fi
 }
@@ -165,6 +172,11 @@ patch_composed() {
   local config_rel="$1"
   local recipe_path="tracks/$track/configs/$config_rel"
   local patch_args=(uv run python scripts/patch_recipe.py "$recipe_path")
+  if [[ "$max_length" == auto ]]; then
+    [[ "$method" == sft && "$student" == qwen4-35b-a3b && "$preset_kind" != stack ]] ||
+      fail "--max-length auto requires single-stage Qwen4 SFT"
+    patch_args=(uv run --group local python scripts/patch_recipe.py "$recipe_path")
+  fi
   [[ -n "$lr" ]] && patch_args+=(--learning-rate "$lr")
   [[ -n "$lora_r" ]] && patch_args+=(--lora-r "$lora_r")
   [[ -n "$lora_alpha" ]] && patch_args+=(--lora-alpha "$lora_alpha")
@@ -336,7 +348,7 @@ fi
 [[ -z "$steps" || "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
 [[ -z "$lora_r" || "$lora_r" =~ ^[0-9]+$ ]] || fail "--lora-r must be a nonnegative integer"
 [[ -z "$lora_alpha" || "$lora_alpha" =~ ^[0-9]+$ ]] || fail "--lora-alpha must be a nonnegative integer"
-[[ -z "$max_length" || "$max_length" =~ ^[1-9][0-9]*$ ]] || fail "--max-length must be a positive integer"
+[[ -z "$max_length" || "$max_length" == auto || "$max_length" =~ ^[1-9][0-9]*$ ]] || fail "--max-length must be a positive integer or auto"
 [[ -z "$seed" || "$seed" =~ ^[0-9]+$ ]] || fail "--seed must be a nonnegative integer"
 if [[ -n "$lr" ]] && ! [[ "$lr" =~ ^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then
   fail "--lr must be a number"
@@ -469,6 +481,7 @@ fi
 [[ -z "$eval_limit" ]] || eval_args+=(--eval-limit "$eval_limit")
 [[ -z "$eval_tasks" ]] || eval_args+=(--eval-tasks "$eval_tasks")
 [[ -z "$tag" ]] || eval_args+=(--tag "$tag")
+[[ "$preset_kind" != budget ]] || eval_args+=(--budget-preset "$preset")
 if [[ "$command" == experiment || "$command" == baseline ]]; then
   if [[ -z "$eval_spec" ]]; then
     if [[ -f "tracks/$track/evals/$domain.yaml" ]]; then
@@ -500,6 +513,7 @@ if [[ "$command" == compose && ${#extra[@]} -gt 0 ]]; then
   fail "compose does not take app options"
 fi
 
+export POSTTRAIN_MOUNT_CONFIGS=""
 modal=(uv run modal run)
 if (( detached )) && [[ "$command" != parse ]]; then
   modal+=(--detach)
@@ -512,6 +526,7 @@ if [[ "$preset_kind" == stack ]]; then
     compose_one "${stage_methods[$i]}" "${stage_data[$i]}" "${stage_adapters[$i]}"
     stage_config="$(config_stem "${stage_methods[$i]}" "${stage_adapters[$i]}")"
     patch_composed "$stage_config" >/dev/null
+    POSTTRAIN_MOUNT_CONFIGS+="$stage_config:"
     (( i > 0 )) && stages_json+=","
     stages_json+=$(printf '{"config":"%s","method":"%s","max_steps":%s}' \
       "$stage_config" "${stage_methods[$i]}" "${stage_steps[$i]}")
@@ -532,6 +547,7 @@ patch_slug="$(patch_composed "$config")"
 variant="$(resolve_variant "$patch_slug")"
 [[ "$command" != compose ]] || exit 0
 
+POSTTRAIN_MOUNT_CONFIGS="$config"
 case "$command" in
   parse)
     run "${modal[@]}" modal/halo_app.py::parse_config --method "$method" --config "$config" \

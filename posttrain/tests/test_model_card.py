@@ -142,6 +142,15 @@ class ModelCardTests(unittest.TestCase):
         self.assertEqual(described["rows"], 2)
         self.assertGreater(described["bytes"], 0)
 
+    def test_budget_presets_separate_hub_repos(self):
+        meta = {"student_id": "qwen4-35b-a3b", "domain": "cyber", "method": "sft", "adapter": "lora"}
+        for preset in ("smoke", "pilot", "full"):
+            meta["budget_preset"] = preset
+            self.assertEqual(hub_repo_name(meta), f"qwen4-35b-a3b-cyber-sft-lora-{preset}")
+            long_name = hub_repo_name(dict(meta, student_id="a" * 100))
+            self.assertLessEqual(len(long_name), 96)
+            self.assertTrue(long_name.endswith(f"-{preset}"))
+
     def test_hub_slug_includes_method_and_adapter(self):
         self.assertEqual(
             hub_repo_name({"student_id": "ministral3-8b-instruct", "domain": "insurance", "run_id": "x@y"}),

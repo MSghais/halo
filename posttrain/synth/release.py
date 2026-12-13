@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from posttrain.synth.check import check_template_answer
+from posttrain.synth.check import check_template_answer, is_bare_final
 from posttrain.synth.decontam import EvalCorpus, annotate_decontam, build_eval_corpus, required_benchmarks
+from posttrain.synth.domains.cyber.controls import check_control_explanation
+from posttrain.synth.domains.math.verification import check_math_answer
 from posttrain.synth.export import group_by_id
 from posttrain.synth.merge import user_fingerprint
 
@@ -29,6 +31,8 @@ def _attempt_errors(attempt: Mapping[str, Any]) -> list[str]:
         errors.append(f"{rid}: failed student difficulty filter")
     if not check.get("final"):
         errors.append(f"{rid}: missing complete Final answer")
+    if is_bare_final(str(attempt.get("assistant") or "")):
+        errors.append(f"{rid}: Final answer without reasoning")
     return errors
 
 
@@ -48,8 +52,14 @@ def validate_template_release(
     for raw in sidecar:
         row = dict(raw)
         check = dict(row.get("check") or {})
-        if row.get("mode") == "template" or check.get("method") == "final_answer":
-            fresh = check_template_answer(str(row.get("assistant") or ""), str(row.get("gold") or ""))
+        if row.get("kept") or row.get("mode") == "template" or check.get("method") == "final_answer":
+            assistant = str(row.get("assistant") or "")
+            question = str(row.get("question") or "")
+            gold = str(row.get("gold") or "")
+            fresh = (
+                check_math_answer(assistant, gold, question=question)
+                if domain == "math" else check_template_answer(assistant, gold)
+            )
             accepted = check.get("ok") is True and fresh["verdict"] != "mismatch"
             source_conflict = check.get("detail") == "source_gold_conflict"
             check.update(fresh)
@@ -62,6 +72,8 @@ def validate_template_release(
                 else "judge_only" if fresh["verdict"] == "unverifiable" and (check.get("judge") or {}).get("ok")
                 else "unverified"
             )
+            if domain == "cyber_controls" and accepted:
+                check = check_control_explanation(question, assistant, check)
             row["check"] = check
         checked.append(row)
 

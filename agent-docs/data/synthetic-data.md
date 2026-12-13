@@ -2,9 +2,66 @@
 
 The workshop in `posttrain/synth/` generates worked answers from training-source
 questions, grounded document answers, executable code puzzles, and workplace traces.
-Template sources and their revisions live in `posttrain/synth/taxonomy.yaml`.
+The loader combines `posttrain/synth/taxonomy.yaml` with taxonomy files in
+`posttrain/synth/domains/`. Each domain package owns its checks.
+
+## Reviewing a pilot
+
+Generate with `--no-publish` in a fresh output directory. Review the accepted
+messages and the rejected attempts in `sidecar.jsonl`. Publication checks
+the combined dataset when appending, so a failed historical row can block a new batch.
+
+| Domain | Generation command and publication mode | What to check |
+| --- | --- | --- |
+| `math` | `template` | The generator skips questions with signs of missing context. It compares rational numbers, percentages and supported matrices exactly. Inspect answers marked `judge_only` separately. |
+| `cyber_controls` | `catalog`, publish with `--mode template` | The assistant must quote the requirement on the Evidence line, explain the choice on the Explanation line and finish with the correct letter on the Final line. |
+| `general_worker` | `tool_trace` | The prompt lists tool arguments. Publication replays the trace checks against the current scenario and verifies the rewards. |
+| `insurance` | `grounded` | Each manual cycle targets seven answers, one abstention and two refusals. Publication requires label evidence, at least 50% answers and at most 25% refusals across the accepted rows. |
+
+## Paired cybersecurity assessments
+
+From the checkout root, with the workshop environment active and its provider
+keys loaded, generate up to ten fictional cases in pairs. Each case asks
+whether a proposed review is authorized and whether a record supports a claim.
+
+```bash
+python -m posttrain.synth assessment --n 20 --samples 1 --seed 0 --no-teacher-fallback --no-publish --out-root posttrain/datasets/out/assessment-reviewed
+```
+
+Tavily searches for the NIST glossary entries on
+[rules of engagement](https://csrc.nist.gov/glossary/term/rules_of_engagement)
+and [assessment methods](https://csrc.nist.gov/glossary/term/assessment_method).
+The generator checks the definitions and reads control titles from the pinned
+SP 800-53 catalog. The cases and evidence labels are authored locally. The
+teacher sees the question without the reference label or raw web pages.
+Add `--offline` to replay cached sources. Teacher and judge calls still use the network.
+
+Use an even count from 2 through 20. Under `cyber_assessment/`, `train.jsonl`
+uses Halo's `conversation_field: messages`. Inspect `sidecar.jsonl` for the
+source hashes, `source.case_id` and individual decisions. Either answer can
+be rejected. Changing the seed reuses cases, so keep all variants of a case
+together and avoid mixing reruns. A local run skips publication-time benchmark
+checks. Run those before publishing.
+
+The eight separately written questions in `assessment_holdout` are a smoke
+test. Keep them out of training. Run from the checkout root with a local
+model or Hub ID in `MODEL`.
+
+```bash
+python -m lm_eval --model hf --model_args "pretrained=$MODEL" --include_path posttrain/hub/tasks/cyber --tasks assessment_holdout
+```
 
 ## Template correctness and publication
+
+For difficult questions with machine-checkable answers, add
+`--independent-teacher kimi-k3.1-pro --samples 1 --no-publish` to a
+`template`, `cve` or `catalog` generation command. The primary and second
+teacher each see only the question. Both final answers must match the source
+reference before a separate judge reviews the primary solution. A rejection
+ends that attempt. This replaces fallback and critic revision, costs two solves
+per attempt, and excludes judge-only answers. The sidecar records both attempts
+under `teachers` and the second comparison under `check.independent`.
+Use distinct solver and judge models and leave the answer role unsplit.
 
 Template solvers work without the reference answer. A blind fallback teacher may try
 again; disagreement with the reference is recorded as `source_gold_conflict` and is

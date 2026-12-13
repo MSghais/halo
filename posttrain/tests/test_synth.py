@@ -16,6 +16,7 @@ from posttrain.synth.check import (
     check_template_answer,
     compare_answers,
     extract_final,
+    is_bare_final,
     is_checkable_answer,
     normalize_answer,
     parse_json_verdict,
@@ -141,6 +142,12 @@ class CheckTests(unittest.TestCase):
         self.assertFalse(check_template_answer("no final", "42")["ok"])
         self.assertFalse(check_template_answer("Final: 41", "42")["ok"])
         self.assertFalse(check_template_answer("", "42")["ok"])
+
+    def test_bare_final_has_no_steps(self):
+        self.assertTrue(is_bare_final("Final: C"))
+        self.assertTrue(is_bare_final("\n  Final: MEDIUM 6.7 \n"))
+        self.assertFalse(is_bare_final("C names the tactic.\nFinal: C"))
+        self.assertFalse(is_bare_final("no final line here"))
 
     def test_latex_and_scientific_numbers_match(self):
         self.assertEqual(compare_answers(r"\(1.1\times 10^4\ \text{m}\)", "1.1e4 m")[0], "match")
@@ -891,7 +898,7 @@ class TemplateChainTests(unittest.TestCase):
             no_judge=True,
             no_teacher_fallback=True,
         )
-        reason = FakeCompleter(["Final: 1", "Final: wrong", "Final: 1"], "one")
+        reason = FakeCompleter(["Step.\nFinal: 1", "Step.\nFinal: wrong", "Step.\nFinal: 1"], "one")
         roles = RoleClients(
             specs=resolve_roles(cfg),
             clients={"question": reason, "reasoning": reason, "answer": reason},
@@ -1574,7 +1581,7 @@ class PublishTests(unittest.TestCase):
             side = Path(tmp) / "sidecar.jsonl"
             train.write_text(
                 '{"id":"phys-00000","messages":[{"role":"user","content":"q"},'
-                '{"role":"assistant","content":"Final: 1"}]}\n',
+                '{"role":"assistant","content":"One step. Final: 1"}]}\n',
                 encoding="utf-8",
             )
             side.write_text(
@@ -1609,7 +1616,7 @@ class PublishTests(unittest.TestCase):
                                 "sample": 1,
                                 "question": "q",
                                 "gold": "1",
-                                "assistant": "Final: 1",
+                                "assistant": "One step. Final: 1",
                                 "check": {
                                     "method": "final_answer",
                                     "ok": True,
@@ -1698,7 +1705,7 @@ class PublishTests(unittest.TestCase):
                         "id": "phys-00000",
                         "messages": [
                             {"role": "user", "content": "hub q"},
-                            {"role": "assistant", "content": "Final: 9"},
+                            {"role": "assistant", "content": "One step. Final: 9"},
                         ],
                     }
                 )
@@ -1713,7 +1720,7 @@ class PublishTests(unittest.TestCase):
                         "question": "hub q",
                         "gold": "9",
                         "kept": True,
-                        "assistant": "Final: 9",
+                        "assistant": "One step. Final: 9",
                         "mode": "template",
                         "check": {"method": "final_answer", "ok": True, "judge": {"ok": True}},
                     }
@@ -1731,7 +1738,7 @@ class PublishTests(unittest.TestCase):
                         "id": "phys-00000",
                         "messages": [
                             {"role": "user", "content": "local q"},
-                            {"role": "assistant", "content": "Final: 3"},
+                            {"role": "assistant", "content": "One step. Final: 3"},
                         ],
                     }
                 )
@@ -1746,7 +1753,7 @@ class PublishTests(unittest.TestCase):
                         "question": "local q",
                         "gold": "3",
                         "kept": True,
-                        "assistant": "Final: 3",
+                        "assistant": "One step. Final: 3",
                         "mode": "template",
                         "check": {"method": "final_answer", "ok": True, "judge": {"ok": True}},
                     }
@@ -2295,7 +2302,7 @@ class ControllerTests(unittest.TestCase):
             teacher_pool=["deepseek-v4-flash", "glm-5.4"],
         )
         primary = FakeCompleter(["Final: wrong"], "primary")
-        fallback = FakeCompleter(["Final: 42"], "fallback")
+        fallback = FakeCompleter(["Step.\nFinal: 42"], "fallback")
         clients = {
             "deepseek-v4-flash": primary,
             "glm-5.4": fallback,
@@ -2331,7 +2338,7 @@ class ControllerTests(unittest.TestCase):
             load_config(), n=1, samples=1, no_publish=True, no_teacher_fallback=True
         )
         writer = FakeCompleter(
-            ["Final: 42", "Still invented.\nFinal: 42"],
+            ["Invented.\nFinal: 42", "Still invented.\nFinal: 42"],
             "writer",
         )
         judge = FakeCompleter(
@@ -2363,7 +2370,7 @@ class ControllerTests(unittest.TestCase):
             pass_k=2,
             drop_extremes=True,
         )
-        writer = FakeCompleter(["Final: 42"], "writer")
+        writer = FakeCompleter(["Step.\nFinal: 42"], "writer")
         # mid: 1/2 pass; then easy: 2/2 pass on a second call — one gate call only
         student = FakeCompleter(["Final: 42", "Final: no"], "student")
 
@@ -2389,7 +2396,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(teachers["student"]["name"], "inkling-2-small")
 
         # Easy: always right → drop
-        writer2 = FakeCompleter(["Final: 7"], "writer2")
+        writer2 = FakeCompleter(["Step.\nFinal: 7"], "writer2")
         student2 = FakeCompleter(["Final: 7", "Final: 7"], "student2")
 
         def factory2(spec, provider=None):

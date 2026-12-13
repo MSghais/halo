@@ -102,7 +102,7 @@ def hub_repo_name(meta: dict, *, config: dict | None = None, stages: Sequence[di
 
     Pass ``config`` for a single-stage run, or ``stages`` as ordered
     ``{method, config|adapter}`` dicts for a chain. Without a method, the slug
-    stays ``<student>-<domain>``.
+    stays ``<student>-<domain>``. Budget presets append their name.
     """
     student = str(meta.get("student_id") or "").strip()
     domain = str(meta.get("domain") or "").strip()
@@ -122,7 +122,13 @@ def hub_repo_name(meta: dict, *, config: dict | None = None, stages: Sequence[di
         if method:
             adapter = str(meta.get("adapter") or "").strip() or adapter_from_config(config)
             parts.extend([_method_slug(method), adapter])
-    return hub_slug(*parts)
+    name = hub_slug(*parts)
+    if preset := meta.get("budget_preset"):
+        suffix = "-" + hub_slug(preset)
+        if len(suffix) >= 96:
+            raise ValueError("budget preset leaves no room for a Hub repo name")
+        name = name[:96 - len(suffix)].rstrip("-._") + suffix
+    return name
 
 
 def trackio_run_name(arm: str, *, mode: str = "stable", run_id: str | None = None) -> str:

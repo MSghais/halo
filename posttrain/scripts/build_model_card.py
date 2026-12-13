@@ -543,6 +543,8 @@ def build(args: argparse.Namespace) -> str:
         isinstance(raw_heldout.get(key), (int, float)) for key in ("base", "trained", "delta")
     ):
         heldout = {
+            "last_step": raw_heldout.get("last_step"),
+            "global_step": raw_heldout.get("global_step"),
             "base": f"{raw_heldout['base']:.4f}",
             "trained": f"{raw_heldout['trained']:.4f}",
             "delta": f"{raw_heldout['delta']:+.4f}",

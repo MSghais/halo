@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import tempfile
 import re
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 import yaml
@@ -43,13 +47,88 @@ def _slug_part(field: str, value: object) -> str:
     raise ValueError(f"unsupported field: {field}")
 
 
+def _length_profile(files, tokenizer, field):
+    lengths = []
+    for path in files:
+        with path.open(encoding="utf-8") as rows:
+            for number, line in enumerate(rows, 1):
+                if not line.strip():
+                    continue
+                messages = json.loads(line).get(field)
+                if not isinstance(messages, list) or not messages or any(
+                    not isinstance(turn, dict) or not isinstance(turn.get("content"), str)
+                    or turn.get("tool_calls") for turn in messages
+                ):
+                    raise ValueError(f"{path}:{number}: auto length requires plain text chat messages")
+                text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+                ids = tokenizer(text, add_special_tokens=False, truncation=False, verbose=False)["input_ids"]
+                # Halo closes an open assistant turn. Leave room for its terminator.
+                lengths.append(len(ids) + int(tokenizer.eos_token_id not in ids[-2:]))
+    if not lengths:
+        raise ValueError("auto length found no conversations")
+    lengths.sort()
+    return {"rows": len(lengths), "p95": lengths[(95 * len(lengths) - 1) // 100], "longest": lengths[-1]}
+
+
+def _auto_length(cfg):
+    """Resolve the same Hub revision for the tokenizer, context limit and training."""
+    from huggingface_hub import hf_hub_download
+
+    model = cfg.get("model_name_or_path")
+    if model != "Qwen/Qwen4-35B-A3B" or any(cfg.get(k) for k in (
+        "packing", "chat_template", "system_prompt", "tools_field", "reasoning_effort_field", "interleaved_thinking"
+    )):
+        raise ValueError("auto length requires unpacked Qwen4 SFT with the stock chat template")
+    root = Path(__file__).resolve().parents[2]
+    sources = cfg.get("dataset")
+    sources = [sources] if isinstance(sources, str) else sources
+    if not isinstance(sources, list) or not sources or not all(isinstance(s, str) for s in sources):
+        raise ValueError("auto length requires local JSONL input")
+    files = [root / source for source in sources]
+    if not all(path.is_file() and path.suffix == ".jsonl" for path in files):
+        raise ValueError("auto length requires local JSONL input")
+    config = Path(hf_hub_download(model, "config.json", revision=cfg.get("model_revision") or "main"))
+    revision = config.parent.name
+    limit = json.loads(config.read_text())["text_config"]["max_position_embeddings"]
+    field = cfg.get("conversation_field", "messages")
+    subfolder = cfg.get("tokenizer_subfolder", "")
+    hashes = []
+    for path in files:
+        with path.open("rb") as stream:
+            hashes.append(hashlib.file_digest(stream, "sha256").hexdigest())
+    inputs = [1, model, revision, subfolder, version("transformers"), field, hashes]
+    key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+    directory = root / "posttrain/runs/length-profiles"
+    cache = directory / f"{key}.json"
+    if cache.exists():
+        profile = json.loads(cache.read_text())
+        print("Reusing cached length profile", file=sys.stderr)
+    else:
+        from transformers import AutoTokenizer
+
+        print("Measuring Qwen4 chat lengths on local CPU...", file=sys.stderr)
+        tokenizer = AutoTokenizer.from_pretrained(model, revision=revision, subfolder=subfolder, trust_remote_code=False)
+        profile = _length_profile(files, tokenizer, field)
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as tmp:
+            json.dump(profile, tmp)
+        Path(tmp.name).replace(cache)
+    longest = profile["longest"]
+    if longest > limit:
+        raise ValueError(f"longest conversation ({longest}) exceeds model context ({limit})")
+    length = min(limit, 1 << (longest - 1).bit_length())
+    print(f"Auto length: {profile['rows']} rows, p95={profile['p95']}, longest={longest}, "
+          f"max_length={length}, model context={limit}", file=sys.stderr)
+    return length, revision
+
+
 def patch_recipe(
     path: Path,
     *,
     learning_rate: float | None = None,
     lora_r: int | None = None,
     lora_alpha: int | None = None,
-    max_length: int | None = None,
+    max_length: int | str | None = None,
     num_train_epochs: float | None = None,
     seed: int | None = None,
 ) -> str:
@@ -66,7 +145,13 @@ def patch_recipe(
         updates["lora_r"] = lora_r
     if lora_alpha is not None:
         updates["lora_alpha"] = lora_alpha
+    auto = max_length == "auto"
+    if auto:
+        max_length, revision = _auto_length(cfg)
+        cfg["model_revision"] = revision
     if max_length is not None:
+        if not isinstance(max_length, int) or max_length <= 0:
+            raise ValueError("max_length must be a positive integer or auto")
         updates["max_length"] = max_length
     if num_train_epochs is not None:
         updates["num_train_epochs"] = num_train_epochs
@@ -82,7 +167,7 @@ def patch_recipe(
 
     changed: list[str] = []
     for field, value in updates.items():
-        if cfg.get(field) != value:
+        if cfg.get(field) != value or (field == "max_length" and auto):
             cfg[field] = value
             changed.append(_slug_part(field, value))
 
@@ -113,7 +198,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--learning-rate", type=float, default=None)
     parser.add_argument("--lora-r", type=int, default=None)
     parser.add_argument("--lora-alpha", type=int, default=None)
-    parser.add_argument("--max-length", type=int, default=None)
+    parser.add_argument("--max-length", type=lambda s: s if s == "auto" else int(s), default=None)
     parser.add_argument("--num-train-epochs", type=float, default=None)
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args(argv)

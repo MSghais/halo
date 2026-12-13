@@ -19,6 +19,7 @@ from posttrain.synth.domains.cyber.attack import (
 )
 from posttrain.synth.domains.cyber.controls import (
     CONTROL_TASKS,
+    Control,
     build_control_seeds,
     enhancement_parent_seed,
     family_choice_seed,
@@ -124,6 +125,12 @@ class ControlTests(unittest.TestCase):
         ac2 = next(c for c in controls if c.label == "AC-2")
         self.assertEqual(ac2.statement, "Do AC-2 task [organization-defined value].")
         self.assertEqual(next(c for c in controls if c.label == "AC-2(1)").parent, "AC-2")
+
+    def test_clause_reference_preserves_letter_and_other_controls(self):
+        control = Control("MP-4", "Storage", "Media Protection", "See MP-4a, MP-4 and MP-40.", None)
+        seed = family_choice_seed(control, parse_controls(_oscal()), random.Random(0), SOURCE)
+        self.assertIn("See clause (a) of this control, [this control] and MP-40.", seed["question"])
+        self.assertTrue(seed["question"].endswith("\nFinal: <letter>"))
 
     def test_family_question_skips_policy_controls_and_hides_the_label(self):
         controls = parse_controls(_oscal())
@@ -267,7 +274,7 @@ class WiringTests(unittest.TestCase):
 
     def test_every_cyber_subset_is_in_one_family(self):
         subsets = {spec["hub_subset"] for name, spec in load_taxonomy()["domains"].items() if name.startswith("cyber_")}
-        self.assertEqual(subsets, {"cve", "attack", "controls"})
+        self.assertEqual(subsets, {"cve", "attack", "controls", "assessment", "advisory"})
 
     def test_cli_parses_the_catalog_subcommand(self):
         args = build_parser().parse_args(["catalog", "--domain", "cyber_controls", "--tasks", "family_choice", "--no-publish"])
