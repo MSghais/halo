@@ -32,13 +32,14 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --eval-limit N|full         examples per benchmark task (default: eval spec; 0 = full)
   --eval-tasks T              override eval-spec tasks on experiment/baseline
   --eval-spec PATH            evaluation YAML (math defaults to tracks/mistral/evals/math-smoke.yaml)
-  --lr X | --lora-r N | --lora-alpha N | --max-length N | --epochs E | --seed N
+  --lr X | --lora-r N | --lora-alpha N | --max-length N|auto | --epochs E | --seed N
                               patch the composed recipe; train gets an auto --variant
   --tag NAME                  experiment-id prefix; on train, Halo --variant (lowercase)
   --dry-run                   print commands only; no files, downloads or Modal calls
 
 Modal only:
   --track NAME                mistral (default, or POSTTRAIN_TRACK) / qwen
+  --max-length auto           size Qwen4 SFT from local JSONL conversations before row caps
   --teacher ID                required for teacher-distill
   --foreground                keep Modal attached (default: --detach)
   --no-prepare                do not auto-convert a domain that is not halo_ready
@@ -171,6 +172,11 @@ patch_composed() {
   local config_rel="$1"
   local recipe_path="tracks/$track/configs/$config_rel"
   local patch_args=(uv run python scripts/patch_recipe.py "$recipe_path")
+  if [[ "$max_length" == auto ]]; then
+    [[ "$method" == sft && "$student" == qwen4-35b-a3b && "$preset_kind" != stack ]] ||
+      fail "--max-length auto requires single-stage Qwen4 SFT"
+    patch_args=(uv run --group local python scripts/patch_recipe.py "$recipe_path")
+  fi
   [[ -n "$lr" ]] && patch_args+=(--learning-rate "$lr")
   [[ -n "$lora_r" ]] && patch_args+=(--lora-r "$lora_r")
   [[ -n "$lora_alpha" ]] && patch_args+=(--lora-alpha "$lora_alpha")
@@ -342,7 +348,7 @@ fi
 [[ -z "$steps" || "$steps" =~ ^[0-9]+$ ]] || fail "--steps must be a nonnegative integer"
 [[ -z "$lora_r" || "$lora_r" =~ ^[0-9]+$ ]] || fail "--lora-r must be a nonnegative integer"
 [[ -z "$lora_alpha" || "$lora_alpha" =~ ^[0-9]+$ ]] || fail "--lora-alpha must be a nonnegative integer"
-[[ -z "$max_length" || "$max_length" =~ ^[1-9][0-9]*$ ]] || fail "--max-length must be a positive integer"
+[[ -z "$max_length" || "$max_length" == auto || "$max_length" =~ ^[1-9][0-9]*$ ]] || fail "--max-length must be a positive integer or auto"
 [[ -z "$seed" || "$seed" =~ ^[0-9]+$ ]] || fail "--seed must be a nonnegative integer"
 if [[ -n "$lr" ]] && ! [[ "$lr" =~ ^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then
   fail "--lr must be a number"

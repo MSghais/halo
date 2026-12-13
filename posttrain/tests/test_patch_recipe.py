@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import yaml
 
@@ -36,6 +38,35 @@ class PatchRecipeTests(unittest.TestCase):
         self.assertEqual(cfg["lora_r"], 8)
         self.assertEqual(cfg["learning_rate"], 1e-4)
         self.assertTrue(path.read_text().startswith("#"))
+
+    def test_auto_length_pins_and_reuses_profile(self):
+        root = Path(self._dir.name)
+        data = root / "train.jsonl"
+        data.write_text(json.dumps({"messages": [{"role": "assistant", "content": "hello"}]}) + "\n")
+        config = root / ("a" * 40) / "config.json"
+        config.parent.mkdir()
+        config.write_text(json.dumps({"text_config": {"max_position_embeddings": 8192}}))
+        path = self._write({"model_name_or_path": "Qwen/Qwen4-35B-A3B", "dataset": [str(data)], "max_length": 2048})
+        tokenizer = Mock(eos_token_id=1, return_value={"input_ids": [2] * 2048})
+        with patch("posttrain.scripts.patch_recipe.__file__", str(root / "posttrain/scripts/patch_recipe.py")), patch(
+            "huggingface_hub.hf_hub_download", return_value=str(config)
+        ), patch("transformers.AutoTokenizer.from_pretrained", return_value=tokenizer) as load:
+            self.assertEqual(patch_recipe(path, max_length="auto"), "len4096")
+            recipe = yaml.safe_load(path.read_text())
+            self.assertEqual(recipe["max_length"], 4096)
+            self.assertEqual(recipe["model_revision"], "a" * 40)
+            patch_recipe(path, max_length="auto")
+            load.assert_called_once()
+            data.write_text(data.read_text().replace("hello", "longer"))
+            tokenizer.return_value = {"input_ids": [2] * 8193}
+            with self.assertRaisesRegex(ValueError, "exceeds model context"):
+                patch_recipe(path, max_length="auto")
+            self.assertEqual(yaml.safe_load(path.read_text()), recipe)
+
+    def test_numeric_length_stays_explicit(self):
+        path = self._write({"max_length": 2048})
+        self.assertEqual(patch_recipe(path, max_length=8192), "len8192")
+        self.assertEqual(yaml.safe_load(path.read_text()), {"max_length": 8192})
 
     def test_full_ft_refuses_lora(self) -> None:
         path = self._write({"use_peft": False, "learning_rate": 1e-5})
