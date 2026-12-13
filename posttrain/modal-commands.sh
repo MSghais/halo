@@ -21,7 +21,7 @@ Shared with local-commands.sh (same words, same meaning; each script emits its o
   --student ID | --model ID   track registry ID (default ministral3-8b-instruct on mistral)
   --adapter NAME | --mode NAME   lora (default), qlora, or full; Modal emits --adapter
   --domain NAME               catalog domain (required for compose/parse/train/experiment/baseline)
-  --method NAME               sft (default), dpo, grpo/offline (alias: offline), teacher-distill
+  --method NAME               sft (default), dpo, kto, grpo/offline (alias: offline), teacher-distill
   --data SOURCE               catalog (default) or synth
   --split-preset NAME         use only train and held-out caps (train, parse or experiment)
   --preset NAME               smoke / pilot / full budgets; sft-dpo stack (insurance)
@@ -123,6 +123,11 @@ prepare_method_data() {
     dpo)
       require_synth_export \
         "datasets/out/synth/${domain}/dpo.jsonl" \
+        "run: python -m posttrain.synth.export --domain $domain"
+      ;;
+    kto)
+      require_synth_export \
+        "datasets/out/synth/${domain}/kto.jsonl" \
         "run: python -m posttrain.synth.export --domain $domain"
       ;;
     grpo/offline)
@@ -360,8 +365,8 @@ case "$method" in
   offline) method=grpo/offline ;;
 esac
 case "$method" in
-  sft|dpo|grpo/offline|teacher-distill) ;;
-  *) fail "unsupported method: $method (expected sft, dpo, grpo/offline, or teacher-distill)" ;;
+  sft|dpo|kto|grpo/offline|teacher-distill) ;;
+  *) fail "unsupported method: $method (expected sft, dpo, kto, grpo/offline, or teacher-distill)" ;;
 esac
 case "$adapter" in
   lora|qlora|full) ;;

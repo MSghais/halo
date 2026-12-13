@@ -71,6 +71,11 @@ grep -q 'dpo.jsonl' "$TEST_DIR/dpo-missing"
 
 : > "$MODAL_COMMAND_TEST_LOG"
 mkdir -p "$ROOT/posttrain/datasets/out/synth/code"
+kto_backup=""
+if [[ -s "$ROOT/posttrain/datasets/out/synth/code/kto.jsonl" ]]; then
+  kto_backup="$TEST_DIR/kto.jsonl.backup"
+  cp "$ROOT/posttrain/datasets/out/synth/code/kto.jsonl" "$kto_backup"
+fi
 printf '%s\n' \
   '{"id":"t","prompt":[{"role":"user","content":"q"}],"completion":[{"role":"assistant","content":"ok"}],"label":true}' \
   '{"id":"f","prompt":[{"role":"user","content":"q"}],"completion":[{"role":"assistant","content":"bad"}],"label":false}' \
@@ -102,6 +107,11 @@ grep -q 'humaneval' "$TEST_DIR/kto-eval-tasks"
 bash "$HELPER" experiment --track qwen --student qwen3.5-9b --domain code --method kto --dry-run \
   > "$TEST_DIR/kto-experiment-qwen"
 grep -q 'tracks/qwen/evals/code.yaml' "$TEST_DIR/kto-experiment-qwen"
+if [[ -n "$kto_backup" ]]; then
+  mv "$kto_backup" "$ROOT/posttrain/datasets/out/synth/code/kto.jsonl"
+else
+  rm -f "$ROOT/posttrain/datasets/out/synth/code/kto.jsonl"
+fi
 
 : > "$MODAL_COMMAND_TEST_LOG"
 printf '%s\n' '{"id":"g1","prompt":[{"role":"user","content":"1+1"}],"completions":[[{"role":"assistant","content":"2"}],[{"role":"assistant","content":"3"}]],"rewards":[1.0,0.0]}' \

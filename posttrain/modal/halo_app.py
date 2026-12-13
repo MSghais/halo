@@ -366,6 +366,12 @@ def _halo_parser_dataclasses(method: str):
         from halo.configs.preference import DPOScriptArguments
 
         return (DPOScriptArguments, DPOConfig, ModelArguments, ParallelismArguments)
+    if method in ("kto", "preference/kto"):
+        from trl import KTOConfig
+
+        from halo.configs.preference import KTOScriptArguments
+
+        return (KTOScriptArguments, KTOConfig, ModelArguments, ParallelismArguments)
     if method in ("grpo/offline", "offline"):
         from halo.configs.grpo_offline import OfflineGRPOConfig, OfflineGRPOScriptArguments
 
@@ -376,7 +382,7 @@ def _halo_parser_dataclasses(method: str):
             ParallelismArguments,
         )
     raise ValueError(
-        f"parse_config supports sft, teacher-distill, dpo, and grpo/offline only "
+        f"parse_config supports sft, teacher-distill, dpo, kto, and grpo/offline only "
         f"(got {method!r}). Extend _halo_parser_dataclasses when adding methods."
     )
 

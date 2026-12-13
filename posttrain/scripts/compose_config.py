@@ -65,9 +65,12 @@ from catalog_lib import (  # noqa: E402
     resolve_prepared_halo_dataset,
 )
 
-METHODS = ("sft", "teacher-distill", "dpo", "grpo/offline")
+METHODS = ("sft", "teacher-distill", "dpo", "kto", "grpo/offline")
 ADAPTERS = ("lora", "qlora", "full")
 FULL_FT_LEARNING_RATE = 1.0e-5
+# TRL KTO guidance: keep desirable_weight·n_true / (undesirable_weight·n_false) in [1, 4/3].
+KTO_WEIGHT_RATIO_MIN = 1.0
+KTO_WEIGHT_RATIO_MAX = 4.0 / 3.0
 _QUANT_KEYS = ("load_in_4bit", "load_in_8bit", "use_bnb_nested_quant")
 _LORA_KEYS = (
     "use_peft",
@@ -84,12 +87,14 @@ TEMPLATE_NAMES = {
     "sft": "sft_base.yaml",
     "teacher-distill": "distill_base.yaml",
     "dpo": "dpo_base.yaml",
+    "kto": "kto_base.yaml",
     "grpo/offline": "grpo_offline_base.yaml",
 }
 
 # Preference / offline methods that train on synth exports, not catalog chat mixes.
 SYNTH_EXPORT_METHODS = {
     "dpo": "dpo",
+    "kto": "kto",
     "grpo/offline": "grpo_offline",
 }
 
@@ -152,11 +157,29 @@ def load_template(method: str, track: Track) -> dict:
     return data
 
 
+def kto_label_weights(n_true: int, n_false: int) -> tuple[float, float]:
+    """Return ``(desirable_weight, undesirable_weight)`` so the label ratio lands in [1, 4/3]."""
+    if n_true < 1 or n_false < 1:
+        raise ValueError(
+            f"KTO needs both labels (true={n_true}, false={n_false}); "
+            "rebuild the export or pick another domain"
+        )
+    desirable = 1.0
+    undesirable = n_true / n_false
+    ratio = desirable * n_true / (undesirable * n_false)
+    if not (KTO_WEIGHT_RATIO_MIN <= ratio <= KTO_WEIGHT_RATIO_MAX):
+        raise ValueError(
+            f"KTO weight ratio {ratio} outside [{KTO_WEIGHT_RATIO_MIN}, {KTO_WEIGHT_RATIO_MAX}] "
+            f"for true={n_true} false={n_false}"
+        )
+    return desirable, undesirable
+
+
 def resolve_synth_export(domain_id: str, export_name: str) -> str:
     """Return the checkout-relative path of a non-empty synth method export.
 
     For ``grpo_offline``, every kept row must have at least two completions
-    (size-1 groups have no GRPO signal).
+    (size-1 groups have no GRPO signal). For ``kto``, both labels must appear.
     """
     path = DATASETS_DIR / "out" / "synth" / domain_id / f"{export_name}.jsonl"
     if not path.is_file():
@@ -165,6 +188,8 @@ def resolve_synth_export(domain_id: str, export_name: str) -> str:
             f"run: python -m posttrain.synth.export --domain {domain_id}"
         )
     n_rows = 0
+    n_true = 0
+    n_false = 0
     with path.open(encoding="utf-8") as handle:
         for line in handle:
             text = line.strip()
@@ -186,12 +211,48 @@ def resolve_synth_export(domain_id: str, export_name: str) -> str:
                         f"grpo_offline row {row.get('id')!r}: "
                         f"len(rewards)={len(rewards)} != len(completions)={len(completions)}"
                     )
+            elif export_name == "kto":
+                row = json.loads(text)
+                label = row.get("label")
+                if label is True:
+                    n_true += 1
+                elif label is False:
+                    n_false += 1
+                else:
+                    raise ValueError(
+                        f"kto row {row.get('id')!r} needs a bool label; got {label!r}"
+                    )
     if n_rows == 0:
         raise ValueError(
             f"empty synth export for domain {domain_id!r}: {path}; "
             f"run: python -m posttrain.synth.export --domain {domain_id}"
         )
+    if export_name == "kto" and (n_true < 1 or n_false < 1):
+        raise ValueError(
+            f"kto export for domain {domain_id!r} has a single label "
+            f"(true={n_true}, false={n_false}); need both. "
+            f"Rebuild: python -m posttrain.synth.export --domain {domain_id}"
+        )
     return checkout_relative(path)
+
+
+def count_kto_labels(path: Path) -> tuple[int, int]:
+    """Return ``(n_true, n_false)`` for a KTO JSONL file."""
+    n_true = 0
+    n_false = 0
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            text = line.strip()
+            if not text:
+                continue
+            label = json.loads(text).get("label")
+            if label is True:
+                n_true += 1
+            elif label is False:
+                n_false += 1
+            else:
+                raise ValueError(f"kto row needs a bool label; got {label!r}")
+    return n_true, n_false
 
 
 def resolve_checkout_path(raw: str | None, track: Track) -> str | None:
@@ -347,7 +408,12 @@ def compose_payload(
         )
         cfg.pop("eval_steps", None)
     else:
-        cfg = load_template(method, track)
+        try:
+            cfg = load_template(method, track)
+        except FileNotFoundError as exc:
+            raise ValueError(
+                f"track {track.name!r} has no template for method {method!r}: {exc}"
+            ) from exc
     apply_adapter(cfg, method=method, adapter=adapter)
     cfg["model_name_or_path"] = student["model_name_or_path"]
     cfg["dataset"] = rewrite_dataset_paths(halo_dataset, track)
@@ -355,6 +421,14 @@ def compose_payload(
         cfg["conversation_field"] = cfg.get("conversation_field") or "messages"
     else:
         cfg.pop("conversation_field", None)
+    kto_counts = None
+    if method == "kto":
+        kto_path = DATASETS_DIR / "out" / "synth" / domain_id / "kto.jsonl"
+        n_true, n_false = count_kto_labels(kto_path)
+        desirable, undesirable = kto_label_weights(n_true, n_false)
+        cfg["desirable_weight"] = desirable
+        cfg["undesirable_weight"] = undesirable
+        kto_counts = {"n_true": n_true, "n_false": n_false}
     cfg["output_dir"] = f"checkpoints/{stem}"
     cfg["run_name"] = stem
     cfg["report_to"] = "none"
@@ -394,6 +468,8 @@ def compose_payload(
             "(train_policy: never). report_to is none."
         ),
     }
+    if kto_counts is not None:
+        meta["kto_labels"] = kto_counts
     return cfg, meta, stem
 
 
