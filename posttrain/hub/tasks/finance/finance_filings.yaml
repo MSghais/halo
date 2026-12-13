@@ -1,0 +1,35 @@
+# Held-out SEC-filing document QA. Rebuild with datasets/finance_filings.py.
+task: finance_filings
+dataset_path: json
+dataset_kwargs:
+  data_files:
+    test: /workspace/posttrain/hub/tasks/finance/data/finance_filings_eval.jsonl
+test_split: test
+output_type: generate_until
+doc_to_text: !function utils.doc_to_text
+doc_to_target: !function utils.doc_to_target
+generation_kwargs:
+  until: []
+  # The prompt asks for reasoning before the answer line; trained answers reach ~230 tokens at p99.
+  max_gen_toks: 512
+  do_sample: false
+  temperature: 0.0
+process_results: !function utils.process_results
+metric_list:
+  - metric: accuracy
+    aggregation: mean
+    higher_is_better: true
+  - metric: numeric_accuracy
+    aggregation: mean
+    higher_is_better: true
+  - metric: yes_no_accuracy
+    aggregation: mean
+    higher_is_better: true
+  - metric: text_accuracy
+    aggregation: mean
+    higher_is_better: true
+  - metric: answer_found
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 2.0

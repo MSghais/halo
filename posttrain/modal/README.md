@@ -495,7 +495,9 @@ checkout-relative paths resolve as in a local Halo container. Add new YAMLs ther
 `<run_id>` is `<arm>@<UTC stamp>`. `meta.json` records arm, variant, overrides, method,
 config, image tag, cmd, exit code and the Trackio project/run. The default `--trackio-run unique` keeps stamped history.
 Use `--trackio-run stable` to replace the arm only after successful training. A failed
-job keeps its own logs. The shared writer uses the project key in the Modal Dict
+job keeps its own logs. Training stdout/stderr is the function's own stdout (foreground
+`modal run`, `modal app logs`, Modal Logs tab) and the same bytes in `run.log` on the
+volume. The shared writer uses the project key in the Modal Dict
 `halo-trackio-writers` from volume reload through commit. If a worker dies with the
 key held, confirm no writer is active before removing that project's stale key.
 

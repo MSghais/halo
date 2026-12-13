@@ -124,13 +124,15 @@ benchmarks:
   cyber_eval:
     display: Paired cyber decisions (test)
     split: test
-    metric: acc,none
+    metric: pair_acc,none
+    also: [acc,none, choice_nll,none, complete_pairs,none]
     custom: true
     task_type: multiple-choice
   cyber_eval_validation:
     display: Paired cyber decisions (validation)
     split: validation
-    metric: acc,none
+    metric: pair_acc,none
+    also: [acc,none, choice_nll,none, complete_pairs,none]
     custom: true
     task_type: multiple-choice
   cyber_access:
@@ -874,45 +876,54 @@ benchmarks:
     custom: true
     task_type: text-classification
 
-  # ---------------- French retention / FrenchBench
+  # ---------------- French retention / FrenchBench (lm-eval 0.4.x french_bench group)
   french_bench_boolqa:
     display: FrenchBench BoolQA
-    hf_dataset: null
-    split: test
+    hf_dataset: manu/french_boolq
+    split: validation
     metric: acc,none
+    also: [acc_norm,none]
     task_type: multiple-choice
   french_bench_grammar:
     display: FrenchBench Grammar
-    hf_dataset: null
-    split: test
+    hf_dataset: manu/french-bench-grammar-vocab-reading
+    split: Grammar
     metric: acc,none
     task_type: multiple-choice
   french_bench_vocab:
     display: FrenchBench Vocab
-    hf_dataset: null
-    split: test
+    hf_dataset: manu/french-bench-grammar-vocab-reading
+    split: Vocab
     metric: acc,none
     task_type: multiple-choice
   french_bench_reading_comp:
     display: FrenchBench Reading
-    hf_dataset: null
-    split: test
+    hf_dataset: manu/french-bench-grammar-vocab-reading
+    split: ReadingComp
     metric: acc,none
     task_type: multiple-choice
   french_bench_arc_challenge:
     display: FrenchBench ARC-Challenge
-    hf_dataset: null
+    hf_dataset: manu/french-bench-arc-challenge
     split: test
     metric: acc,none
     task_type: multiple-choice
   french_bench_hellaswag:
     display: FrenchBench HellaSwag
-    hf_dataset: null
-    split: test
+    hf_dataset: manu/french-bench-hellaswag
+    split: validation
     metric: acc,none
     task_type: multiple-choice
 
   # ---------------- finance
+  finance_filings:
+    display: Finance filings (held-out)
+    hf_dataset: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1
+    split: test
+    metric: accuracy,none
+    also: [numeric_accuracy,none, yes_no_accuracy,none, text_accuracy,none, answer_found,none]
+    custom: true
+    task_type: text-generation
   mmlu_high_school_macroeconomics:
     display: MMLU (HS macroeconomics)
     hf_dataset: cais/mmlu

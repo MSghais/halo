@@ -10,6 +10,8 @@ eval_benchmarks:
   role: primary
 - ref: eval_fr_retention_guard
   role: guard
+- ref: french_bench_eval
+  role: guard
 - ref: eval_mmlu_pro_law
   role: stretch
 - ref: eval_aa_omniscience_law

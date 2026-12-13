@@ -44,6 +44,7 @@ from posttrain.datasets.catalog_lib import judged_tasks, lm_eval_tasks, load_ben
 from posttrain.experiments import (  # noqa: E402
     COMPOSITE_LM_CLASSES,
     lm_eval_model_name,
+    resolve_task_chat,
     resolve_task_limits,
     summary_limit,
 )
@@ -328,6 +329,7 @@ def _score_tasks(
     lm_eval, margs, model_revision, tokenizer, tokenizer_revision, missing, bench_map,
     batch_size, num_fewshot, limit, apply_chat_template, seed, cache,
     task_limits: dict[str, int] | None = None,
+    task_chat: dict[str, bool] | None = None,
 ):
     model_args = {k: v for k, v in margs.items() if k != "kind"}
     model_args.update({"dtype": "bfloat16", "trust_remote_code": False})
@@ -370,9 +372,13 @@ def _score_tasks(
         model_args["backend"] = "causal"
 
     limits = resolve_task_limits(missing, limit, task_limits)
-    groups: dict[int, list[str]] = {}
+    if task_chat is None:
+        chat = resolve_task_chat(missing, apply_chat_template)
+    else:
+        chat = {task: bool(task_chat[task]) for task in missing}
+    groups: dict[tuple[int, bool], list[str]] = {}
     for task in missing:
-        groups.setdefault(limits[task], []).append(task)
+        groups.setdefault((limits[task], chat[task]), []).append(task)
 
     with tempfile.TemporaryDirectory() as scratch:
         prefix = None
@@ -380,7 +386,7 @@ def _score_tasks(
             prefix = str(Path(scratch) / "baseline")
             cache.seed_responses(prefix)
         parts = []
-        for group_limit, group_tasks in groups.items():
+        for (group_limit, group_chat), group_tasks in groups.items():
             parts.append(
                 lm_eval.simple_evaluate(
                     use_cache=prefix,
@@ -392,8 +398,8 @@ def _score_tasks(
                     batch_size=batch_size,
                     limit=group_limit or None,
                     log_samples=True,
-                    apply_chat_template=apply_chat_template,
-                    fewshot_as_multiturn=apply_chat_template and num_fewshot != 0,
+                    apply_chat_template=group_chat,
+                    fewshot_as_multiturn=group_chat and num_fewshot != 0,
                     random_seed=seed,
                     numpy_random_seed=seed,
                     torch_random_seed=seed,
@@ -414,6 +420,7 @@ def _evaluate(
     task_limits: dict | None = None,
     batch_size: str = "auto",
     apply_chat_template: bool = True,
+    task_chat: dict | None = None,
     base_model: str = "",
     seed: int = 1234,
     model_revision: str = "",
@@ -455,6 +462,12 @@ def _evaluate(
         raise ValueError("no lm-eval tasks: pass --tasks or run on a composed config")
     limits = resolve_task_limits(task_list, limit, task_limits)
     limit = summary_limit(limits)
+    chat = (
+        {task: bool(task_chat[task]) for task in task_list}
+        if task_chat is not None
+        else resolve_task_chat(task_list, apply_chat_template)
+    )
+    apply_chat_template = any(chat.values())
     judged = judged_tasks(task_list, bench_map)
     judge_model = None
     if judged:
@@ -477,6 +490,7 @@ def _evaluate(
             "tokenizer_revision": tokenizer_revision, "tasks": task_list, "limit": limit,
             "task_limits": limits,
             "num_fewshot": num_fewshot, "batch_size": batch_size, "apply_chat_template": apply_chat_template,
+            "task_chat": chat,
             "seed": seed, "lm_eval_version": getattr(lm_eval, "__version__", None), "halo_image": TRACK.halo_image,
             "judge_model": judge_model,
         }
@@ -497,6 +511,7 @@ def _evaluate(
         lm_eval, margs, model_revision, tokenizer, tokenizer_revision, missing, bench_map,
         batch_size, num_fewshot, limit, apply_chat_template, seed, cache,
         task_limits={task: limits[task] for task in missing},
+        task_chat={task: chat[task] for task in missing},
     ) if missing else {}
     elapsed = time.monotonic() - t0
 
@@ -531,6 +546,7 @@ def _evaluate(
         "limit": limit or None,
         "task_limits": limits,
         "apply_chat_template": apply_chat_template,
+        "task_chat": chat,
         "num_fewshot_override": None if num_fewshot < 0 else num_fewshot,
         "seed": seed,
         "started_at": started.isoformat(),

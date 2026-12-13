@@ -1,13 +1,15 @@
 sector: finance
-description: Nemotron SEC-filing document-grounded QA + MMLU finance probes
-source: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1; eval_profiles finance
+description: Nemotron SEC-filing document-grounded QA; held-out filings eval
+source: nvidia/Nemotron-SFT-Finance-Document-Grounded-Reasoning-v1; hub/tasks/finance
 train_sources:
 - ref: finance_nemotron_document_grounded
   mix_weight_intent: 1
   include_in_halo: false
 eval_benchmarks:
-- ref: eval_finance_mmlu
+- ref: eval_finance_filings
   role: primary
+- ref: eval_finance_mmlu
+  role: secondary
 - ref: eval_mmlu_pro_finance
   role: stretch
 - ref: eval_aa_omniscience_finance
@@ -20,7 +22,9 @@ eval_benchmarks:
   role: stretch
 halo_ready: false
 halo_dataset: null
-notes: 'Run datasets/prepare.py --domain finance before compose. finance_nemotron
-  (whole filings, 15k-30k tokens a row) stays a catalog entry for a long-context run.
+notes: 'Run datasets/prepare.py --domain finance (or datasets/finance_filings.py)
+  before compose. The primary eval is finance_filings on held-out documents.
+  finance_nemotron (whole filings, 15k-30k tokens a row) stays a catalog entry for
+  a long-context run.
 
   '
