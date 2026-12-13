@@ -17,6 +17,9 @@ from posttrain.synth.writer import OUT_ROOT
 
 EXPORT_NAMES = ("dpo", "grpo_offline", "kto", "prompts", "traces", "enriched")
 
+# Catalog cyber's sidecar is unverifiable. Checked preference rows live in these folders.
+CYBER_PREFERENCE_DOMAINS = ("cyber_cve", "cyber_controls", "cyber_advisory", "cyber_attack")
+
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
@@ -485,14 +488,57 @@ def write_exports(
     return summary
 
 
+def export_cyber_preferences(root: Path) -> dict[str, Any]:
+    """Write synth/cyber kto and offline-GRPO JSONL from the cyber_* sidecars.
+
+    One writer for those paths. Per-folder counts are logged. Other cyber exports
+    (SFT train, enriched) are left as they are.
+    """
+    combined: list[dict[str, Any]] = []
+    folders: dict[str, dict[str, int]] = {}
+    for name in CYBER_PREFERENCE_DOMAINS:
+        side_path = root / name / "sidecar.jsonl"
+        side = read_jsonl(side_path)
+        if not side:
+            raise FileNotFoundError(f"missing sidecar for {name}: {side_path}")
+        kto = build_kto_rows(side)
+        grpo = build_grpo_offline_rows(side)
+        n_true = sum(1 for row in kto if row.get("label") is True)
+        n_false = len(kto) - n_true
+        folders[name] = {"kto_true": n_true, "kto_false": n_false, "grpo_groups": len(grpo)}
+        log(
+            f"cyber {name}: kto true={n_true} false={n_false} grpo_groups={len(grpo)}"
+        )
+        combined.extend(side)
+    out_dir = root / "cyber"
+    kto_rows = build_kto_rows(combined)
+    grpo_rows = build_grpo_offline_rows(combined)
+    n_kto = write_jsonl(out_dir / "kto.jsonl", kto_rows)
+    n_grpo = write_jsonl(out_dir / "grpo_offline.jsonl", grpo_rows)
+    n_true = sum(1 for row in kto_rows if row.get("label") is True)
+    n_false = n_kto - n_true
+    log(f"export cyber kto: {n_kto} rows (true={n_true} false={n_false}) → {out_dir / 'kto.jsonl'}")
+    log(f"export cyber grpo_offline: {n_grpo} rows → {out_dir / 'grpo_offline.jsonl'}")
+    return {
+        "folders": folders,
+        "exports": {
+            "kto": {"rows": n_kto, "n_true": n_true, "n_false": n_false},
+            "grpo_offline": {"rows": n_grpo},
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Rebuild Halo method exports from a synth sidecar.")
     p.add_argument("--domain", required=True)
     p.add_argument("--out-root", type=Path, default=None)
     args = p.parse_args(argv)
     root = args.out_root or OUT_ROOT
-    out_dir = root / args.domain
-    summary = write_exports(out_dir, sidecar_path=out_dir / "sidecar.jsonl")
+    if args.domain == "cyber":
+        summary = export_cyber_preferences(root)
+    else:
+        out_dir = root / args.domain
+        summary = write_exports(out_dir, sidecar_path=out_dir / "sidecar.jsonl")
     sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     return 0
 

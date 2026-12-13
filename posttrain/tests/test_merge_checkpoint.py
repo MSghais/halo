@@ -49,6 +49,7 @@ class MergeCheckpointTests(unittest.TestCase):
                 self.assertEqual(cmd[cmd.index("--adapter_dir") + 1], str(adapter))
                 self.assertEqual(cmd[cmd.index("--base_revision") + 1], revision)
                 self.assertEqual(cmd[cmd.index("--dtype") + 1], "bfloat16")
+                self.assertNotIn("--streaming", cmd)
                 destination = Path(cmd[cmd.index("--output_dir") + 1])
                 destination.mkdir()
                 (destination / "config.json").write_text("{}")
