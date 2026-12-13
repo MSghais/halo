@@ -335,9 +335,11 @@ entries:
     halo_dataset:
     - posttrain/datasets/out/agent_security_audits.messages.jsonl
   eval: null
-  notes: 'MIT, ungated. About 35k Swival sessions (Claude Code-compatible export, system
-    prompt in a top-level system event) auditing open-source projects, one folder per
-    project. Sample with -n (files are hash-ordered across projects) rather than taking
-    all 35k.
+  notes: 'MIT, ungated. 35,219 Swival sessions (Claude Code-compatible export, system
+    prompt in a top-level system event) by gpt-5.4/5.5 auditing 44 open-source projects
+    (openbsd, rust-stdlib, apache-httpd, curl, go-crypto ...). Only about 15% of sessions
+    call a tool; the rest are single-shot finding write-ups from a multi-phase audit
+    pipeline. Not filtered for success. Sample with -n (files are hash-ordered across
+    projects) rather than taking all 35k.
 
     '

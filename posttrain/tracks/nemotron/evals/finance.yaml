@@ -1,0 +1,8 @@
+# MMLU accounting / micro / macro + BoolQ guard: the finance domain's primary catalog tasks.
+name: finance-knowledge
+domain: finance
+seeds: [1234]
+limit: 0
+num_fewshot: 0
+apply_chat_template: false
+batch_size: 16

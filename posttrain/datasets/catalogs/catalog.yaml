@@ -3,6 +3,7 @@ standalone: true
 includes:
 - aa_intelligence_v3
 - aa_intelligence_v5
+- accounting
 - admin
 - banking
 - biology

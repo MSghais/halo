@@ -1,0 +1,7 @@
+# Budgets for the admin domain on Nemotron 3.5 Lightning (EP8); limits never create extra rows.
+domain: admin
+eval_spec: tracks/nemotron/evals/admin.yaml
+presets:
+  smoke: {steps: 10, train_limit: 64, heldout_limit: 8, eval_limit: 5}
+  pilot: {steps: 100, train_limit: 2048, heldout_limit: 64, eval_limit: 100}
+  full: {steps: 0, train_limit: full, heldout_limit: full, eval_limit: full}
