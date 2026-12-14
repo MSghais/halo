@@ -9,29 +9,29 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: google/gemma-4-E2B-it
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
-- Best-use tracks: modal, openrouter, nebius
+- Best-use tracks: modal
 - Team lead: @MSghais
 - Branch of the public fork that holds the final code: ft-gemma
 
 ## What changed and why
 
-The saved Gemma 4 E2B preview used full supervised fine-tuning in Halo on synthetic cybersecurity examples. The evaluation covers defensive security knowledge and decisions.
+Train a Gemma 4 E2B math LoRA with Halo SFT on a selected OpenR1-Math-220k split.
 
 ## Result
 
-The saved comparison was a limited full SFT preview with mixed results. A final checkpoint and matched evaluation are pending.
+A full paired evaluation of the pinned math checkpoint is running. The pilot is development evidence.
 
 ## How to reproduce
 
-The judge-facing evaluation command is pending a clean-checkout run on the pinned base model and checkpoint.
+The paired evaluator is `posttrain/tracks/gemma/evaluate_math.py`. The public judge command awaits the final run and anonymous artifact access.
 
 ## What it builds on
 
-Halo Gemma 4 path-smoke and the shared posttrain workshop.
+Gemma 4 E2B Instruct and OpenR1-Math-220k. The evaluation uses GSM8K and BoolQ.
 
 ## Limits
 
-The LoRA recipe and the full fine-tune are separate experiments. Only the recipe that produced the chosen checkpoint belongs in the final submission.
+The GSM8K measure requires a numeric final line, and the BoolQ subset measures one aspect of retention.
 
 ## Writeup and post
 
