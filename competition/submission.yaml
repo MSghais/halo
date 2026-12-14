@@ -156,7 +156,7 @@ artifacts: ["posttrain/tracks/gemma/eval/gemma-math-final-h100.json"]       # pa
 agents:
   - {name: "Codex", model: "GPT-6"}
   - {name: "Claude Code", model: "Claude"}
-notes: "The full paired evaluation is complete. One paired pass took 24.25 minutes on H100, before cold-cache model downloads; the competition requires repeated reruns within 30 minutes, so final_review remains false pending a compliant evaluator."
+notes: "The full paired evaluation is complete. One paired pass took 24.25 minutes on H100, before cold-cache model downloads. This commit is the hand-in. The full paired evaluator exceeds the repeated clean-checkout rerun budget."
 limitations: "GSM8K exact match requires a numeric final line. BoolQ uses a fixed 128-example validation subset. The full paired evaluator exceeds the repeated clean-checkout rerun budget."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

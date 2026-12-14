@@ -23,7 +23,7 @@ On all 1,319 GSM8K test questions over seeds 1234, 2345, and 3456, the base scor
 
 ## How to reproduce
 
-Training: `HALO_HF_PUSH=0 POSTTRAIN_TRACK=gemma modal run posttrain/modal/halo_app.py::launch --method sft --config posttrain/tracks/gemma/configs/math_lora.yaml --max-steps 100 --report-to-none`. Evaluation: `python posttrain/tracks/gemma/evaluate_math.py --arm pair --seeds 1234 2345 3456 --batch-size 128 --output /tmp/gemma-math.json`. The full paired evaluator does not yet satisfy the repeated 30-minute clean-checkout rerun budget; `final_review` remains false.
+Training: `HALO_HF_PUSH=0 POSTTRAIN_TRACK=gemma modal run posttrain/modal/halo_app.py::launch --method sft --config posttrain/tracks/gemma/configs/math_lora.yaml --max-steps 100 --report-to-none`. Evaluation: `python posttrain/tracks/gemma/evaluate_math.py --arm pair --seeds 1234 2345 3456 --batch-size 128 --output /tmp/gemma-math.json`. This commit is the hand-in. The full paired evaluator still exceeds the repeated clean-checkout rerun budget.
 
 ## What it builds on
 
