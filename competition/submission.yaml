@@ -117,7 +117,7 @@ finetune:
   checkpoint: "https://huggingface.co/MSGEncrypted/inkling2-mini-cyber-sft-lora-full/tree/10bff91389b843d9a6a4a59ea6e10fb62a5da1b2"
   recipe: "posttrain/tracks/inkling/configs/sft_cyber_inkling2_mini.yaml"
   command: "halo launch sft posttrain/tracks/inkling/configs/sft_cyber_inkling2_mini.yaml -n 1 -- --report_to=none"
-  dataset: "https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/13b45cf5f58430d59cbfc71e727af110627611f9"
+  dataset: "https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/f38769253267b8226c99be01701703952c72d600"
   dataset_code: "posttrain/datasets/convert.py"
   generated_with: []
   eval_command: "bash posttrain/modal-commands.sh experiment --track inkling --student inkling2-mini --domain cyber --preset full --steps 200 --eval-spec tracks/inkling/evals/cyber-compare.yaml --tag ft-inkling-1seed"
@@ -172,7 +172,7 @@ agents:
   - {name: "Claude Code", model: "Claude"}
   - {name: "Cursor", model: "Grok 4.7"}
 notes: "This is the hand-in for ft-inkling. Experiment ft-inkling-1seed-inkling-20261214T014427Z-1abb9d0f. The training file is MSGEncrypted/cyber-heimdall-halo-sft, built by convert.py from Heimdall revision c731f81fa7c263fc94515564a81b29652a885d28, 21254 lines, after dropping 13-gram overlap with the cyber evals. Eval seed 1234. The harness marks the comparison limited because three tasks are prefixes. The final checkpoint was evaluated."
-limitations: "One eval seed. CTI-MCQ, CyberMetric and CVE-to-CWE are prefixes, not the full tests. Scoped access accuracy fell from 0.86 to 0.77, recovery accuracy fell from 0.57 to 0.45, MMLU computer security fell from 0.85 to 0.82, and paired-decision pair accuracy fell from 0.3875 to 0.3625. choice_nll rose from 0.92301886111249 to 0.9914406930121797. lm-eval is not in the Halo image, so the scoring command runs the workshop evaluator on Modal. The training recipe reads the local JSONL that convert.py writes; the published dataset is that file."
+limitations: "One eval seed. CTI-MCQ, CyberMetric and CVE-to-CWE are prefixes, not the full tests. Scoped access accuracy fell from 0.86 to 0.77, recovery accuracy fell from 0.57 to 0.45, MMLU computer security fell from 0.85 to 0.82, and paired-decision pair accuracy fell from 0.3875 to 0.3625. choice_nll rose from 0.92301886111249 to 0.9914406930121797. lm-eval is not in the Halo image, so the scoring command runs the workshop evaluator on Modal. The training recipe reads the public dataset MSGEncrypted/cyber-heimdall-halo-sft, which is that file."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

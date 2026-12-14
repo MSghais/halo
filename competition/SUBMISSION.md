@@ -34,7 +34,7 @@ One repeat. Training seed 42. Eval seed 1234. One H200.
 halo launch sft posttrain/tracks/inkling/configs/sft_cyber_inkling2_mini.yaml -n 1 -- --report_to=none
 ```
 
-Build the training file first with `python posttrain/datasets/convert.py --entry cyber_heimdall -n 0`.
+The recipe loads the public dataset MSGEncrypted/cyber-heimdall-halo-sft.
 The base-versus-trained scores come from:
 
 ```bash
@@ -44,7 +44,7 @@ bash posttrain/modal-commands.sh experiment --track inkling --student inkling2-m
 ## What it builds on
 
 Halo's `examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml`.
-Training rows come from AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1 at revision c731f81fa7c263fc94515564a81b29652a885d28, after `posttrain/datasets/convert.py`. The converted file is https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/13b45cf5f58430d59cbfc71e727af110627611f9.
+Training rows come from AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1 at revision c731f81fa7c263fc94515564a81b29652a885d28, after `posttrain/datasets/convert.py`. The converted file is https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/f38769253267b8226c99be01701703952c72d600.
 
 ## Limits
 

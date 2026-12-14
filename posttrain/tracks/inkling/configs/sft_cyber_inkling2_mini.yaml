@@ -8,8 +8,7 @@ lora_r: 16
 lora_alpha: 32
 lora_dropout: 0.0
 lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
-dataset:
-- posttrain/datasets/out/cyber_heimdall.messages.jsonl
+dataset: "MSGEncrypted/cyber-heimdall-halo-sft"
 conversation_field: messages
 assistant_message_template: "<|message_model|>"
 test_size: 0.01
