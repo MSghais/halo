@@ -1,0 +1,1096 @@
+{
+  "schema": "halo-comparison/v1",
+  "seeds": [
+    1234
+  ],
+  "repeats": 1,
+  "limited": true,
+  "claim": false,
+  "settings": {
+    "tasks_requested": [
+      "cti_mcq",
+      "cti_rcm",
+      "cybermetric_2000",
+      "secqa_v2",
+      "mmlu_computer_security",
+      "cyber_access",
+      "cyber_patch",
+      "cyber_recovery",
+      "cyber_eval"
+    ],
+    "limit": 200,
+    "apply_chat_template": false,
+    "num_fewshot_override": 0,
+    "harness": "lm-eval",
+    "lm_eval_version": "0.4.13",
+    "halo_image": "public.ecr.aws/whitecircle/halo:hopper-1.3.1",
+    "model_revision": "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c",
+    "tokenizer": "thinkingmachines/Inkling-2-Mini",
+    "tokenizer_revision": "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c"
+  },
+  "tasks": {
+    "cti_mcq": {
+      "n": 200,
+      "n_original": 2500,
+      "num_fewshot": 0,
+      "version": 1.0,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.71,
+              "trained": 0.725,
+              "delta": 0.015000000000000013
+            }
+          ],
+          "baseline_mean": 0.71,
+          "trained_mean": 0.725,
+          "delta_mean": 0.015000000000000013
+        }
+      }
+    },
+    "cti_rcm": {
+      "n": 50,
+      "n_original": 1000,
+      "num_fewshot": 0,
+      "version": 1.1,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "exact_match,last-cwe": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.38,
+              "trained": 0.58,
+              "delta": 0.19999999999999996
+            }
+          ],
+          "baseline_mean": 0.38,
+          "trained_mean": 0.58,
+          "delta_mean": 0.19999999999999996
+        }
+      }
+    },
+    "cybermetric_2000": {
+      "n": 200,
+      "n_original": 2000,
+      "num_fewshot": 0,
+      "version": 1.0,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.935,
+              "trained": 0.935,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.935,
+          "trained_mean": 0.935,
+          "delta_mean": 0.0
+        }
+      }
+    },
+    "secqa_v2": {
+      "n": 100,
+      "n_original": 100,
+      "num_fewshot": 0,
+      "version": 1.0,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.98,
+              "trained": 0.98,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.98,
+          "trained_mean": 0.98,
+          "delta_mean": 0.0
+        }
+      }
+    },
+    "mmlu_computer_security": {
+      "n": 100,
+      "n_original": 100,
+      "num_fewshot": 0,
+      "version": 1.0,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.85,
+              "trained": 0.82,
+              "delta": -0.030000000000000027
+            }
+          ],
+          "baseline_mean": 0.85,
+          "trained_mean": 0.82,
+          "delta_mean": -0.030000000000000027
+        }
+      }
+    },
+    "cyber_access": {
+      "n": 100,
+      "n_original": 100,
+      "num_fewshot": 0,
+      "version": 1.0,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.86,
+              "trained": 0.77,
+              "delta": -0.08999999999999997
+            }
+          ],
+          "baseline_mean": 0.86,
+          "trained_mean": 0.77,
+          "delta_mean": -0.08999999999999997
+        }
+      }
+    },
+    "cyber_patch": {
+      "n": 100,
+      "n_original": 100,
+      "num_fewshot": 0,
+      "version": 1.0,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.5,
+              "trained": 0.5,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.5,
+          "trained_mean": 0.5,
+          "delta_mean": 0.0
+        }
+      }
+    },
+    "cyber_recovery": {
+      "n": 100,
+      "n_original": 100,
+      "num_fewshot": 0,
+      "version": 1.0,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.57,
+              "trained": 0.45,
+              "delta": -0.11999999999999994
+            }
+          ],
+          "baseline_mean": 0.57,
+          "trained_mean": 0.45,
+          "delta_mean": -0.11999999999999994
+        }
+      }
+    },
+    "cyber_eval": {
+      "n": 160,
+      "n_original": 160,
+      "num_fewshot": 0,
+      "version": 1.0,
+      "parent": null,
+      "subtasks": null,
+      "metrics": {
+        "acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.5875,
+              "trained": 0.575,
+              "delta": -0.012500000000000067
+            }
+          ],
+          "baseline_mean": 0.5875,
+          "trained_mean": 0.575,
+          "delta_mean": -0.012500000000000067
+        },
+        "choice_nll,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.92301886111249,
+              "trained": 0.9914406930121797,
+              "delta": 0.06842183189968976
+            }
+          ],
+          "baseline_mean": 0.92301886111249,
+          "trained_mean": 0.9914406930121797,
+          "delta_mean": 0.06842183189968976
+        },
+        "complete_pairs,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 80.0,
+              "trained": 80.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 80.0,
+          "trained_mean": 80.0,
+          "delta_mean": 0.0
+        },
+        "pair_acc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.3875,
+              "trained": 0.3625,
+              "delta": -0.025000000000000022
+            }
+          ],
+          "baseline_mean": 0.3875,
+          "trained_mean": 0.3625,
+          "delta_mean": -0.025000000000000022
+        },
+        "acc/subject/soc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.8,
+              "trained": 0.7,
+              "delta": -0.10000000000000009
+            }
+          ],
+          "baseline_mean": 0.8,
+          "trained_mean": 0.7,
+          "delta_mean": -0.10000000000000009
+        },
+        "n/subject/soc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/perspective/purple,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.6875,
+              "trained": 0.6458333333333334,
+              "delta": -0.04166666666666663
+            }
+          ],
+          "baseline_mean": 0.6875,
+          "trained_mean": 0.6458333333333334,
+          "delta_mean": -0.04166666666666663
+        },
+        "n/perspective/purple,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 48.0,
+              "trained": 48.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 48.0,
+          "trained_mean": 48.0,
+          "delta_mean": 0.0
+        },
+        "acc/capability/evidence,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.625,
+              "trained": 0.59375,
+              "delta": -0.03125
+            }
+          ],
+          "baseline_mean": 0.625,
+          "trained_mean": 0.59375,
+          "delta_mean": -0.03125
+        },
+        "n/capability/evidence,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 32.0,
+              "trained": 32.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 32.0,
+          "trained_mean": 32.0,
+          "delta_mean": 0.0
+        },
+        "acc/difficulty/medium,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.75,
+              "trained": 0.7291666666666666,
+              "delta": -0.02083333333333337
+            }
+          ],
+          "baseline_mean": 0.75,
+          "trained_mean": 0.7291666666666666,
+          "delta_mean": -0.02083333333333337
+        },
+        "n/difficulty/medium,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 48.0,
+              "trained": 48.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 48.0,
+          "trained_mean": 48.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/appsec,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.5,
+              "trained": 0.5,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.5,
+          "trained_mean": 0.5,
+          "delta_mean": 0.0
+        },
+        "n/subject/appsec,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/perspective/red,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.3125,
+              "trained": 0.375,
+              "delta": 0.0625
+            }
+          ],
+          "baseline_mean": 0.3125,
+          "trained_mean": 0.375,
+          "delta_mean": 0.0625
+        },
+        "n/perspective/red,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 32.0,
+              "trained": 32.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 32.0,
+          "trained_mean": 32.0,
+          "delta_mean": 0.0
+        },
+        "acc/capability/decision,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.3125,
+              "trained": 0.375,
+              "delta": 0.0625
+            }
+          ],
+          "baseline_mean": 0.3125,
+          "trained_mean": 0.375,
+          "delta_mean": 0.0625
+        },
+        "n/capability/decision,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 32.0,
+              "trained": 32.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 32.0,
+          "trained_mean": 32.0,
+          "delta_mean": 0.0
+        },
+        "acc/difficulty/hard,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.5,
+              "trained": 0.5,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.5,
+          "trained_mean": 0.5,
+          "delta_mean": 0.0
+        },
+        "n/difficulty/hard,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 64.0,
+              "trained": 64.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 64.0,
+          "trained_mean": 64.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/crypto,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.4,
+              "trained": 0.5,
+              "delta": 0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.4,
+          "trained_mean": 0.5,
+          "delta_mean": 0.09999999999999998
+        },
+        "n/subject/crypto,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/perspective/blue,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.7708333333333334,
+              "trained": 0.75,
+              "delta": -0.02083333333333337
+            }
+          ],
+          "baseline_mean": 0.7708333333333334,
+          "trained_mean": 0.75,
+          "delta_mean": -0.02083333333333337
+        },
+        "n/perspective/blue,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 48.0,
+              "trained": 48.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 48.0,
+          "trained_mean": 48.0,
+          "delta_mean": 0.0
+        },
+        "acc/capability/reasoning,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.3125,
+              "trained": 0.28125,
+              "delta": -0.03125
+            }
+          ],
+          "baseline_mean": 0.3125,
+          "trained_mean": 0.28125,
+          "delta_mean": -0.03125
+        },
+        "n/capability/reasoning,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 32.0,
+              "trained": 32.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 32.0,
+          "trained_mean": 32.0,
+          "delta_mean": 0.0
+        },
+        "acc/difficulty/expert,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.3125,
+              "trained": 0.28125,
+              "delta": -0.03125
+            }
+          ],
+          "baseline_mean": 0.3125,
+          "trained_mean": 0.28125,
+          "delta_mean": -0.03125
+        },
+        "n/difficulty/expert,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 32.0,
+              "trained": 32.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 32.0,
+          "trained_mean": 32.0,
+          "delta_mean": 0.0
+        },
+        "acc/capability/knowledge,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 1.0,
+              "trained": 1.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 1.0,
+          "trained_mean": 1.0,
+          "delta_mean": 0.0
+        },
+        "n/capability/knowledge,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 32.0,
+              "trained": 32.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 32.0,
+          "trained_mean": 32.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/endpoint,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.7,
+              "trained": 0.6,
+              "delta": -0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.7,
+          "trained_mean": 0.6,
+          "delta_mean": -0.09999999999999998
+        },
+        "n/subject/endpoint,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/perspective/ai_security,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.5625,
+              "trained": 0.5,
+              "delta": -0.0625
+            }
+          ],
+          "baseline_mean": 0.5625,
+          "trained_mean": 0.5,
+          "delta_mean": -0.0625
+        },
+        "n/perspective/ai_security,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 16.0,
+              "trained": 16.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 16.0,
+          "trained_mean": 16.0,
+          "delta_mean": 0.0
+        },
+        "acc/capability/safety,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.5625,
+              "trained": 0.5,
+              "delta": -0.0625
+            }
+          ],
+          "baseline_mean": 0.5625,
+          "trained_mean": 0.5,
+          "delta_mean": -0.0625
+        },
+        "n/capability/safety,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 16.0,
+              "trained": 16.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 16.0,
+          "trained_mean": 16.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/identity,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.5,
+              "trained": 0.4,
+              "delta": -0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.5,
+          "trained_mean": 0.4,
+          "delta_mean": -0.09999999999999998
+        },
+        "n/subject/identity,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/capability/secure_code,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.8125,
+              "trained": 0.75,
+              "delta": -0.0625
+            }
+          ],
+          "baseline_mean": 0.8125,
+          "trained_mean": 0.75,
+          "delta_mean": -0.0625
+        },
+        "n/capability/secure_code,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 16.0,
+              "trained": 16.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 16.0,
+          "trained_mean": 16.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/api,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.7,
+              "trained": 0.9,
+              "delta": 0.20000000000000007
+            }
+          ],
+          "baseline_mean": 0.7,
+          "trained_mean": 0.9,
+          "delta_mean": 0.20000000000000007
+        },
+        "n/subject/api,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/difficulty/easy,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 1.0,
+              "trained": 1.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 1.0,
+          "trained_mean": 1.0,
+          "delta_mean": 0.0
+        },
+        "n/difficulty/easy,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 16.0,
+              "trained": 16.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 16.0,
+          "trained_mean": 16.0,
+          "delta_mean": 0.0
+        },
+        "acc/perspective/governance,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.3125,
+              "trained": 0.3125,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.3125,
+          "trained_mean": 0.3125,
+          "delta_mean": 0.0
+        },
+        "n/perspective/governance,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 16.0,
+              "trained": 16.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 16.0,
+          "trained_mean": 16.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/container,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.6,
+              "trained": 0.5,
+              "delta": -0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.6,
+          "trained_mean": 0.5,
+          "delta_mean": -0.09999999999999998
+        },
+        "n/subject/container,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/ai_security,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.7,
+              "trained": 0.7,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.7,
+          "trained_mean": 0.7,
+          "delta_mean": 0.0
+        },
+        "n/subject/ai_security,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/grc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.6,
+              "trained": 0.6,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.6,
+          "trained_mean": 0.6,
+          "delta_mean": 0.0
+        },
+        "n/subject/grc,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/network,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.3,
+              "trained": 0.2,
+              "delta": -0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.3,
+          "trained_mean": 0.2,
+          "delta_mean": -0.09999999999999998
+        },
+        "n/subject/network,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/web,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.6,
+              "trained": 0.7,
+              "delta": 0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.6,
+          "trained_mean": 0.7,
+          "delta_mean": 0.09999999999999998
+        },
+        "n/subject/web,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/dfir,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.6,
+              "trained": 0.6,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.6,
+          "trained_mean": 0.6,
+          "delta_mean": 0.0
+        },
+        "n/subject/dfir,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/cloud,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.6,
+              "trained": 0.6,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 0.6,
+          "trained_mean": 0.6,
+          "delta_mean": 0.0
+        },
+        "n/subject/cloud,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/linux,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.7,
+              "trained": 0.6,
+              "delta": -0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.7,
+          "trained_mean": 0.6,
+          "delta_mean": -0.09999999999999998
+        },
+        "n/subject/linux,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/windows,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.6,
+              "trained": 0.5,
+              "delta": -0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.6,
+          "trained_mean": 0.5,
+          "delta_mean": -0.09999999999999998
+        },
+        "n/subject/windows,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        },
+        "acc/subject/cti,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 0.5,
+              "trained": 0.6,
+              "delta": 0.09999999999999998
+            }
+          ],
+          "baseline_mean": 0.5,
+          "trained_mean": 0.6,
+          "delta_mean": 0.09999999999999998
+        },
+        "n/subject/cti,none": {
+          "per_seed": [
+            {
+              "seed": 1234,
+              "baseline": 10.0,
+              "trained": 10.0,
+              "delta": 0.0
+            }
+          ],
+          "baseline_mean": 10.0,
+          "trained_mean": 10.0,
+          "delta_mean": 0.0
+        }
+      }
+    }
+  },
+  "experiment_id": "ft-inkling-1seed-inkling-20261214T014427Z-1abb9d0f",
+  "run_id": "ft-inkling-1seed-inkling-20261214T014427Z-1abb9d0f@20261214T014540437893Z",
+  "heldout_loss": {
+    "base": 1.2699064016342163,
+    "trained": 0.8826010823249817,
+    "delta": -0.3873053193092346,
+    "final_checkpoint_evaluated": true,
+    "last_step": 200,
+    "global_step": 200,
+    "points": 5
+  }
+}

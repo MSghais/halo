@@ -1,0 +1,38 @@
+# Inkling-2-Mini LoRA SFT on the converted Heimdall cyber mix.
+# Measured run ft-inkling-1seed-inkling-20261214T014427Z-1abb9d0f, one H200, Halo hopper-1.3.1.
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+moe_balancing: none
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+dataset:
+- posttrain/datasets/out/cyber_heimdall.messages.jsonl
+conversation_field: messages
+assistant_message_template: "<|message_model|>"
+test_size: 0.01
+dataset_num_proc: 16
+packing: false
+max_length: 2048
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 4
+gradient_accumulation_steps: 4
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+learning_rate: 0.0001
+lr_scheduler_type: cosine
+warmup_steps: 2
+num_train_epochs: 1.0
+output_dir: checkpoints/inkling2-mini__cyber__sft__lora
+save_total_limit: 2
+eval_strategy: steps
+eval_steps: 0.25
+logging_steps: 1
+eval_on_start: true
+run_name: inkling2-mini__cyber__sft__lora
+report_to: none
+model_revision: 5703cc202c340ac1bfcaa761345d5fd4cfc1d21c
+seed: 42
+max_steps: 200
