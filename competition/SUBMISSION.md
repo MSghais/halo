@@ -15,23 +15,43 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-The Qwen4-35B-A3B previews used Halo LoRA SFT. The entry evaluates defensive cybersecurity knowledge and decisions.
+Halo LoRA SFT of Qwen/Qwen4-35B-A3B for 200 steps on the converted Heimdall cyber mix.
+The scored tasks are defensive knowledge items and synthetic access, patch, recovery and paired decisions.
+The recipe is `posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml`.
 
 ## Result
 
-The saved comparisons used different revisions of the Qwen4 checkpoint and limited evaluations. A final revision, training mix and matched evaluation are pending.
+Scoped access accuracy, one eval seed, full 100-item set: 0.87 base, 0.94 trained.
+Held-out loss at step 200: 1.4140028953552246 base, 0.9196239709854126 trained.
+CVE-to-CWE exact match on the first 50 of 1000: 0.56 base, 0.48 trained.
+Paired-decision pair accuracy on all 160 items: 0.35 base, 0.3375 trained.
+The other task scores, including the flat ones, are in `result.points`.
+One repeat. Training seed 42. Eval seed 1234. One B200.
 
 ## How to reproduce
 
-The judge-facing evaluation command is pending a clean-checkout run on the pinned base model and checkpoint.
+```bash
+halo launch sft posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml -n 1 -- --report_to=none
+```
+
+Build the training file first with `python posttrain/datasets/convert.py --entry cyber_heimdall -n 0`.
+The base-versus-trained scores come from:
+
+```bash
+bash posttrain/modal-commands.sh experiment --track qwen --student qwen4-35b-a3b --domain cyber --preset full --steps 200 --eval-spec tracks/qwen/evals/cyber-compare.yaml --tag ft-hf-1seed
+```
 
 ## What it builds on
 
 Halo's `examples/sft/qwen4/qwen4-35b-a3b-1gpu-lora.yaml`.
+Training rows come from AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1 at revision c731f81fa7c263fc94515564a81b29652a885d28, after `posttrain/datasets/convert.py`.
 
 ## Limits
 
-The previews ran on Blackwell. Record the GPU model and count from the final evaluation.
+One eval seed. CTI-MCQ, CyberMetric and CVE-to-CWE are prefixes.
+The converted training file is not its own Hub dataset. The checkpoint repo is private.
+Scoring uses the workshop evaluator on Modal, because lm-eval is not in the Halo image.
+`final_review` is false.
 
 ## Writeup and post
 

@@ -31,10 +31,10 @@ track: "ft-hf"
 partner_tracks: ["modal", "openrouter", "nebius"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Qwen4 LoRA SFT on a cyber catalog mix"
+title: "Qwen4 LoRA SFT on converted Heimdall cyber instructions"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "The Qwen4-35B-A3B previews used Halo LoRA SFT. The entry evaluates defensive cybersecurity knowledge and decisions."
+description: "Halo LoRA SFT of Qwen/Qwen4-35B-A3B for 200 steps on the converted Heimdall cyber mix. One B200, training seed 42, eval seed 1234. Scoped access accuracy rose from 0.87 to 0.94. CVE-to-CWE exact match fell from 0.56 to 0.48. The comparison is one seed and caps CTI-MCQ, CyberMetric and CVE-to-CWE."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -55,11 +55,11 @@ base_commit: "f46dfdbb0bd1217101ed308fd449485d0602d01e"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""
-  config: ""
+  command: "halo launch sft posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml -n 1 -- --report_to=none"
+  config: "posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml"
   gpus: 1
-  hardware: ""
-  minutes: null
+  hardware: "B200"
+  minutes: 14
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -69,18 +69,30 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  metric: "scoped access decision accuracy"
+  unit: "fraction correct"
+  baseline: 0.87
+  value: 0.94
+  repeats: 1
+  seed: 42
+  conditions: "One B200, public.ecr.aws/whitecircle/halo:blackwell-1.3.1, LoRA r32 alpha 64, 200 steps, batch 1, gradient accumulation 4, max length 2048, training seed 42, eval seed 1234, lm-eval 0.4.13, chat template off, batch size 16. Base revision c93e56b88723044caa5fb44d752795e41f7a0cc8. cyber_access, cyber_patch, cyber_recovery, cyber_eval, SecQA v2 and MMLU computer security are the full test split. CTI-MCQ is the first 200 of 2500, CyberMetric the first 200 of 2000, CVE-to-CWE the first 50 of 1000."
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:
+    - {label: "cyber_access acc, n=100", baseline: 0.87, value: 0.94}
+    - {label: "cyber_recovery acc, n=100", baseline: 0.6, value: 0.66}
+    - {label: "cyber_patch acc, n=100", baseline: 0.47, value: 0.47}
+    - {label: "cyber_eval acc, n=160", baseline: 0.575, value: 0.575}
+    - {label: "cyber_eval pair_acc, n=160", baseline: 0.35, value: 0.3375}
+    - {label: "cyber_eval choice_nll, n=160", baseline: 0.9835491137020433, value: 0.9688068451945387}
+    - {label: "cti_mcq acc, first 200 of 2500", baseline: 0.705, value: 0.725}
+    - {label: "cti_rcm exact_match, first 50 of 1000", baseline: 0.56, value: 0.48}
+    - {label: "cybermetric_2000 acc, first 200 of 2000", baseline: 0.92, value: 0.92}
+    - {label: "secqa_v2 acc, n=100", baseline: 0.98, value: 0.98}
+    - {label: "mmlu_computer_security acc, n=100", baseline: 0.84, value: 0.84}
+    - {label: "held-out loss, step 200", baseline: 1.4140028953552246, value: 0.9196239709854126}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -103,14 +115,14 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""
-  recipe: ""
-  command: ""
-  dataset: ""
-  dataset_code: "posttrain/datasets/"
+  checkpoint: "https://huggingface.co/MSGEncrypted/qwen4-35b-a3b-cyber-sft-lora-full"
+  recipe: "posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml"
+  command: "halo launch sft posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml -n 1 -- --report_to=none"
+  dataset: "https://huggingface.co/datasets/AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1"
+  dataset_code: "posttrain/datasets/convert.py"
   generated_with: []
-  eval_command: ""
-  eval_data: ""
+  eval_command: "bash posttrain/modal-commands.sh experiment --track qwen --student qwen4-35b-a3b --domain cyber --preset full --steps 200 --eval-spec tracks/qwen/evals/cyber-compare.yaml --tag ft-hf-1seed"
+  eval_data: "posttrain/tracks/qwen/evals/cyber-compare.yaml"
   post: "https://x.com/MSG_Encrypted/status/2132217318566453589"
 
 # ------------------------------------------------------------------------------------------------------------
@@ -154,12 +166,14 @@ writeup: "https://huggingface.co/spaces/MSGEncrypted/halo-post-training-writeup"
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
+artifacts:
+  - "posttrain/tracks/qwen/results/ft-hf-1seed-comparison.json"
 agents:
   - {name: "Codex", model: "GPT-6"}
   - {name: "Claude Code", model: "Claude"}
-notes: "The saved comparisons used different revisions of the Qwen4 checkpoint and limited evaluations. A final revision, training mix and matched evaluation are pending."
-limitations: "The previews ran on Blackwell. Record the GPU model and count from the final evaluation."
+  - {name: "Cursor", model: "Grok 4.7"}
+notes: "Experiment ft-hf-1seed-qwen-20261214T014428Z-338373fe. Training used the converted Heimdall JSONL at revision c731f81fa7c263fc94515564a81b29652a885d28, 21254 lines, after convert.py dropped 13-gram overlap with the cyber evals. That converted file is not published as its own dataset. The checkpoint repo is private. Eval seed 1234. The harness marks the comparison limited because three tasks are prefixes."
+limitations: "One eval seed. CTI-MCQ, CyberMetric and CVE-to-CWE are prefixes, not the full tests. CVE-to-CWE exact match fell from 0.56 to 0.48, and paired-decision pair accuracy fell from 0.35 to 0.3375. lm-eval is not in the Halo image, so the scoring command runs the workshop evaluator on Modal. final_review is still false."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
