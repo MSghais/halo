@@ -12,25 +12,15 @@
 
 ## What changed and why
 
-The first experiment uses Halo LoRA supervised fine-tuning on cybersecurity
-examples. The goal is to compare the base and adapted models on held-out
-decisions about access control, patch priority and recovery.
+The Inkling 2 Mini preview used Halo LoRA SFT. The evaluation covers held-out defensive decisions about access control, patch priority and recovery.
 
 ## Result
 
-No before-and-after scores are available yet. Leave `result` empty until a
-measured eval on the frozen cyber task.
+The saved limited comparison used an earlier task list. Evaluate the pinned export against the frozen task list before reporting a result.
 
 ## How to reproduce
 
-```bash
-bash posttrain/modal-commands.sh experiment \
-  --track inkling --student inkling2-mini \
-  --domain cyber --method sft --adapter lora --preset pilot
-```
-
-Eval spec: `posttrain/tracks/inkling/evals/cyber.yaml`. Replace `run.command`
-with a short judge-facing eval after the measured run.
+The judge-facing evaluation command is pending a clean-checkout run on the pinned base model and checkpoint.
 
 ## What it builds on
 
@@ -39,9 +29,7 @@ and other reused work remain to be confirmed.
 
 ## Limits
 
-Draft publish fields only. Accounting and finance are planned experiments. No
-results are claimed. No final_review.
-
+The held-out training loss in the preview was recorded before the final training step. It does not measure the exported checkpoint.
 
 ## Writeup and post
 

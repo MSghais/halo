@@ -34,7 +34,7 @@ partner_tracks: ["modal", "openrouter", "nebius"]
 title: "Inkling-2-Mini post-training for cybersecurity decisions"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "The first experiment will use Halo LoRA supervised fine-tuning on cybersecurity examples. The goal is to compare the base and adapted models on held-out decisions about access control, patch priority and recovery."
+description: "The Inkling 2 Mini preview used Halo LoRA SFT. The evaluation covers held-out defensive decisions about access control, patch priority and recovery."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,10 +54,10 @@ base_commit: "f46dfdbb0bd1217101ed308fd449485d0602d01e"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "bash posttrain/modal-commands.sh experiment --track inkling --student inkling2-mini --domain cyber --method sft --adapter lora --preset pilot"
-  config: "posttrain/tracks/inkling/evals/cyber.yaml"
+  command: ""
+  config: ""
   gpus: 1
-  hardware: "H200"
+  hardware: ""
   minutes: null
 
 # ------------------------------------------------------------------------------------------------------------
@@ -103,8 +103,8 @@ optimization:
 # ------------------------------------------------------------------------------------------------------------
 finetune:
   checkpoint: ""
-  recipe: "examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml"
-  command: "bash posttrain/modal-commands.sh experiment --track inkling --student inkling2-mini --domain cyber --method sft --adapter lora --preset pilot"
+  recipe: ""
+  command: ""
   dataset: ""
   dataset_code: "posttrain/datasets/"
   generated_with: []
@@ -157,8 +157,8 @@ artifacts: []       # paths with logs, traces or profiles
 agents:
   - {name: "Codex", model: "GPT-6"}
   - {name: "Claude Code", model: "Claude"}
-notes: "Publish draft: run.command matches the Modal pilot experiment until a short judge-facing eval command is measured."
-limitations: "Draft publish fields only. Result scores and the judge-facing eval command are filled after a measured before/after run. No final_review."
+notes: "The saved limited comparison used an earlier task list. Evaluate the pinned export against the frozen task list before reporting a result."
+limitations: "The held-out training loss in the preview was recorded before the final training step. It does not measure the exported checkpoint."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
