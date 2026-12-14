@@ -5,8 +5,7 @@ text_only_model: true
 tokenizer_subfolder: tokenizer-compat
 attn_implementation: sdpa
 moe_balancing: none
-dataset:
-- posttrain/datasets/out/cyber_heimdall.messages.jsonl
+dataset: "MSGEncrypted/cyber-heimdall-halo-sft"
 conversation_field: messages
 test_size: 0.01
 use_peft: true

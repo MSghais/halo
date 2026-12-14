@@ -118,7 +118,7 @@ finetune:
   checkpoint: "https://huggingface.co/MSGEncrypted/qwen4-35b-a3b-cyber-sft-lora-full/tree/cccc00e28770c6dc1863903c6eae8d562bbcf3ec"
   recipe: "posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml"
   command: "halo launch sft posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml -n 1 -- --report_to=none"
-  dataset: "https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/13b45cf5f58430d59cbfc71e727af110627611f9"
+  dataset: "https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/f38769253267b8226c99be01701703952c72d600"
   dataset_code: "posttrain/datasets/convert.py"
   generated_with: []
   eval_command: "bash posttrain/modal-commands.sh experiment --track qwen --student qwen4-35b-a3b --domain cyber --preset full --steps 200 --eval-spec tracks/qwen/evals/cyber-compare.yaml --tag ft-hf-1seed"
@@ -173,7 +173,7 @@ agents:
   - {name: "Claude Code", model: "Claude"}
   - {name: "Cursor", model: "Grok 4.7"}
 notes: "This is the hand-in for ft-hf. Experiment ft-hf-1seed-qwen-20261214T014428Z-338373fe. The training file is MSGEncrypted/cyber-heimdall-halo-sft, built by convert.py from Heimdall revision c731f81fa7c263fc94515564a81b29652a885d28, 21254 lines, after dropping 13-gram overlap with the cyber evals. Eval seed 1234. The harness marks the comparison limited because three tasks are prefixes."
-limitations: "One eval seed. CTI-MCQ, CyberMetric and CVE-to-CWE are prefixes, not the full tests. CVE-to-CWE exact match fell from 0.56 to 0.48, and paired-decision pair accuracy fell from 0.35 to 0.3375. lm-eval is not in the Halo image, so the scoring command runs the workshop evaluator on Modal. The training recipe reads the local JSONL that convert.py writes; the published dataset is that file."
+limitations: "One eval seed. CTI-MCQ, CyberMetric and CVE-to-CWE are prefixes, not the full tests. CVE-to-CWE exact match fell from 0.56 to 0.48, and paired-decision pair accuracy fell from 0.35 to 0.3375. lm-eval is not in the Halo image, so the scoring command runs the workshop evaluator on Modal. The training recipe reads the public dataset MSGEncrypted/cyber-heimdall-halo-sft, which is that file."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
