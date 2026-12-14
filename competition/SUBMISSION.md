@@ -31,7 +31,7 @@ The Aurora pack is original. 34 of its 61 published training rows were drafted w
 
 ## Limits
 
-One eval seed and 11 questions. The checkpoint config names insurance_train.jsonl, and that local file later grew to 1520 rows. A later adapter scored insurance_fr at base 0.0 on 456 rows under the strict scorer. This result is the 11-question comparison. Training used Halo hopper-1.3.0. lm-eval is not in the Halo image, so scoring runs through the workshop evaluator on Modal.
+One eval seed and 11 questions. The recipe loads the public dataset MSGEncrypted/halo-insurance-fr-synthetic, the 61-row pack. A local copy of insurance_train.jsonl later grew to 1520 rows. A later adapter scored insurance_fr at base 0.0 on 456 rows under the strict scorer. This result is the 11-question comparison. Training used Halo hopper-1.3.0. lm-eval is not in the Halo image, so scoring runs through the workshop evaluator on Modal.
 
 ## Writeup and post
 

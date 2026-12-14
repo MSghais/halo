@@ -22,5 +22,5 @@ eval_benchmarks:
   role: stretch
 halo_ready: true
 halo_dataset:
-- posttrain/datasets/out/fr_regulated/insurance_train.jsonl
+- MSGEncrypted/halo-insurance-fr-synthetic
 notes: Seed volume; scale via teacher + code-assurances after verify.py.

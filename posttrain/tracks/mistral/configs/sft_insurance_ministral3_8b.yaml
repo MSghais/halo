@@ -32,7 +32,7 @@ enable_efficiency_metrics: true
 dataloader_num_workers: 2
 model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
 dataset:
-- posttrain/datasets/out/fr_regulated/insurance_train.jsonl
+- MSGEncrypted/halo-insurance-fr-synthetic
 output_dir: checkpoints/ministral3-8b-instruct__insurance__sft
 run_name: ministral3-8b-instruct__insurance__sft
 assistant_message_template: '[/INST]'

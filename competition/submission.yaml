@@ -162,7 +162,7 @@ agents:
   - {name: "Codex", model: "GPT-6"}
   - {name: "Claude Code", model: "Claude"}
   - {name: "Cursor", model: "Grok 4.7"}
-notes: "Hand-in for ft-mistral. Run mistral-20261210T225749Z-2a1ff20d. Eval seed 1234. The published dataset has 61 training rows and 11 held-out questions. 34 of the training rows were drafted with Codex. The checkpoint config names insurance_train.jsonl. That local file later grew to 1520 rows. A later adapter scored insurance_fr at base 0.0 on 456 rows under the strict scorer. This result is the 11-question comparison."
+notes: "Hand-in for ft-mistral. Run mistral-20261210T225749Z-2a1ff20d. Eval seed 1234. The published dataset has 61 training rows and 11 held-out questions. 34 of the training rows were drafted with Codex. The recipe loads the public dataset MSGEncrypted/halo-insurance-fr-synthetic, the 61-row pack. A local copy of insurance_train.jsonl later grew to 1520 rows. A later adapter scored insurance_fr at base 0.0 on 456 rows under the strict scorer. This result is the 11-question comparison."
 limitations: "One eval seed and 11 questions. The training image is Halo hopper-1.3.0. lm-eval is not in the Halo image, so the scoring command runs the workshop evaluator on Modal. The training recipe reads the local JSONL. The published dataset is the Aurora pack."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
