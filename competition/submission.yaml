@@ -115,7 +115,7 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "https://huggingface.co/MSGEncrypted/qwen4-35b-a3b-cyber-sft-lora-full/tree/cccc00e28770c6dc1863903c6eae8d562bbcf3ec"
+  checkpoint: "https://huggingface.co/MSGEncrypted/qwen4-35b-a3b-cyber-sft-lora-full/tree/026c3cf086aafa71a15f331ed9b73ac5cb2990cf"
   recipe: "posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml"
   command: "halo launch sft posttrain/tracks/qwen/configs/sft_cyber_qwen4_35b_a3b.yaml -n 1 -- --report_to=none"
   dataset: "https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/f38769253267b8226c99be01701703952c72d600"

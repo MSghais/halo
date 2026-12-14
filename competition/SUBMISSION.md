@@ -49,7 +49,7 @@ Training rows come from AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1 at revi
 ## Limits
 
 One eval seed. CTI-MCQ, CyberMetric and CVE-to-CWE are prefixes.
-The checkpoint is https://huggingface.co/MSGEncrypted/qwen4-35b-a3b-cyber-sft-lora-full/tree/cccc00e28770c6dc1863903c6eae8d562bbcf3ec.
+The checkpoint is https://huggingface.co/MSGEncrypted/qwen4-35b-a3b-cyber-sft-lora-full/tree/026c3cf086aafa71a15f331ed9b73ac5cb2990cf.
 Scoring uses the workshop evaluator on Modal, because lm-eval is not in the Halo image.
 This commit is the hand-in. `final_review` is true.
 
