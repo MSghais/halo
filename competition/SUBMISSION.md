@@ -15,22 +15,15 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Provisional target is Nemotron 3.5 Lightning on the finance domain with Halo LoRA SFT via the
-shared posttrain workshop (`posttrain/tracks/nemotron/`).
+The Nemotron 3.5 Lightning work uses Halo LoRA SFT. The finance smoke run and the later accounting pilot are separate experiments.
 
 ## Result
 
-Not measured yet. Leave `result` empty in `competition/submission.yaml` until a before/after
-eval on a frozen task.
+The public finance smoke export was scored on short accounting, economics and general QA slices. The later accounting pilot used a different checkpoint. Select the track objective and evaluate its matching checkpoint on held-out data.
 
 ## How to reproduce
 
-```bash
-bash posttrain/modal-commands.sh experiment --track nemotron --student nemotron-3.5-lightning --domain finance --method sft --adapter lora --preset pilot
-```
-
-Eval / config: `posttrain/tracks/nemotron/evals/finance-smoke.yaml`. Replace `run.command` with a short judge-facing eval after the
-measured run.
+The judge-facing evaluation command is pending a clean-checkout run on the pinned base model and checkpoint.
 
 ## What it builds on
 
@@ -38,8 +31,7 @@ Halo's `examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-lora.yaml`.
 
 ## Limits
 
-Draft publish fields only. No measured comparison yet. No final_review.
-
+The finance smoke did not run the held-out finance-filings task. The accounting preview does not supply a finance result.
 
 ## Writeup and post
 
