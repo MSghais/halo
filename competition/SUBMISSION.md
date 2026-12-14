@@ -15,24 +15,15 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Gemma
-files under `posttrain/tracks/gemma/`): Halo LoRA SFT for Gemma 4 E2B (`google/gemma-4-E2B-it`)
-on the cyber catalog mix. Training runs through Halo (`halo launch` / `torchrun`), not a
-separate trainer.
+The saved Gemma 4 E2B preview used full supervised fine-tuning in Halo on synthetic cybersecurity examples. The evaluation covers defensive security knowledge and decisions.
 
 ## Result
 
-Not measured yet. Leave `result` empty in `competition/submission.yaml` until a before/after
-eval on a frozen task.
+The saved comparison was a limited full SFT preview with mixed results. A final checkpoint and matched evaluation are pending.
 
 ## How to reproduce
 
-```bash
-bash posttrain/modal-commands.sh experiment --track gemma --student gemma4-e2b-it --domain cyber --method sft --adapter lora --preset pilot
-```
-
-Eval / config: `posttrain/tracks/qwen/evals/cyber-compare.yaml`. Replace `run.command` with a short judge-facing eval after the
-measured run.
+The judge-facing evaluation command is pending a clean-checkout run on the pinned base model and checkpoint.
 
 ## What it builds on
 
@@ -40,8 +31,7 @@ Halo Gemma 4 path-smoke and the shared posttrain workshop.
 
 ## Limits
 
-Draft publish fields only. 26B-A4B is a later, larger model for this track, not this branch's student. No final_review.
-
+The LoRA recipe and the full fine-tune are separate experiments. Only the recipe that produced the chosen checkpoint belongs in the final submission.
 
 ## Writeup and post
 
