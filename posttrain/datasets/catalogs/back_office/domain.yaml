@@ -22,12 +22,10 @@ eval_benchmarks:
   role: stretch
 halo_ready: true
 halo_dataset:
-- posttrain/datasets/out/finance_nemotron_document_grounded.ready.messages.jsonl
-- posttrain/datasets/out/accounting_finance_instruct_500k.ready.messages.jsonl
-- posttrain/datasets/out/fr_regulated/admin_train.jsonl
-notes: 'Reads the files prepare.py writes for finance (--limit 0) and accounting
-  (--limit 20000); run those first. Rows are concatenated, not weighted: 3,359
-  finance, 19,394 accounting, 1,520 admin, so accounting is about 80% of the mix.
-  Row limits shuffle before they cap.
+- MSGEncrypted/nemotron-back-office-sft:finance_document_grounded
+- MSGEncrypted/nemotron-back-office-sft:accounting
+- MSGEncrypted/nemotron-back-office-sft:admin
+notes: 'The Halo mix is MSGEncrypted/nemotron-back-office-sft: 2,851 finance rows,
+  19,394 accounting rows and 1,520 admin rows. Row limits shuffle before they cap.
 
   '

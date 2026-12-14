@@ -25,7 +25,7 @@ On the first 200 of 400 finance-filings questions, seed 1234, accuracy moved fro
 
 `bash posttrain/modal-commands.sh experiment --track nemotron --student nemotron-3.5-lightning --domain back_office --steps 100 --train-limit 3200 --heldout-limit 64 --eval-spec tracks/nemotron/evals/back_office-compare.yaml --tag ft-nemotron-back-office`
 
-The Halo launch line is `halo launch sft posttrain/tracks/nemotron/configs/sft_back_office_lora.yaml -n 1 -- --report_to=none`.
+The Halo launch line is `halo launch sft posttrain/tracks/nemotron/configs/sft_back_office_lora.yaml -n 1 -- --report_to=none`. The recipe loads MSGEncrypted/nemotron-back-office-sft, configs finance_document_grounded, accounting and admin.
 
 ## What it builds on
 
