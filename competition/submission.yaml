@@ -34,7 +34,7 @@ partner_tracks: ["modal", "openrouter", "nebius"]
 title: "Qwen4 LoRA SFT on a cyber catalog mix"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Post-train Qwen4-35B-A3B with Halo LoRA SFT on the cyber catalog mix. Shared workshop under posttrain/; Qwen track files under posttrain/tracks/qwen/ (manifest track ft-hf). Results stay empty until a measured before/after eval."
+description: "The Qwen4-35B-A3B previews used Halo LoRA SFT. The entry evaluates defensive cybersecurity knowledge and decisions."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -55,10 +55,10 @@ base_commit: "f46dfdbb0bd1217101ed308fd449485d0602d01e"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "bash posttrain/modal-commands.sh experiment --track qwen --student qwen4-35b-a3b --domain cyber --method sft --adapter lora --preset pilot"
-  config: "posttrain/tracks/qwen/evals/cyber.yaml"
+  command: ""
+  config: ""
   gpus: 1
-  hardware: "H100"
+  hardware: ""
   minutes: null
 
 # ------------------------------------------------------------------------------------------------------------
@@ -104,8 +104,8 @@ optimization:
 # ------------------------------------------------------------------------------------------------------------
 finetune:
   checkpoint: ""
-  recipe: "examples/sft/qwen4/qwen4-35b-a3b-1gpu-lora.yaml"
-  command: "bash posttrain/modal-commands.sh experiment --track qwen --student qwen4-35b-a3b --domain cyber --method sft --adapter lora --preset pilot"
+  recipe: ""
+  command: ""
   dataset: ""
   dataset_code: "posttrain/datasets/"
   generated_with: []
@@ -158,8 +158,8 @@ artifacts: []       # paths with logs, traces or profiles
 agents:
   - {name: "Codex", model: "GPT-6"}
   - {name: "Claude Code", model: "Claude"}
-notes: "Publish draft: run.command matches the Modal pilot experiment until a short judge-facing eval command is measured."
-limitations: "Draft publish fields only. Result scores and the judge-facing eval command are filled after a measured before/after run. No final_review."
+notes: "The saved comparisons used different revisions of the Qwen4 checkpoint and limited evaluations. A final revision, training mix and matched evaluation are pending."
+limitations: "The previews ran on Blackwell. Record the GPU model and count from the final evaluation."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

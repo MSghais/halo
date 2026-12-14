@@ -15,23 +15,15 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Post-training workshop under `posttrain/` (shared catalog, eval tasks and launchers; Qwen
-files under `posttrain/tracks/qwen/`): Halo LoRA SFT for `Qwen/Qwen4-35B-A3B` on the cyber
-catalog mix. That cyber run is the intended scored checkpoint.
+The Qwen4-35B-A3B previews used Halo LoRA SFT. The entry evaluates defensive cybersecurity knowledge and decisions.
 
 ## Result
 
-Not measured yet. Leave `result` empty in `competition/submission.yaml` until a before/after
-eval on a frozen task.
+The saved comparisons used different revisions of the Qwen4 checkpoint and limited evaluations. A final revision, training mix and matched evaluation are pending.
 
 ## How to reproduce
 
-```bash
-bash posttrain/modal-commands.sh experiment --track qwen --student qwen4-35b-a3b --domain cyber --method sft --adapter lora --preset pilot
-```
-
-Eval / config: `posttrain/tracks/qwen/evals/cyber.yaml`. Replace `run.command` with a short judge-facing eval after the
-measured run.
+The judge-facing evaluation command is pending a clean-checkout run on the pinned base model and checkpoint.
 
 ## What it builds on
 
@@ -39,9 +31,7 @@ Halo's `examples/sft/qwen4/qwen4-35b-a3b-1gpu-lora.yaml`.
 
 ## Limits
 
-Draft publish fields only. Code, code-plus-cyber, and science are not submitted; code and
-science have no Halo train file yet (`halo_ready: false`). No final_review.
-
+The previews ran on Blackwell. Record the GPU model and count from the final evaluation.
 
 ## Writeup and post
 
