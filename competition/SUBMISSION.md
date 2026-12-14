@@ -44,14 +44,14 @@ bash posttrain/modal-commands.sh experiment --track qwen --student qwen4-35b-a3b
 ## What it builds on
 
 Halo's `examples/sft/qwen4/qwen4-35b-a3b-1gpu-lora.yaml`.
-Training rows come from AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1 at revision c731f81fa7c263fc94515564a81b29652a885d28, after `posttrain/datasets/convert.py`.
+Training rows come from AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v1.1 at revision c731f81fa7c263fc94515564a81b29652a885d28, after `posttrain/datasets/convert.py`. The converted file is https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/13b45cf5f58430d59cbfc71e727af110627611f9.
 
 ## Limits
 
 One eval seed. CTI-MCQ, CyberMetric and CVE-to-CWE are prefixes.
-The converted training file is not its own Hub dataset. The checkpoint repo is private.
+The checkpoint is https://huggingface.co/MSGEncrypted/qwen4-35b-a3b-cyber-sft-lora-full/tree/cccc00e28770c6dc1863903c6eae8d562bbcf3ec.
 Scoring uses the workshop evaluator on Modal, because lm-eval is not in the Halo image.
-`final_review` is false.
+This commit is the hand-in. `final_review` is true.
 
 ## Writeup and post
 
