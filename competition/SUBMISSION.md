@@ -15,22 +15,15 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-The Mistral recipes in `posttrain/tracks/mistral/` use the shared dataset catalog to prepare
-domain mixes for Halo SFT. The draft publish path is fr_regulated LoRA SFT on Ministral 3 8B Instruct.
+Post-train Ministral 3 8B Instruct with Halo LoRA SFT on a mix of French insurance, banking and administration examples.
 
 ## Result
 
-Not measured yet. Leave `result` empty in `competition/submission.yaml` until a before/after
-eval on a frozen task.
+The French regulated-document preview used a capped evaluation. Verify the strict scorer and rerun the pinned checkpoint on fresh held-out documents before claiming a result.
 
 ## How to reproduce
 
-```bash
-bash posttrain/modal-commands.sh experiment --track mistral --student ministral3-8b-instruct --domain fr_regulated --method sft --adapter lora --preset pilot
-```
-
-Eval / config: `posttrain/tracks/mistral/evals/fr_regulated-smoke.yaml`. Replace `run.command` with a short judge-facing eval after the
-measured run.
+The judge-facing evaluation command is pending a clean-checkout run on the pinned base model and checkpoint.
 
 ## What it builds on
 
@@ -38,8 +31,7 @@ nothing
 
 ## Limits
 
-Draft publish fields only. No prune/quantize claim. No final_review.
-
+The older insurance comparison includes a zero baseline under strict scoring. The preview adapter was trained on Halo 1.3.0. Judge reproduction on Halo 1.3.1 still needs verification.
 
 ## Writeup and post
 
