@@ -1,0 +1,52 @@
+# Nemotron 3.5 Lightning LoRA SFT on the back-office mix.
+# Measured run nemotron-20261214T010142Z-afaf1701, one H200, Halo hopper-1.3.1.
+# That run drew 3200 training rows and 64 held-out rows from these files, then trained 100 steps.
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+moe_balancing: bias_update
+dataset:
+- posttrain/datasets/out/finance_nemotron_document_grounded.ready.messages.jsonl
+- posttrain/datasets/out/accounting_finance_instruct_500k.ready.messages.jsonl
+- posttrain/datasets/out/fr_regulated/admin_train.jsonl
+conversation_field: messages
+expert_parallel_size: 1
+fp32_grad_reduce: true
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- in_proj
+- out_proj
+- up_proj
+- down_proj
+merge_expert_lora_on_save: true
+packing: false
+max_length: 2048
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 4
+gradient_accumulation_steps: 32
+num_train_epochs: 1.0
+learning_rate: 0.0001
+lr_scheduler_type: cosine
+warmup_steps: 2
+save_steps: 1000
+eval_strategy: steps
+eval_steps: 0.25
+save_total_limit: 1
+save_only_model: true
+output_dir: checkpoints/nemotron-3.5-lightning__back_office__sft__lora
+logging_steps: 1
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+pad_token: "<unk>"
+assistant_message_template: "<|im_start|>assistant\n"
+eval_on_start: true
+run_name: nemotron-3.5-lightning__back_office__sft__lora
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+seed: 42
+max_steps: 100
