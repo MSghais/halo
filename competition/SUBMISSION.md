@@ -15,19 +15,19 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Train a Gemma 4 E2B math LoRA with Halo SFT on a selected OpenR1-Math-220k split.
+Train a LoRA adapter for google/gemma-4-E2B-it with Halo SFT on a 128-row OpenR1-Math-220k split. The materialized train and validation files, provenance, recipe, evaluator, and paired per-example results are published.
 
 ## Result
 
-A full paired evaluation of the pinned math checkpoint is running. The pilot is development evidence.
+On all 1,319 GSM8K test questions over seeds 1234, 2345, and 3456, the base scored 2,594/3,957 (65.55%) and the adapter scored 2,750/3,957 (69.50%). On a fixed 128-example BoolQ validation subset over the same seeds, the base scored 297/384 (77.34%) and the adapter scored 306/384 (79.69%). Greedy decoding; five GSM8K train demonstrations per seed; base and adapter revisions pinned. One paired H100 pass took 24.25 minutes.
 
 ## How to reproduce
 
-The paired evaluator is `posttrain/tracks/gemma/evaluate_math.py`. The public judge command awaits the final run and anonymous artifact access.
+Training: `HALO_HF_PUSH=0 POSTTRAIN_TRACK=gemma modal run posttrain/modal/halo_app.py::launch --method sft --config posttrain/tracks/gemma/configs/math_lora.yaml --max-steps 100 --report-to-none`. Evaluation: `python posttrain/tracks/gemma/evaluate_math.py --arm pair --seeds 1234 2345 3456 --batch-size 128 --output /tmp/gemma-math.json`. The full paired evaluator does not yet satisfy the repeated 30-minute clean-checkout rerun budget; `final_review` remains false.
 
 ## What it builds on
 
-Gemma 4 E2B Instruct and OpenR1-Math-220k. The evaluation uses GSM8K and BoolQ.
+Base model: [google/gemma-4-E2B-it](https://huggingface.co/google/gemma-4-E2B-it/tree/4adf15748de9e1a0097b6274cee9c15836c41c37). Training data: [released 128-row split and provenance](https://huggingface.co/datasets/MSGEncrypted/gemma4-e2b-it-math-dataset), sourced from [OpenR1-Math-220k](https://huggingface.co/datasets/open-r1/OpenR1-Math-220k). Adapter: [Gemma math LoRA](https://huggingface.co/MSGEncrypted/gemma4-e2b-it-math-sft-lora). Evaluation: pinned GSM8K test and BoolQ validation subset; see `posttrain/tracks/gemma/evaluate_math.py` and the JSON artifact listed in the manifest.
 
 ## Limits
 

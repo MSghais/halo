@@ -36,7 +36,7 @@ report_to: none
 enable_efficiency_metrics: true
 dataloader_num_workers: 2
 model_name_or_path: google/gemma-4-E2B-it
-dataset: "./gemma-math-dataset"
+dataset: "MSGEncrypted/gemma4-e2b-it-math-dataset"
 output_dir: checkpoints/gemma4-e2b-it__math__sft__lora
 run_name: gemma4-e2b-it__math__sft__lora
 assistant_message_template: "<|turn>model\n"
