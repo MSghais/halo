@@ -114,7 +114,7 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "https://huggingface.co/MSGEncrypted/inkling2-mini-cyber-sft-lora-full/tree/10bff91389b843d9a6a4a59ea6e10fb62a5da1b2"
+  checkpoint: "https://huggingface.co/MSGEncrypted/inkling2-mini-cyber-sft-lora-full/tree/3ccaa86169ab00b97ff9427ea0a4a2c95549f62d"
   recipe: "posttrain/tracks/inkling/configs/sft_cyber_inkling2_mini.yaml"
   command: "halo launch sft posttrain/tracks/inkling/configs/sft_cyber_inkling2_mini.yaml -n 1 -- --report_to=none"
   dataset: "https://huggingface.co/datasets/MSGEncrypted/cyber-heimdall-halo-sft/tree/f38769253267b8226c99be01701703952c72d600"
