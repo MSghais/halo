@@ -101,7 +101,7 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "https://huggingface.co/MSGEncrypted/gemma4-e2b-it-math-sft-lora/tree/b4f75c64521f100a9e88aadf801c267008081247"
+  checkpoint: "https://huggingface.co/MSGEncrypted/gemma4-e2b-it-math-sft-lora/tree/9ab1cd64057878764201694df42a2ec09b31495b"
   recipe: "posttrain/tracks/gemma/configs/math_lora.yaml"
   command: "HALO_HF_PUSH=0 POSTTRAIN_TRACK=gemma modal run posttrain/modal/halo_app.py::launch --method sft --config posttrain/tracks/gemma/configs/math_lora.yaml --max-steps 100 --report-to-none"
   dataset: "https://huggingface.co/datasets/MSGEncrypted/gemma4-e2b-it-math-dataset"
