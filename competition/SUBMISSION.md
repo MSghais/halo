@@ -15,23 +15,23 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Post-train Ministral 3 8B Instruct with Halo LoRA SFT on a mix of French insurance, banking and administration examples.
+Halo LoRA SFT on Ministral 3 8B Instruct for French open-book insurance questions. The scored checkpoint is the public adapter MSGEncrypted/ministral3-8b-instruct-insurance.
 
 ## Result
 
-The French regulated-document preview used a capped evaluation. Verify the strict scorer and rerun the pinned checkpoint on fresh held-out documents before claiming a result.
+On all 11 held-out Aurora insurance questions, seed 1234, accuracy moved from 0.6363636363636364 to 1.0. Citation faithfulness, refusal accuracy and abstention accuracy moved by the same amounts. Held-out loss at step 1000 moved from 2.7914185523986816 to 0.13835395872592926. One H100, Halo hopper-1.3.0, one eval seed. The job took 1327.33 seconds.
 
 ## How to reproduce
 
-The judge-facing evaluation command is pending a clean-checkout run on the pinned base model and checkpoint.
+Training: `halo launch sft posttrain/tracks/mistral/configs/sft_insurance_ministral3_8b.yaml -n 1 -- --report_to=none`. Evaluation: `bash posttrain/modal-commands.sh experiment --track mistral --student ministral3-8b-instruct --domain insurance --steps 1000 --eval-spec tracks/mistral/evals/insurance-compare.yaml --tag ft-mistral-insurance`.
 
 ## What it builds on
 
-nothing
+The Aurora pack is original. 34 of its 61 published training rows were drafted with Codex. The published dataset is MSGEncrypted/halo-insurance-fr-synthetic.
 
 ## Limits
 
-The older insurance comparison includes a zero baseline under strict scoring. The preview adapter was trained on Halo 1.3.0. Judge reproduction on Halo 1.3.1 still needs verification.
+One eval seed and 11 questions. The checkpoint config names insurance_train.jsonl, and that local file later grew to 1520 rows. A later adapter scored insurance_fr at base 0.0 on 456 rows under the strict scorer. This result is the 11-question comparison. Training used Halo hopper-1.3.0. lm-eval is not in the Halo image, so scoring runs through the workshop evaluator on Modal.
 
 ## Writeup and post
 

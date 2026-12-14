@@ -1,0 +1,41 @@
+# Ministral 3 8B Instruct LoRA SFT on the French insurance pack.
+# Measured run mistral-20261210T225749Z-2a1ff20d, one H100, Halo hopper-1.3.0.
+use_liger_kernel: false
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: 
+  .*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 0.0001
+lr_scheduler_type: cosine
+warmup_steps: 2
+max_length: 2048
+packing: false
+test_size: 0.01
+conversation_field: messages
+eval_strategy: steps
+eval_steps: 0.25
+eval_on_start: true
+save_total_limit: 1
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: none
+enable_efficiency_metrics: true
+dataloader_num_workers: 2
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+dataset:
+- posttrain/datasets/out/fr_regulated/insurance_train.jsonl
+output_dir: checkpoints/ministral3-8b-instruct__insurance__sft
+run_name: ministral3-8b-instruct__insurance__sft
+assistant_message_template: '[/INST]'
+model_revision: fb3313d27dd71163eb24636a1845883489b542f2
+seed: 42
+max_steps: 1000
